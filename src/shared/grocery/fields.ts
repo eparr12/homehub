@@ -44,8 +44,9 @@ export const idSchema = z.uuidv7().lowercase();
  * An instant: UTC with exactly three fraction digits, such as
  * 2026-11-28T16:10:00.000Z (SRV-5). One spelling, so that equal instants are
  * equal strings, and at a fixed width instants sort by time as plain strings,
- * in code and in a Dexie index. Temporal's default toString() writes a whole
- * second as 2026-11-28T16:10:00Z, which this refuses, so write one with
+ * in code and in a Dexie index. Temporal's default toString() drops every
+ * trailing zero, so it writes one instant in ten too short, such as .500 as .5
+ * and a whole second with no fraction, which this refuses. Write one with
  * toString({ fractionalSecondDigits: 3 }).
  */
 export const instantSchema = z.iso.datetime({

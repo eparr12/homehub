@@ -182,8 +182,8 @@ const REFUSED = [
 
 // The table's cells where an intent applies, and the item each returns. A
 // change sets updatedAt to the intent's occurredAt and moves nothing the table
-// doesn't name; no change returns the item as it was, updatedAt included.
-// Vitest cuts a value in a test's name at 40 characters, so each `does` fits.
+// doesn't name. No change returns the item it was given, so its row names the
+// same object as both item and returns.
 const APPLIED = [
   {
     does: 'adds the item for an ID that has none',
@@ -434,8 +434,17 @@ describe('applyIntent', () => {
     },
   );
 
-  it.each(APPLIED)(
-    'returns a new item, never the one it was given, when $intent.intent $does',
+  // So the push can tell with === which rows an intent changed: those are the
+  // rows that get the new version (SYNC-5).
+  it.each(APPLIED.filter(({ item, returns }) => returns === item))(
+    'returns the item it was given when $intent.intent $does',
+    ({ item, intent }) => {
+      expect(appliedItem(item, intent)).toBe(item);
+    },
+  );
+
+  it.each(APPLIED.filter(({ item, returns }) => returns !== item))(
+    'returns a new item when $intent.intent $does',
     ({ item, intent }) => {
       expect(appliedItem(item, intent)).not.toBe(item);
     },

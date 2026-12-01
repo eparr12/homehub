@@ -200,7 +200,7 @@ applyIntent, in src/shared/grocery/reducer.ts, is that reducer. It takes the ite
 | EditNotes | Sets them | Sets them | `item-deleted` | `item-not-found` |
 | DeleteItem | Tombstone | Tombstone | No change | `item-not-found` |
 
-- No change returns the item exactly as it was, updatedAt included. The list already shows what was asked, so it counts as done and nobody gets a notice: two of us checking off the same item with no signal is the usual case, and the first check-off's time stands. SetQuantity to the quantity the item has, and EditNotes to the notes it has, are no change too.
+- No change returns the item it was given, untouched, updatedAt included, so a caller can tell that nothing changed with `===`. The list already shows what was asked, so it counts as done and nobody gets a notice: two of us checking off the same item with no signal is the usual case, and the first check-off's time stands. SetQuantity to the quantity the item has, and EditNotes to the notes it has, are no change too.
 - AddItem builds the item from the intent: needed, addedBy the short name of whoever made it, the intent's device, addedAt and updatedAt the intent's occurredAt, purchasedAt null, and not deleted.
 - A change sets updatedAt to the intent's occurredAt. MarkPurchased also sets purchasedAt to it, and NeedAgain clears purchasedAt. Nothing else moves: SetQuantity and EditNotes leave a checked-off item checked off, and DeleteItem keeps every other field (SYNC-6).
 - The three reasons are a closed list: item-not-found, item-deleted and item-exists. An ID is never used twice, so AddItem for a deleted item's ID is item-exists.

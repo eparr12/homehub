@@ -33,8 +33,9 @@ type ItemChange = Exclude<GroceryIntent, { intent: 'AddItem' }>;
  * trusted to be a short name, as the item's addedBy must be.
  *
  * Pure: the time comes from the intent's occurredAt and never from a clock
- * (TS-8), neither argument changes, and the item it returns is always a new
- * object (TS-12). The table it follows is in docs/project-overview.md, under
+ * (TS-8), and neither argument changes (TS-12). A change returns a new item,
+ * and no change returns the item it was given, so a caller can tell the two
+ * apart with ===. The table it follows is in docs/project-overview.md, under
  * What each intent does.
  */
 export function applyIntent(
@@ -57,7 +58,7 @@ export function applyIntent(
   }
   if (item.isDeleted) {
     return intent.intent === 'DeleteItem'
-      ? { ok: true, item: unchanged(item) }
+      ? { ok: true, item }
       : { ok: false, reason: 'item-deleted' };
   }
   return { ok: true, item: changedItem(item, intent) };
@@ -90,7 +91,7 @@ function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
     case 'MarkPurchased':
       // So a second check-off leaves the first one's time.
       return item.status === 'purchased'
-        ? unchanged(item)
+        ? item
         : {
             ...item,
             status: 'purchased',
@@ -99,7 +100,7 @@ function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
           };
     case 'NeedAgain':
       return item.status === 'needed'
-        ? unchanged(item)
+        ? item
         : {
             ...item,
             status: 'needed',
@@ -108,19 +109,14 @@ function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
           };
     case 'SetQuantity':
       return item.quantity === intent.quantity
-        ? unchanged(item)
+        ? item
         : { ...item, quantity: intent.quantity, updatedAt: intent.occurredAt };
     case 'EditNotes':
       return item.notes === intent.notes
-        ? unchanged(item)
+        ? item
         : { ...item, notes: intent.notes, updatedAt: intent.occurredAt };
     case 'DeleteItem':
       // A tombstone keeps every other field (SYNC-6).
       return { ...item, isDeleted: true, updatedAt: intent.occurredAt };
   }
-}
-
-/** The item as it was, updatedAt included, as a new object. */
-function unchanged(item: GroceryItem): GroceryItem {
-  return { ...item };
 }
