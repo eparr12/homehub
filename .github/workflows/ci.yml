@@ -42,14 +42,14 @@ jobs:
     # install and a run of failing tests together, so that the job ends as
     # failed and uploads its report. The install usually takes about a minute,
     # but --with-deps fetches about 140 MB of system packages through apt, and
-    # a slow Ubuntu mirror has stretched it to 11.5 minutes, and once past the
-    # old 15-minute limit, which cancelled the job before a test ran. A test
-    # that hits its 30 s timeout adds about 15 s on two workers, so beside a
-    # 13-minute install the limit covers a run in which every test does while
-    # the suite has fewer than about 60 tests. Raise it before the suite
-    # reaches 60, or cap failures in Playwright once build-plan step 2.7 has
-    # chosen how.
-    timeout-minutes: 30
+    # a slow Ubuntu mirror has stretched it to 11.5 minutes, and once to a pace
+    # that needed about 22: the old 15-minute limit cancelled that job before a
+    # test ran. A test that hits its 30 s timeout adds about 15 s on two
+    # workers, so beside a 22-minute install the limit covers a run in which
+    # every test does while the suite has fewer than about 60 tests. Raise it
+    # before the suite reaches 60, or cap failures in Playwright once
+    # build-plan step 2.7 has chosen how.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
