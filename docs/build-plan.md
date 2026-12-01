@@ -531,8 +531,8 @@ In src/shared/grocery:
   and for each intent: AddItem, MarkPurchased, NeedAgain,
   SetQuantity, EditNotes and DeleteItem, each with mutationId, itemId,
   occurredAt and device
-- applyIntent(item or undefined, intent), returning { ok: true, item } or
-  { ok: false, reason }: pure and deterministic
+- applyIntent(item or undefined, intent, actor), returning
+  { ok: true, item } or { ok: false, reason }: pure and deterministic
 - decide and test the edge cases: an intent on a deleted or unknown item,
   AddItem for an id that exists, MarkPurchased twice, NeedAgain on a needed
   item, a quantity below 1
