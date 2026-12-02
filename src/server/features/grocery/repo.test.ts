@@ -53,13 +53,35 @@ const DELETED: GroceryItem = {
   isDeleted: true,
 };
 
-// At the edges of what the shared schemas take (fields.ts).
-const AT_THE_LIMITS: GroceryItem = {
+// At the upper edges of what the shared schemas take (fields.ts).
+const AT_THE_UPPER_LIMITS: GroceryItem = {
   ...NEEDED,
   name: 'n'.repeat(80),
   notes: 'o'.repeat(500),
   quantity: 99,
   device: 'd'.repeat(32),
+};
+
+// At the lower edges, where an empty string or a 1 is easy to lose to a
+// truthiness check or a default.
+const AT_THE_LOWER_LIMITS: GroceryItem = {
+  ...NEEDED,
+  name: 'n',
+  notes: '',
+  quantity: 1,
+  device: 'd',
+};
+
+// A row that only a newer image's schema would take: a category this image's
+// schema doesn't list, and a name and a quantity past its limits. After a
+// rollback, an older image reads the rows a newer one wrote and stores one
+// again when an intent changes it, so the repo checks no item against the
+// schema, in or out.
+const FROM_A_NEWER_IMAGE: GroceryItem = {
+  ...NEEDED,
+  category: 'pet-supplies' as string as GroceryItem['category'],
+  name: 'n'.repeat(81),
+  quantity: 100,
 };
 
 // Differs from NEEDED in every field but the ID, so a column left out of the
@@ -82,13 +104,14 @@ const REPLACEMENT: GroceryItem = {
 
 // Temporal's default toString() writes the first three short, as .5 for .500
 // and with no fraction at all for a whole second; the fourth has no zero to
-// drop.
+// drop. The epoch is stored as 0, which a truthiness check loses.
 const INSTANTS = [
   { what: 'a whole second', instant: '2026-11-28T16:10:00.000Z' },
   { what: 'half a second', instant: '2026-11-28T16:10:00.500Z' },
   { what: 'a fraction ending in a zero', instant: '2026-11-28T16:10:00.530Z' },
   { what: 'a fraction with no zero', instant: '2026-11-28T16:10:00.537Z' },
   { what: 'the millisecond before 1970', instant: '1969-12-31T23:59:59.999Z' },
+  { what: 'the epoch', instant: '1970-01-01T00:00:00.000Z' },
   {
     what: 'the first instant the item schema takes',
     instant: '0000-01-01T00:00:00.000Z',
@@ -227,13 +250,16 @@ function pullPlan(db: Database.Database): string[] {
 
 describe('the items these tests store', () => {
   // The repo trusts its arguments, so the tests give it only what the
-  // service could: items the shared schema takes, at their edges too.
+  // service could: items the shared schema takes, at their edges too. The one
+  // exception is FROM_A_NEWER_IMAGE, a row as a newer image wrote it, which
+  // the next test shows this image's schema refuses.
   it('are ones the shared schema takes as they are', () => {
     const items = [
       NEEDED,
       PURCHASED,
       DELETED,
-      AT_THE_LIMITS,
+      AT_THE_UPPER_LIMITS,
+      AT_THE_LOWER_LIMITS,
       REPLACEMENT,
       itemNumbered(1),
       itemNumbered(MANY_ROWS),
@@ -242,6 +268,10 @@ describe('the items these tests store', () => {
 
     expect(items.map((item) => groceryItemSchema.parse(item))).toEqual(items);
   });
+
+  it("include one from a newer image, which this image's schema refuses", () => {
+    expect(groceryItemSchema.safeParse(FROM_A_NEWER_IMAGE).success).toBe(false);
+  });
 });
 
 describe('upsertItem and getItem', () => {
@@ -249,7 +279,18 @@ describe('upsertItem and getItem', () => {
     { what: 'a needed item', item: NEEDED },
     { what: 'a purchased item', item: PURCHASED },
     { what: 'a deleted item, a tombstone,', item: DELETED },
-    { what: "an item at the shared schema's limits", item: AT_THE_LIMITS },
+    {
+      what: "an item at the shared schema's upper limits",
+      item: AT_THE_UPPER_LIMITS,
+    },
+    {
+      what: "an item at the shared schema's lower limits",
+      item: AT_THE_LOWER_LIMITS,
+    },
+    {
+      what: "an item that only a newer image's schema takes",
+      item: FROM_A_NEWER_IMAGE,
+    },
   ])('give back $what equal to the one stored', async ({ item }) => {
     const { repo } = await openRepo();
     repo.upsertItem(item, 1);
@@ -315,6 +356,19 @@ describe('upsertItem', () => {
     expect(repo.getItem(ITEM_ID)).toEqual(REPLACEMENT);
   });
 
+  // INSERT OR REPLACE would delete the row and insert another, under a new
+  // rowid, and a table that referenced grocery_items would see the delete.
+  it('changes the row of an item stored again in place, keeping its rowid', async () => {
+    const { db, repo } = await openRepo();
+    repo.upsertItem(NEEDED, 1);
+
+    repo.upsertItem(REPLACEMENT, 2);
+
+    expect(db.prepare('SELECT rowid FROM grocery_items').pluck().all()).toEqual(
+      [1],
+    );
+  });
+
   // Which version a row gets is the service's rule.
   it("stamps the version it's given and compares nothing, even below the row's version", async () => {
     const { repo } = await openRepo();
@@ -375,6 +429,15 @@ describe('listItemsChangedSince', () => {
       { syncVersion: 2, item: purchased },
       { syncVersion: 3, item: deleted },
     ]);
+  });
+
+  it("returns an item that only a newer image's schema takes as it was stored", async () => {
+    const { repo } = await openRepo();
+    repo.upsertItem(FROM_A_NEWER_IMAGE, 1);
+
+    const changes = repo.listItemsChangedSince(0, PAGE_SIZE);
+
+    expect(changes).toEqual([{ syncVersion: 1, item: FROM_A_NEWER_IMAGE }]);
   });
 
   it('returns the changes oldest first, and then by ID', async () => {

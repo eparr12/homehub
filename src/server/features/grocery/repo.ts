@@ -45,11 +45,12 @@ export interface GroceryRepo {
 
 // A grocery_items row as the statements below write and read it: instants in
 // epoch milliseconds (DATA-3), and is_deleted as 0 or 1, because
-// better-sqlite3 binds no boolean. Rows aren't parsed with Zod on the way out: only this repo
-// writes the table, and its CHECKs hold what these types promise (TS-5: inside
-// the boundary, trust the types). Parsing would also break a rollback, in
-// which an older image reads the rows a newer one wrote: its older schema
-// would turn a category it doesn't know into a 500 on every pull.
+// better-sqlite3 binds no boolean. The repo checks no item against the shared
+// schema, in or out: only it writes the table, and the table's CHECKs hold
+// what these types promise (TS-5: inside the boundary, trust the types). A
+// check would also break a rollback, in which an older image reads the rows a
+// newer one wrote and stores one again when an intent changes it: its older
+// schema would turn a category it doesn't know into a 500.
 interface ItemRow {
   readonly id: string;
   readonly name: string;
@@ -101,8 +102,8 @@ const SELECT_ITEM_SQL = `
 // place, where INSERT OR REPLACE would delete it and insert another, under a
 // new rowid, and with foreign keys on, that delete runs the ON DELETE action
 // of any table that references grocery_items: in a trial, CASCADE removed the
-// referencing rows. Nothing references grocery_items yet, so no test can tell
-// the two apart.
+// referencing rows. Nothing references grocery_items yet, so the rowid is what
+// a test can see: under the upsert, a row stored again keeps it.
 const UPSERT_ITEM_SQL = `
   INSERT INTO grocery_items (
     id, name, category, quantity, notes, status, added_by, device,
