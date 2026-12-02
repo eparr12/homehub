@@ -107,6 +107,7 @@ One SQLite file, opened by one server process, is the source of truth.
 - **DATA-9** The database file and its -wal and -shm files live on a disk that's local to the system that opens them: never on a network share, never in a cloud-synced folder such as OneDrive, and under Docker Desktop never in a folder shared from the host, where SQLite's locks and write-ahead log can't be trusted. There the database sits in a Docker volume. Backups are finished files and may sit in a host folder on a local disk.
 - **DATA-10** Backups use SQLite's online backup (`db.backup()`) or `VACUUM INTO`, never a file copy of a live database, and a restore is tested after any change to the backup code.
 - **DATA-11 (SHOULD)** Migrations are additive: add tables and columns in one release and remove old ones in a later release, so the previous image still runs if you roll back.
+- **DATA-12 (SHOULD)** A CHECK constraint holds only what can never be right, such as a status off its list or a quantity below 1, and has a name, which SQLite puts in the error. A limit that may grow, such as a name's length or a list of categories, lives in the Zod schema alone, because SQLite can't change a CHECK without rebuilding the table.
 
 ## Web app (React)
 
