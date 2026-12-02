@@ -121,7 +121,7 @@ const PURCHASED_DELETED_ITEM: ItemRow = {
 // schemas refuse it.
 const PAST_THE_LIMITS: ItemRow = {
   ...NEEDED_ITEM,
-  id: NEEDED_ITEM.id.toUpperCase(),
+  id: 'NOT A UUIDV7',
   name: 'n'.repeat(81),
   notes: 'n'.repeat(501),
   quantity: 100,
@@ -361,7 +361,7 @@ describe('grocery_items', () => {
     {
       // Deleting is is_deleted's job, never a status (SYNC-6). No purchase
       // time, so that only the status is wrong: with one, the status isn't
-      // purchased, and purchased_at_only_when_purchased fails too.
+      // purchased, and purchased_at_exactly_when_purchased fails too.
       what: 'a status off the list',
       item: { ...NEEDED_ITEM, status: 'deleted' },
       check: 'status_needed_or_purchased',
@@ -379,12 +379,12 @@ describe('grocery_items', () => {
     {
       what: 'a purchase time while needed',
       item: { ...NEEDED_ITEM, purchased_at: PURCHASED_AT },
-      check: 'purchased_at_only_when_purchased',
+      check: 'purchased_at_exactly_when_purchased',
     },
     {
       what: 'no purchase time once purchased',
       item: { ...NEEDED_ITEM, status: 'purchased' },
-      check: 'purchased_at_only_when_purchased',
+      check: 'purchased_at_exactly_when_purchased',
     },
   ])('refuses $what, by $check', async ({ item, check }) => {
     const db = await openMigratedDatabase();
@@ -436,11 +436,11 @@ describe('processed_mutations', () => {
 
   // The reasons are a list that grows, and the mutation ID's shape is the
   // intent schema's to check, as the item's limits are (DATA-12).
-  it("takes a rejected mutation with a reason off applyIntent's list and an ID in uppercase", async () => {
+  it("takes a rejected mutation with a reason off applyIntent's list and an ID with no UUID's shape", async () => {
     const db = await openMigratedDatabase();
     const mutation: MutationRow = {
       ...REJECTED_MUTATION,
-      mutation_id: REJECTED_MUTATION.mutation_id.toUpperCase(),
+      mutation_id: 'NOT A UUIDV7',
       reason: 'invalid-intent',
     };
 
@@ -459,12 +459,12 @@ describe('processed_mutations', () => {
     {
       what: 'a reason on an applied mutation',
       mutation: { ...APPLIED_MUTATION, reason: 'item-deleted' },
-      check: 'reason_only_when_rejected',
+      check: 'reason_exactly_when_rejected',
     },
     {
       what: 'no reason on a rejected mutation',
       mutation: { ...REJECTED_MUTATION, reason: null },
-      check: 'reason_only_when_rejected',
+      check: 'reason_exactly_when_rejected',
     },
   ])('refuses $what, by $check', async ({ mutation, check }) => {
     const db = await openMigratedDatabase();

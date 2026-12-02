@@ -1,4 +1,4 @@
--- The grocery list and the record of the mutations that changed it.
+-- The grocery list, and the record of every mutation the server has processed.
 --
 -- A CHECK holds only what can never be right, and has a name, which SQLite
 -- puts in the error, so a log line says which rule a write broke (DATA-12).
@@ -6,7 +6,7 @@
 -- categories, the short-name and device patterns, an ID's shape or the
 -- reasons, lives in the shared schemas alone, because SQLite can't change a
 -- CHECK without rebuilding the table. No column has a DEFAULT, so a write
--- that leaves one out fails.
+-- that leaves a required column out fails.
 
 -- groceryItemSchema's fields, with instants as epoch milliseconds (DATA-3).
 -- A deleted item stays as a tombstone, so that a pull returns it (SYNC-6).
@@ -35,7 +35,7 @@ CREATE TABLE grocery_items (
     CONSTRAINT sync_version_at_least_1 CHECK (sync_version >= 1),
   -- The reducer's rule, so that a write that breaks it fails here instead of
   -- reaching every device.
-  CONSTRAINT purchased_at_only_when_purchased
+  CONSTRAINT purchased_at_exactly_when_purchased
     CHECK ((purchased_at IS NOT NULL) = (status = 'purchased'))
 ) STRICT;
 
@@ -56,6 +56,6 @@ CREATE TABLE processed_mutations (
     CHECK (status IN ('applied', 'rejected')),
   reason TEXT,
   processed_at INTEGER NOT NULL,
-  CONSTRAINT reason_only_when_rejected
+  CONSTRAINT reason_exactly_when_rejected
     CHECK ((reason IS NOT NULL) = (status = 'rejected'))
 ) STRICT;
