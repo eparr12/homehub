@@ -600,8 +600,9 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
   applied; on error, record rejected with the reason. Return the result for
   each mutation and the version.
 - pull: rows with sync_version above `since`, ordered by sync_version,
-  tombstones included, up to 500; the cursor is the highest version
-  returned (or `since`), and a page never splits one version
+  tombstones included, in the repo's page: at least 500 rows when that
+  many are waiting, and always whole versions; the cursor is the highest
+  version returned (or `since`)
 - tests: a replayed batch applies once, every changed row carries the new
   version, a delete comes back as a tombstone, a rejected mutation doesn't
   block the ones after it, and paging never skips a version
