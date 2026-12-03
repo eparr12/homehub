@@ -203,13 +203,13 @@ applyIntent, in src/shared/grocery/reducer.ts, is that reducer. It takes the ite
 - No change returns the item it was given, untouched, updatedAt included, so a caller can tell that nothing changed with `===`. The list already shows what was asked, so it counts as done and nobody gets a notice: two of us checking off the same item with no signal is the usual case, and the first check-off's time stands. SetQuantity to the quantity the item has, and EditNotes to the notes it has, are no change too.
 - AddItem builds the item from the intent: needed, addedBy the short name of whoever made it, the intent's device, addedAt and updatedAt the intent's occurredAt, purchasedAt null, and not deleted.
 - A change sets updatedAt to the intent's occurredAt. MarkPurchased also sets purchasedAt to it, and NeedAgain clears purchasedAt. Nothing else moves: SetQuantity and EditNotes leave a checked-off item checked off, and DeleteItem keeps every other field (SYNC-6).
-- The three reasons are a closed list: item-not-found, item-deleted and item-exists. An ID is never used twice, so AddItem for a deleted item's ID is item-exists.
+- The three reasons are a closed list: item-not-found, item-deleted and item-exists. An ID is never used twice, so AddItem for a deleted item's ID is item-exists. On the wire, the push adds invalid-mutation, for an entry the server can't read, which never reaches applyIntent.
 - An item whose id isn't the intent's itemId is the caller's bug, and applyIntent throws (TS-7).
 - Changes apply in the order the server receives them, not by their clocks, so on the same field the later sync wins.
 
 ### Server
 
-- POST /api/grocery/sync/push applies a batch of mutations in order, in one transaction, and returns a result for each: applied, duplicate or rejected.
+- POST /api/grocery/sync/push takes 1 to 25 mutations and applies them in order, in one transaction. It returns the push's sync version and a result for each mutation, in the batch's order: applied, duplicate, or rejected with a reason. A mutation the server can't read is rejected with invalid-mutation and never recorded, and the rest still apply. A retry gets duplicate for an applied mutation and its rejection again for a rejected one. A change stamps its row with the push's version, and a mutation that changes nothing, such as a second check-off, is applied while its row keeps its version.
 - GET /api/grocery/sync/pull?since={version} returns a page of the rows changed after the client's cursor, tombstones included, oldest change first: at least 500 rows when that many are waiting, and always to the end of a version. With them come the new cursor, which is the page's last version (or since, for an empty page), and hasMore, which says whether more rows are waiting, so a client pulls again while it's true. From Phase 4, a pull also returns the current shopping session.
 - GET /api/events is a Server-Sent Events stream. After a commit that changed something, every connected client gets a `changed` event with no row data; data always travels through the pull endpoint.
 - Tables: grocery_items, processed_mutations (each mutation ID with its result) and sync_state, and from Phase 4 catalog_items, stores and shopping_sessions.
@@ -221,7 +221,7 @@ applyIntent, in src/shared/grocery/reducer.ts, is that reducer. It takes the ite
 UPDATE sync_state SET version = version + 1 WHERE id = 1 RETURNING version;
 ```
 
-SQLite allows one writer at a time, and better-sqlite3 runs each transaction synchronously, so versions are committed strictly in order and a client's cursor can never skip a row. The old PostgreSQL design needed a row lock to get this guarantee; SQLite gives it for free, as long as the bump and the writes share one transaction (SYNC-5).
+SQLite allows one writer at a time, and better-sqlite3 runs each transaction synchronously, so versions are committed strictly in order and a client's cursor can never skip a row. The old PostgreSQL design needed a row lock to get this guarantee; SQLite gives it for free, as long as the bump and the writes share one transaction (SYNC-5). Every push takes a version, even one that changes nothing, so the counter can run ahead of the newest row, and a cursor is always a row's version.
 
 ### Shopping Mode
 

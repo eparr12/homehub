@@ -1,11 +1,19 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import {
+  type GroceryIntent,
+  groceryIntentSchema,
+} from '../../../shared/grocery/intents.ts';
+import {
   type GroceryItem,
   groceryItemSchema,
 } from '../../../shared/grocery/item.ts';
 import { openMigratedDatabase } from '../../test-support.ts';
-import { createGroceryRepo, type GroceryRepo } from './repo.ts';
+import {
+  type ChangedItem,
+  createGroceryRepo,
+  type GroceryRepo,
+} from './repo.ts';
 import {
   createGroceryService,
   type GroceryService,
@@ -46,7 +54,8 @@ const DELETED: GroceryItem = {
 
 // A row that only a newer image's schema would take: a category this image's
 // schema doesn't list, and a name and a quantity past its limits. After a
-// rollback, an older image pulls the rows that a newer one wrote.
+// rollback, an older image pulls the rows that a newer one wrote, and checks
+// one off when a phone pushes that.
 const FROM_A_NEWER_IMAGE: GroceryItem = {
   ...NEEDED,
   category: 'pet-supplies' as string as GroceryItem['category'],
@@ -57,6 +66,257 @@ const FROM_A_NEWER_IMAGE: GroceryItem = {
 // More pulls than any case needs, so a hasMore that never turns false ends
 // the loop, and the test fails on the pages it made.
 const MAX_PULLS = 10;
+
+// Who pushes, and someone else. The first AddItem's device names the first,
+// so the second shows an actor taken from the device.
+const ACTOR = 'alex';
+const OTHER_ACTOR = 'sam';
+
+// The fixed clock's instant, and the same in epoch milliseconds, as
+// processed_at holds it (DATA-3).
+const PUSHED_AT = Temporal.Instant.from('2026-11-28T16:10:02.537Z');
+const PUSHED_AT_MS = 1795882202537;
+
+// When the changes below were made, after every item was added.
+const CHANGED_AT = '2026-11-28T16:08:41.530Z';
+const LATER = '2026-11-28T16:09:15.000Z';
+// When a change is sent again under a new mutation ID, after all of them.
+const SENT_AGAIN_AT = '2026-11-28T16:09:58.877Z';
+
+// What most real items are: no notes, and one of it.
+const ADD_MILK = {
+  intent: 'AddItem',
+  mutationId: mutationId(1),
+  itemId: itemId(1),
+  occurredAt: '2026-11-28T16:05:00.000Z',
+  device: 'alex-phone',
+  name: 'Milk',
+  category: 'dairy',
+  quantity: 1,
+  notes: '',
+} as const satisfies GroceryIntent;
+
+// The other end: notes, and more than one.
+const ADD_EGGS = {
+  intent: 'AddItem',
+  mutationId: mutationId(2),
+  itemId: itemId(2),
+  occurredAt: '2026-11-28T16:05:30.250Z',
+  device: 'wall',
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 12,
+  notes: 'Brown, free range',
+} as const satisfies GroceryIntent;
+
+const ADD_BREAD = {
+  intent: 'AddItem',
+  mutationId: mutationId(3),
+  itemId: itemId(3),
+  occurredAt: '2026-11-28T16:06:12.537Z',
+  device: 'sam-phone',
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 2,
+  notes: 'Sliced',
+} as const satisfies GroceryIntent;
+
+const MARK_MILK = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(4),
+  itemId: ADD_MILK.itemId,
+  occurredAt: CHANGED_AT,
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+const MARK_EGGS = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(5),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: CHANGED_AT,
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+// Later than MARK_EGGS, so updatedAt shows which of the two came last.
+const SET_EGGS_QUANTITY = {
+  intent: 'SetQuantity',
+  mutationId: mutationId(6),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: LATER,
+  device: 'wall',
+  quantity: 6,
+} as const satisfies GroceryIntent;
+
+const DELETE_MILK = {
+  intent: 'DeleteItem',
+  mutationId: mutationId(7),
+  itemId: ADD_MILK.itemId,
+  occurredAt: LATER,
+  device: 'alex-phone',
+} as const satisfies GroceryIntent;
+
+const DELETE_BREAD = {
+  intent: 'DeleteItem',
+  mutationId: mutationId(8),
+  itemId: ADD_BREAD.itemId,
+  occurredAt: CHANGED_AT,
+  device: 'alex-phone',
+} as const satisfies GroceryIntent;
+
+// Later than MARK_EGGS, so the tombstone of a checked-off item shows it.
+const DELETE_EGGS = {
+  intent: 'DeleteItem',
+  mutationId: mutationId(9),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: LATER,
+  device: 'wall',
+} as const satisfies GroceryIntent;
+
+// A check-off of an item that was never added: item-not-found.
+const MARK_UNKNOWN = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(10),
+  itemId: itemId(9),
+  occurredAt: CHANGED_AT,
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+// A check-off of bread after DELETE_BREAD: item-deleted.
+const MARK_BREAD = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(11),
+  itemId: ADD_BREAD.itemId,
+  occurredAt: LATER,
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+// Milk added again, as something else, under a new mutation ID: item-exists.
+const ADD_MILK_AGAIN = {
+  ...ADD_MILK,
+  mutationId: mutationId(12),
+  occurredAt: LATER,
+  name: 'Oat milk',
+} as const satisfies GroceryIntent;
+
+// What the list already shows, sent again under a new mutation ID.
+const MARK_EGGS_AGAIN = {
+  ...MARK_EGGS,
+  mutationId: mutationId(13),
+  occurredAt: SENT_AGAIN_AT,
+} as const satisfies GroceryIntent;
+const SET_EGGS_QUANTITY_UNCHANGED = {
+  ...SET_EGGS_QUANTITY,
+  mutationId: mutationId(14),
+  occurredAt: SENT_AGAIN_AT,
+  quantity: ADD_EGGS.quantity,
+} as const satisfies GroceryIntent;
+const DELETE_MILK_AGAIN = {
+  ...DELETE_MILK,
+  mutationId: mutationId(15),
+  occurredAt: SENT_AGAIN_AT,
+} as const satisfies GroceryIntent;
+
+// Changes made at the very instant the eggs were added, each to a field of
+// its own.
+const MARK_EGGS_AS_ADDED = {
+  ...MARK_EGGS,
+  mutationId: mutationId(16),
+  occurredAt: ADD_EGGS.occurredAt,
+} as const satisfies GroceryIntent;
+const SET_EGGS_QUANTITY_AS_ADDED = {
+  ...SET_EGGS_QUANTITY,
+  mutationId: mutationId(18),
+  occurredAt: ADD_EGGS.occurredAt,
+} as const satisfies GroceryIntent;
+const EDIT_EGGS_NOTES_AS_ADDED = {
+  intent: 'EditNotes',
+  mutationId: mutationId(19),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: ADD_EGGS.occurredAt,
+  device: 'wall',
+  notes: 'White, large',
+} as const satisfies GroceryIntent;
+const DELETE_EGGS_AS_ADDED = {
+  ...DELETE_EGGS,
+  mutationId: mutationId(20),
+  occurredAt: ADD_EGGS.occurredAt,
+} as const satisfies GroceryIntent;
+
+// Another change under ADD_MILK's mutation ID.
+const DELETE_MILK_UNDER_ADD_MILKS_ID = {
+  ...DELETE_MILK,
+  mutationId: ADD_MILK.mutationId,
+} as const satisfies GroceryIntent;
+
+const MARK_FROM_A_NEWER_IMAGE = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(17),
+  itemId: FROM_A_NEWER_IMAGE.id,
+  occurredAt: CHANGED_AT,
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+const PUSHED_INTENTS: readonly GroceryIntent[] = [
+  ADD_MILK,
+  ADD_EGGS,
+  ADD_BREAD,
+  MARK_MILK,
+  MARK_EGGS,
+  SET_EGGS_QUANTITY,
+  DELETE_MILK,
+  DELETE_BREAD,
+  DELETE_EGGS,
+  MARK_UNKNOWN,
+  MARK_BREAD,
+  ADD_MILK_AGAIN,
+  MARK_EGGS_AGAIN,
+  SET_EGGS_QUANTITY_UNCHANGED,
+  DELETE_MILK_AGAIN,
+  MARK_EGGS_AS_ADDED,
+  SET_EGGS_QUANTITY_AS_ADDED,
+  EDIT_EGGS_NOTES_AS_ADDED,
+  DELETE_EGGS_AS_ADDED,
+  DELETE_MILK_UNDER_ADD_MILKS_ID,
+  MARK_FROM_A_NEWER_IMAGE,
+];
+
+const MILK = itemFrom(ADD_MILK);
+const EGGS = itemFrom(ADD_EGGS);
+const BREAD = itemFrom(ADD_BREAD);
+
+const MILK_CHECKED_OFF: GroceryItem = {
+  ...MILK,
+  status: 'purchased',
+  purchasedAt: MARK_MILK.occurredAt,
+  updatedAt: MARK_MILK.occurredAt,
+};
+
+const EGGS_CHECKED_OFF: GroceryItem = {
+  ...EGGS,
+  status: 'purchased',
+  purchasedAt: MARK_EGGS.occurredAt,
+  updatedAt: MARK_EGGS.occurredAt,
+};
+
+const MILK_DELETED: GroceryItem = {
+  ...MILK,
+  isDeleted: true,
+  updatedAt: DELETE_MILK.occurredAt,
+};
+
+const BREAD_DELETED: GroceryItem = {
+  ...BREAD,
+  isDeleted: true,
+  updatedAt: DELETE_BREAD.occurredAt,
+};
+
+const APPLIED = { status: 'applied' } as const;
+const DUPLICATE = { status: 'duplicate' } as const;
+const INVALID = { status: 'rejected', reason: 'invalid-mutation' } as const;
+
+const REFUSAL = 'refused by the test';
+
+type AddItem = Extract<GroceryIntent, { intent: 'AddItem' }>;
 
 interface PageSummary {
   readonly count: number;
@@ -74,6 +334,29 @@ function itemIds(count: number): string[] {
   return Array.from({ length: count }, (_, index) => itemId(index + 1));
 }
 
+/** A UUIDv7 for mutation `n`, unlike any item's ID. */
+function mutationId(n: number): string {
+  return `019ad3c2-6a00-7b1c-9d2e-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** The item an AddItem builds when ACTOR pushes it. */
+function itemFrom(add: AddItem): GroceryItem {
+  return {
+    id: add.itemId,
+    name: add.name,
+    category: add.category,
+    quantity: add.quantity,
+    notes: add.notes,
+    status: 'needed',
+    addedBy: ACTOR,
+    device: add.device,
+    addedAt: add.occurredAt,
+    updatedAt: add.occurredAt,
+    purchasedAt: null,
+    isDeleted: false,
+  };
+}
+
 async function openService(): Promise<{
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
@@ -81,7 +364,11 @@ async function openService(): Promise<{
 }> {
   const db = await openMigratedDatabase();
   const repo = createGroceryRepo(db);
-  return { db, repo, service: createGroceryService({ repo }) };
+  return {
+    db,
+    repo,
+    service: createGroceryService({ db, repo, clock: () => PUSHED_AT }),
+  };
 }
 
 /**
@@ -105,16 +392,84 @@ function setSyncStateVersion(db: Database.Database, version: number): void {
   db.prepare('UPDATE sync_state SET version = ? WHERE id = 1').run(version);
 }
 
-/** Every grocery table, and how many rows the connection has ever written. */
-function databaseState(db: Database.Database): unknown {
+function syncStateVersion(db: Database.Database): unknown {
+  return db.prepare('SELECT version FROM sync_state').pluck().get();
+}
+
+/** Every stored item with its version, oldest change first and then by ID. */
+function storedItems(repo: GroceryRepo): readonly ChangedItem[] {
+  return repo.listItemsChangedSince(0, PULL_PAGE_SIZE);
+}
+
+/** processed_mutations, row by row, as SQLite holds it. */
+function records(db: Database.Database): unknown[] {
+  return db
+    .prepare('SELECT * FROM processed_mutations ORDER BY mutation_id')
+    .all();
+}
+
+/** The row a push at PUSHED_AT records for an applied mutation. */
+function appliedRecord(id: string): unknown {
+  return {
+    mutation_id: id,
+    status: 'applied',
+    reason: null,
+    processed_at: PUSHED_AT_MS,
+  };
+}
+
+/** The row a push at PUSHED_AT records for a rejected mutation. */
+function rejectedRecord(id: string, reason: string): unknown {
+  return {
+    mutation_id: id,
+    status: 'rejected',
+    reason,
+    processed_at: PUSHED_AT_MS,
+  };
+}
+
+/** Every grocery table, row by row. */
+function groceryTables(db: Database.Database): {
+  readonly syncState: unknown[];
+  readonly items: unknown[];
+  readonly mutations: unknown[];
+} {
   return {
     syncState: db.prepare('SELECT * FROM sync_state').all(),
     items: db.prepare('SELECT * FROM grocery_items ORDER BY id').all(),
-    mutations: db
-      .prepare('SELECT * FROM processed_mutations ORDER BY mutation_id')
-      .all(),
+    mutations: records(db),
+  };
+}
+
+/** Every grocery table, and how many rows the connection has ever written. */
+function databaseState(db: Database.Database): unknown {
+  return {
+    ...groceryTables(db),
     rowsWritten: db.prepare('SELECT total_changes() AS n').pluck().get(),
   };
+}
+
+/**
+ * Makes SQLite refuse to record one mutation ID, as a full disk or a broken
+ * CHECK would, with a temporary trigger that raises ABORT before that insert
+ * into processed_mutations, so the real repo stays in the test (TEST-6). A
+ * trigger takes no bound parameter, so the ID waits in a temporary table,
+ * and the message is a constant in code (DATA-6).
+ */
+function refuseToRecord(db: Database.Database, refusedId: string): void {
+  db.exec(`
+    CREATE TEMP TABLE refused_mutations (
+      mutation_id TEXT NOT NULL PRIMARY KEY
+    ) STRICT;
+    CREATE TEMP TRIGGER refuse_to_record
+    BEFORE INSERT ON processed_mutations
+    WHEN NEW.mutation_id IN (SELECT mutation_id FROM refused_mutations)
+    BEGIN
+      SELECT RAISE(ABORT, '${REFUSAL}');
+    END;`);
+  db.prepare('INSERT INTO refused_mutations (mutation_id) VALUES (?)').run(
+    refusedId,
+  );
 }
 
 /**
@@ -141,6 +496,16 @@ function pullUntilDone(service: GroceryService): {
 describe('the items these tests store', () => {
   it("include one from a newer image, which this image's schema refuses", () => {
     expect(groceryItemSchema.safeParse(FROM_A_NEWER_IMAGE).success).toBe(false);
+  });
+});
+
+describe('the intents these tests push', () => {
+  // The service trusts its input, so the tests give it only what
+  // pushRequestSchema could hand it.
+  it('are ones the intent schema takes as they are', () => {
+    expect(
+      PUSHED_INTENTS.map((intent) => groceryIntentSchema.parse(intent)),
+    ).toEqual(PUSHED_INTENTS);
   });
 });
 
@@ -297,4 +662,565 @@ describe('pull, page by page', () => {
       });
     },
   );
+});
+
+describe('push', () => {
+  it("applies an AddItem: answers it at the push's version, stores the item it builds at that version, and records it at the clock's instant", async () => {
+    const { db, repo, service } = await openService();
+
+    const outcome = service.push([ADD_MILK], ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      records: records(db),
+    }).toEqual({
+      outcome: { syncVersion: 1, results: [APPLIED], changes: 1 },
+      items: [{ syncVersion: 1, item: MILK }],
+      records: [
+        {
+          mutation_id: ADD_MILK.mutationId,
+          status: 'applied',
+          reason: null,
+          // 2026-11-28T16:10:02.537Z
+          processed_at: 1795882202537,
+        },
+      ],
+    });
+  });
+
+  it('stores an added item as added by the actor it is given, whatever device the intent names', async () => {
+    const { repo, service } = await openService();
+
+    service.push([ADD_MILK], OTHER_ACTOR);
+
+    expect(repo.getItem(ADD_MILK.itemId)).toEqual({
+      ...MILK,
+      addedBy: OTHER_ACTOR,
+    });
+  });
+
+  // The service parses nothing it stores; this checks what the reducer and
+  // the repo give it.
+  it('stores items that the shared schema takes as they are', async () => {
+    const { repo, service } = await openService();
+
+    service.push(
+      [ADD_MILK, ADD_EGGS, ADD_BREAD, MARK_EGGS, DELETE_BREAD],
+      ACTOR,
+    );
+
+    const items = storedItems(repo).map(({ item }) => item);
+    expect({
+      count: items.length,
+      parsed: items.map((item) => groceryItemSchema.parse(item)),
+    }).toEqual({ count: 3, parsed: items });
+  });
+
+  it('stamps the rows a later push changes with its version, and leaves the others at theirs', async () => {
+    const { db, repo, service } = await openService();
+    service.push([ADD_MILK, ADD_EGGS, ADD_BREAD], ACTOR);
+
+    const { syncVersion } = service.push([MARK_MILK, DELETE_BREAD], ACTOR);
+
+    expect({
+      syncVersion,
+      items: storedItems(repo),
+      syncState: syncStateVersion(db),
+    }).toEqual({
+      syncVersion: 2,
+      items: [
+        { syncVersion: 1, item: EGGS },
+        { syncVersion: 2, item: MILK_CHECKED_OFF },
+        { syncVersion: 2, item: BREAD_DELETED },
+      ],
+      syncState: 2,
+    });
+  });
+
+  it("applies each mutation of a batch on what the one before it left, and stores the item once, at the push's version", async () => {
+    const { repo, service } = await openService();
+
+    const outcome = service.push(
+      [ADD_EGGS, MARK_EGGS, SET_EGGS_QUANTITY],
+      ACTOR,
+    );
+
+    expect({ outcome, items: storedItems(repo) }).toEqual({
+      outcome: {
+        syncVersion: 1,
+        results: [APPLIED, APPLIED, APPLIED],
+        changes: 3,
+      },
+      items: [
+        {
+          syncVersion: 1,
+          item: {
+            ...EGGS_CHECKED_OFF,
+            quantity: SET_EGGS_QUANTITY.quantity,
+            updatedAt: SET_EGGS_QUANTITY.occurredAt,
+          },
+        },
+      ],
+    });
+  });
+
+  it('rejects a MarkPurchased that comes before its AddItem as item-not-found, and applies the AddItem', async () => {
+    const { repo, service } = await openService();
+
+    const outcome = service.push([MARK_EGGS, ADD_EGGS], ACTOR);
+
+    expect({ outcome, items: storedItems(repo) }).toEqual({
+      outcome: {
+        syncVersion: 1,
+        results: [{ status: 'rejected', reason: 'item-not-found' }, APPLIED],
+        changes: 1,
+      },
+      items: [{ syncVersion: 1, item: EGGS }],
+    });
+  });
+
+  it('changes only the item a mutation names', async () => {
+    const { repo, service } = await openService();
+    service.push([ADD_MILK, ADD_EGGS], ACTOR);
+
+    service.push([MARK_EGGS], ACTOR);
+
+    expect(storedItems(repo)).toEqual([
+      { syncVersion: 1, item: MILK },
+      { syncVersion: 2, item: EGGS_CHECKED_OFF },
+    ]);
+  });
+
+  // Each refusal comes after ADD_MILK, ADD_EGGS, ADD_BREAD and DELETE_BREAD,
+  // with MARK_EGGS after it in the same batch.
+  it.each([
+    { reason: 'item-not-found', refused: MARK_UNKNOWN },
+    { reason: 'item-deleted', refused: MARK_BREAD },
+    { reason: 'item-exists', refused: ADD_MILK_AGAIN },
+  ])(
+    'answers and records $reason, applies the mutation after it, and changes no other row',
+    async ({ reason, refused }) => {
+      const { db, repo, service } = await openService();
+      service.push([ADD_MILK, ADD_EGGS, ADD_BREAD, DELETE_BREAD], ACTOR);
+
+      const outcome = service.push([refused, MARK_EGGS], ACTOR);
+
+      expect({
+        outcome,
+        records: records(db),
+        items: storedItems(repo),
+      }).toEqual({
+        outcome: {
+          syncVersion: 2,
+          results: [{ status: 'rejected', reason }, APPLIED],
+          changes: 1,
+        },
+        // By mutation ID, which puts MARK_EGGS before DELETE_BREAD.
+        records: [
+          appliedRecord(ADD_MILK.mutationId),
+          appliedRecord(ADD_EGGS.mutationId),
+          appliedRecord(ADD_BREAD.mutationId),
+          appliedRecord(MARK_EGGS.mutationId),
+          appliedRecord(DELETE_BREAD.mutationId),
+          rejectedRecord(refused.mutationId, reason),
+        ],
+        items: [
+          { syncVersion: 1, item: MILK },
+          { syncVersion: 1, item: BREAD_DELETED },
+          { syncVersion: 2, item: EGGS_CHECKED_OFF },
+        ],
+      });
+    },
+  );
+
+  // Each is sent under a new mutation ID, later than anything the item
+  // records.
+  it.each([
+    {
+      what: 'a second check-off',
+      earlier: [ADD_EGGS, MARK_EGGS],
+      repeat: MARK_EGGS_AGAIN,
+    },
+    {
+      what: 'a quantity the item has',
+      earlier: [ADD_EGGS],
+      repeat: SET_EGGS_QUANTITY_UNCHANGED,
+    },
+    {
+      what: 'a second delete',
+      earlier: [ADD_MILK, DELETE_MILK],
+      repeat: DELETE_MILK_AGAIN,
+    },
+  ])(
+    'applies $what as no change: recorded as applied, with the item and its version as they were',
+    async ({ earlier, repeat }) => {
+      const { db, repo, service } = await openService();
+      service.push(earlier, ACTOR);
+      const items = storedItems(repo);
+
+      const outcome = service.push([repeat], ACTOR);
+
+      expect({
+        outcome,
+        items: storedItems(repo),
+        records: records(db),
+      }).toEqual({
+        outcome: { syncVersion: 2, results: [APPLIED], changes: 0 },
+        items,
+        records: [...earlier, repeat].map(({ mutationId: id }) =>
+          appliedRecord(id),
+        ),
+      });
+    },
+  );
+
+  // Two taps can carry the same millisecond, so a change is never told by
+  // its time. Each case changes another field, so a comparison of updatedAt
+  // and any one field still shows.
+  it.each([
+    {
+      what: 'a check-off',
+      change: MARK_EGGS_AS_ADDED,
+      item: { ...EGGS, status: 'purchased', purchasedAt: ADD_EGGS.occurredAt },
+    },
+    {
+      what: 'a new quantity',
+      change: SET_EGGS_QUANTITY_AS_ADDED,
+      item: { ...EGGS, quantity: SET_EGGS_QUANTITY_AS_ADDED.quantity },
+    },
+    {
+      what: 'new notes',
+      change: EDIT_EGGS_NOTES_AS_ADDED,
+      item: { ...EGGS, notes: EDIT_EGGS_NOTES_AS_ADDED.notes },
+    },
+    {
+      what: 'a delete',
+      change: DELETE_EGGS_AS_ADDED,
+      item: { ...EGGS, isDeleted: true },
+    },
+  ])(
+    "stores $what made at the very instant of the item's last change",
+    async ({ change, item }) => {
+      const { repo, service } = await openService();
+      service.push([ADD_EGGS], ACTOR);
+
+      const outcome = service.push([change], ACTOR);
+
+      expect({ changes: outcome.changes, items: storedItems(repo) }).toEqual({
+        changes: 1,
+        items: [{ syncVersion: 2, item }],
+      });
+    },
+  );
+
+  it('rejects an unreadable entry as invalid-mutation in its place, records only the others, and applies them', async () => {
+    const { db, repo, service } = await openService();
+
+    const outcome = service.push([ADD_MILK, null, ADD_EGGS], ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      records: records(db),
+    }).toEqual({
+      outcome: {
+        syncVersion: 1,
+        results: [APPLIED, INVALID, APPLIED],
+        changes: 2,
+      },
+      items: [
+        { syncVersion: 1, item: MILK },
+        { syncVersion: 1, item: EGGS },
+      ],
+      records: [
+        appliedRecord(ADD_MILK.mutationId),
+        appliedRecord(ADD_EGGS.mutationId),
+      ],
+    });
+  });
+
+  it('answers a batch of nothing but unreadable entries with rejections, stores and records nothing, and still takes a version', async () => {
+    const { db, repo, service } = await openService();
+
+    const outcome = service.push([null, null], ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      records: records(db),
+    }).toEqual({
+      outcome: { syncVersion: 1, results: [INVALID, INVALID], changes: 0 },
+      items: [],
+      records: [],
+    });
+  });
+
+  it("keeps a deleted item as a tombstone at the push's version, with every other field as it was", async () => {
+    const { repo, service } = await openService();
+    service.push([ADD_EGGS, MARK_EGGS], ACTOR);
+
+    service.push([DELETE_EGGS], ACTOR);
+
+    expect(storedItems(repo)).toEqual([
+      {
+        syncVersion: 2,
+        item: {
+          ...EGGS_CHECKED_OFF,
+          isDeleted: true,
+          updatedAt: DELETE_EGGS.occurredAt,
+        },
+      },
+    ]);
+  });
+
+  // After a rollback, this image checks off rows that a newer one wrote.
+  it("checks off an item that only a newer image's schema takes, and keeps its values", async () => {
+    const { db, repo, service } = await openService();
+    repo.upsertItem(FROM_A_NEWER_IMAGE, 1);
+    setSyncStateVersion(db, 1);
+
+    service.push([MARK_FROM_A_NEWER_IMAGE], ACTOR);
+
+    expect(storedItems(repo)).toEqual([
+      {
+        syncVersion: 2,
+        item: {
+          ...FROM_A_NEWER_IMAGE,
+          status: 'purchased',
+          purchasedAt: MARK_FROM_A_NEWER_IMAGE.occurredAt,
+          updatedAt: MARK_FROM_A_NEWER_IMAGE.occurredAt,
+        },
+      },
+    ]);
+  });
+
+  it('reads the clock once, before the transaction, and records the whole batch at that instant', async () => {
+    const db = await openMigratedDatabase();
+    const repo = createGroceryRepo(db);
+    // Whether a transaction was open at each reading. Each reading is a
+    // millisecond after the one before.
+    const readings: boolean[] = [];
+    const clock = (): Temporal.Instant => {
+      readings.push(db.inTransaction);
+      return Temporal.Instant.fromEpochMilliseconds(
+        PUSHED_AT_MS + readings.length - 1,
+      );
+    };
+    const service = createGroceryService({ db, repo, clock });
+
+    service.push([ADD_MILK, ADD_EGGS, MARK_EGGS], ACTOR);
+
+    expect({ readings, records: records(db) }).toEqual({
+      readings: [false],
+      records: [
+        appliedRecord(ADD_MILK.mutationId),
+        appliedRecord(ADD_EGGS.mutationId),
+        appliedRecord(MARK_EGGS.mutationId),
+      ],
+    });
+  });
+});
+
+describe('push, given a mutation ID it has recorded', () => {
+  it('answers a replayed batch with duplicates and changes nothing, though the replay takes a version', async () => {
+    const { db, repo, service } = await openService();
+    const batch = [ADD_MILK, ADD_EGGS, MARK_EGGS];
+    service.push(batch, ACTOR);
+    const before = { items: storedItems(repo), records: records(db) };
+
+    const replay = service.push(batch, ACTOR);
+
+    expect({
+      replay,
+      items: storedItems(repo),
+      records: records(db),
+    }).toEqual({
+      replay: {
+        syncVersion: 2,
+        results: [DUPLICATE, DUPLICATE, DUPLICATE],
+        changes: 0,
+      },
+      ...before,
+    });
+  });
+
+  // Its first answer may never have arrived, and the client has to show the
+  // refusal (SYNC-9).
+  it('answers a replayed rejection with its rejection again', async () => {
+    const { service } = await openService();
+    service.push([MARK_EGGS], ACTOR);
+
+    const replay = service.push([MARK_EGGS], ACTOR);
+
+    expect(replay).toEqual({
+      syncVersion: 2,
+      results: [{ status: 'rejected', reason: 'item-not-found' }],
+      changes: 0,
+    });
+  });
+
+  // After a rollback, an older image reads the reasons a newer one recorded.
+  it("answers a replayed rejection with the reason it was recorded with, even one this image doesn't know", async () => {
+    const { repo, service } = await openService();
+    repo.recordMutation(
+      MARK_EGGS.mutationId,
+      { status: 'rejected', reason: 'reason-from-a-newer-image' },
+      PUSHED_AT,
+    );
+
+    const replay = service.push([MARK_EGGS], ACTOR);
+
+    expect(replay.results).toEqual([
+      { status: 'rejected', reason: 'reason-from-a-newer-image' },
+    ]);
+  });
+
+  // A client that tries the change again sends a new mutation ID.
+  it('keeps a rejected mutation rejected on a retry, even when it would apply now', async () => {
+    const { repo, service } = await openService();
+    service.push([MARK_EGGS], ACTOR);
+    service.push([ADD_EGGS], ACTOR);
+
+    const replay = service.push([MARK_EGGS], ACTOR);
+
+    expect({ replay, items: storedItems(repo) }).toEqual({
+      replay: {
+        syncVersion: 3,
+        results: [{ status: 'rejected', reason: 'item-not-found' }],
+        changes: 0,
+      },
+      items: [{ syncVersion: 2, item: EGGS }],
+    });
+  });
+
+  // The mutation ID alone decides what's a retry.
+  it('answers a known mutation ID as a duplicate and changes nothing, even when it carries another change from another actor', async () => {
+    const { db, repo, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    const before = { items: storedItems(repo), records: records(db) };
+
+    const outcome = service.push([DELETE_MILK_UNDER_ADD_MILKS_ID], OTHER_ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      records: records(db),
+    }).toEqual({
+      outcome: { syncVersion: 2, results: [DUPLICATE], changes: 0 },
+      ...before,
+    });
+  });
+
+  it('applies a mutation ID that comes twice in one batch once: applied, then duplicate, with one record', async () => {
+    const { db, service } = await openService();
+
+    const outcome = service.push([ADD_MILK, ADD_MILK], ACTOR);
+
+    expect({ results: outcome.results, records: records(db) }).toEqual({
+      results: [APPLIED, DUPLICATE],
+      records: [appliedRecord(ADD_MILK.mutationId)],
+    });
+  });
+});
+
+// In the batch of four, SQLite refuses to record the third mutation.
+describe('push, when SQLite refuses a write part-way', () => {
+  const batch = [ADD_EGGS, MARK_MILK, SET_EGGS_QUANTITY, ADD_BREAD];
+
+  it('throws that error, and leaves every table as it was before the batch, its version included', async () => {
+    const { db, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    refuseToRecord(db, SET_EGGS_QUANTITY.mutationId);
+    const before = groceryTables(db);
+
+    expect(() => service.push(batch, ACTOR)).toThrow(REFUSAL);
+    expect({
+      tables: groceryTables(db),
+      inTransaction: db.inTransaction,
+    }).toEqual({ tables: before, inTransaction: false });
+  });
+
+  // Most pushes carry one mutation, so a batch of one needs the transaction
+  // as much as a batch of four.
+  it('throws that error for a batch of one, and leaves every table as it was before it, its version included', async () => {
+    const { db, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    refuseToRecord(db, ADD_BREAD.mutationId);
+    const before = groceryTables(db);
+
+    expect(() => service.push([ADD_BREAD], ACTOR)).toThrow(REFUSAL);
+    expect({
+      tables: groceryTables(db),
+      inTransaction: db.inTransaction,
+    }).toEqual({ tables: before, inTransaction: false });
+  });
+
+  it('applies the same batch on a retry once SQLite takes it, at the version the failed attempt would have had', async () => {
+    const { db, repo, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    refuseToRecord(db, SET_EGGS_QUANTITY.mutationId);
+    expect(() => service.push(batch, ACTOR)).toThrow(REFUSAL);
+    db.exec('DROP TRIGGER refuse_to_record');
+
+    const retry = service.push(batch, ACTOR);
+
+    expect({ retry, items: storedItems(repo) }).toEqual({
+      retry: {
+        syncVersion: 2,
+        results: [APPLIED, APPLIED, APPLIED, APPLIED],
+        changes: 4,
+      },
+      items: [
+        { syncVersion: 2, item: MILK_CHECKED_OFF },
+        {
+          syncVersion: 2,
+          item: {
+            ...EGGS,
+            quantity: SET_EGGS_QUANTITY.quantity,
+            updatedAt: SET_EGGS_QUANTITY.occurredAt,
+          },
+        },
+        { syncVersion: 2, item: BREAD },
+      ],
+    });
+  });
+});
+
+describe('push, then pull', () => {
+  it("brings what the pushes changed, in the pushes' order", async () => {
+    const { service } = await openService();
+    service.push([ADD_MILK, ADD_EGGS], ACTOR);
+    service.push([MARK_MILK], ACTOR);
+    service.push([ADD_BREAD], ACTOR);
+
+    expect(service.pull(0)).toEqual({
+      items: [EGGS, MILK_CHECKED_OFF, BREAD],
+      cursor: 3,
+      hasMore: false,
+    });
+  });
+
+  it('brings a deleted item back as a tombstone', async () => {
+    const { service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    service.push([DELETE_MILK], ACTOR);
+
+    expect(service.pull(1)).toEqual({
+      items: [MILK_DELETED],
+      cursor: 2,
+      hasMore: false,
+    });
+  });
+
+  it('answers the cursor of the last change after a replayed push, while sync_state is one ahead', async () => {
+    const { db, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    service.push([ADD_MILK], ACTOR);
+
+    expect({ pull: service.pull(0), syncState: syncStateVersion(db) }).toEqual({
+      pull: { items: [MILK], cursor: 1, hasMore: false },
+      syncState: 2,
+    });
+  });
 });
