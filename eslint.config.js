@@ -29,6 +29,8 @@ const WEB_RUNS_NO_SERVER_CODE =
   'src/web never imports runtime code from src/server (ARCH-2).';
 const WEB_TAKES_ONLY_APP_TYPE =
   'Of src/server, src/web imports only `import type { AppType }` (ARCH-2).';
+const WEB_CALLS_NO_TEMPORAL =
+  "src/web's lib declares Temporal only for the server's types, and a browser may lack it: take the time from the now() helper (TS-8).";
 const SERVER_NEVER_IMPORTS_WEB =
   'src/server never imports from src/web (ARCH-3).';
 const SPECS_USE_THE_GUARD =
@@ -95,11 +97,32 @@ export default defineConfig(
   {
     files: ['src/web/**/*.{ts,tsx}'],
     rules: {
+      // The web config's lib has esnext.temporal only so that the server's
+      // files, which AppType reaches, typecheck there. Safari doesn't ship
+      // Temporal yet, so web code that called it would break on the iPhones.
+      // This rule refuses the global and no-restricted-syntax below refuses
+      // the property, and a type-only use passes. What still gets past
+      // includes `const { Temporal } = globalThis`,
+      // `Reflect.get(globalThis, 'Temporal')` and a key in a variable, such
+      // as `globalThis[key]`.
+      'no-restricted-globals': [
+        'error',
+        { name: 'Temporal', message: WEB_CALLS_NO_TEMPORAL },
+      ],
       'no-restricted-syntax': [
         'error',
         {
           selector: 'ImportExpression[source.value=/(^|\\/)server\\//]',
           message: WEB_RUNS_NO_SERVER_CODE,
+        },
+        // Temporal as a property, such as globalThis.Temporal,
+        // window.Temporal or self.Temporal, which no-restricted-globals
+        // doesn't see (with checkGlobalObject, it sees globalThis alone).
+        // Not no-restricted-properties: the src/** block below replaces that
+        // rule's options.
+        {
+          selector: 'MemberExpression[property.name="Temporal"]',
+          message: WEB_CALLS_NO_TEMPORAL,
         },
       ],
       'no-restricted-imports': [

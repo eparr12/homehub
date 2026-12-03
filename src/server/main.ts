@@ -18,6 +18,8 @@ const BACKUPS_FOLDER = 'backups';
 const WEB_BUILD_DIR = fileURLToPath(new URL('../../dist/web', import.meta.url));
 
 const log = pino();
+// The one clock that the migrator and the app read (TS-8).
+const clock = (): Temporal.Instant => Temporal.Now.instant();
 
 // Unhandled rejections arrive here too, because Node raises them as uncaught
 // exceptions. Log once and exit, so Docker restarts the container (OBS-4).
@@ -54,7 +56,7 @@ const db = openDatabase(join(dataDir, DATABASE_FILE));
 await migrate(db, {
   migrationsDir: MIGRATIONS_DIR,
   backupsDir,
-  clock: () => Temporal.Now.instant(),
+  clock,
   log,
 });
 
@@ -69,7 +71,8 @@ if (webDir === undefined) {
 
 const server = serve(
   {
-    fetch: createApp({ db, log, allowedUsers, devUser, webDir, version }).fetch,
+    fetch: createApp({ db, log, clock, allowedUsers, devUser, webDir, version })
+      .fetch,
     hostname: config.value.host,
     port: config.value.port,
   },
