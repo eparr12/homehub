@@ -231,6 +231,7 @@ const MIXED_BATCH = [
 // The pull's answer, read only as far as a test needs its items.
 const pulledItemsSchema = z.object({ items: z.array(z.unknown()) });
 
+/** A push's answer to a mutation it rejected for this reason. */
 function rejected(reason: string): unknown {
   return { status: 'rejected', reason };
 }
@@ -272,14 +273,33 @@ async function pushMilk(app: AppType): Promise<unknown> {
   return (await push(app, { mutations: [ADD_MILK] })).json();
 }
 
-/** The 400 problem that answers a push of something that isn't a batch. */
-function notABatch(response: Response): unknown {
+/** A refusal's status and its Problem Details, raw, once its media type is checked. */
+async function readRefusal(
+  response: Response,
+): Promise<{ readonly status: number; readonly problem: unknown }> {
+  return { status: response.status, problem: await readProblem(response) };
+}
+
+/**
+ * The refusal a test expects: a problem with no type of its own, the
+ * request's ID, and a detail only when one is given, since toEqual takes an
+ * undefined detail as none.
+ */
+function refusal(
+  response: Response,
+  status: number,
+  title: string,
+  detail?: string,
+): unknown {
   return {
-    type: 'about:blank',
-    title: 'Bad Request',
-    status: 400,
-    detail: NOT_A_BATCH,
-    requestId: response.headers.get('X-Request-Id'),
+    status,
+    problem: {
+      type: 'about:blank',
+      title,
+      status,
+      detail,
+      requestId: response.headers.get('X-Request-Id'),
+    },
   };
 }
 
@@ -303,6 +323,7 @@ function largestMutation(n: number): GroceryIntent {
   };
 }
 
+/** A push's body of `count` largest mutations. */
 function largestBatch(count: number): unknown {
   return {
     mutations: Array.from({ length: count }, (_, index) =>
@@ -476,23 +497,15 @@ describe('POST /api/grocery/sync/push', () => {
     const body = largestBatch(28);
 
     const response = await push(app, body);
-    const refused = {
-      fits: jsonBytes(body) <= API_BODY_LIMIT_BYTES,
-      status: response.status,
-      problem: await readProblem(response),
-    };
+    const refused = await readRefusal(response);
 
-    expect({ refused, next: await pushMilk(app) }).toEqual({
-      refused: {
-        fits: false,
-        status: 413,
-        problem: {
-          type: 'about:blank',
-          title: 'Payload Too Large',
-          status: 413,
-          requestId: response.headers.get('X-Request-Id'),
-        },
-      },
+    expect({
+      fits: jsonBytes(body) <= API_BODY_LIMIT_BYTES,
+      refused,
+      next: await pushMilk(app),
+    }).toEqual({
+      fits: false,
+      refused: refusal(response, 413, 'Payload Too Large'),
       next: { syncVersion: 1, results: [APPLIED] },
     });
   });
@@ -503,18 +516,9 @@ describe('POST /api/grocery/sync/push', () => {
 
     const response = await app.request(PUSH_PATH, { headers: ALEX_HEADERS });
 
-    expect({
-      status: response.status,
-      problem: await readProblem(response),
-    }).toEqual({
-      status: 404,
-      problem: {
-        type: 'about:blank',
-        title: 'Not Found',
-        status: 404,
-        requestId: response.headers.get('X-Request-Id'),
-      },
-    });
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 404, 'Not Found'),
+    );
   });
 });
 
@@ -537,13 +541,10 @@ describe("POST /api/grocery/sync/push, given a body that isn't a batch", () => {
       const app = await createTestApp();
 
       const response = await push(app, body);
-      const refused = {
-        status: response.status,
-        problem: await readProblem(response),
-      };
+      const refused = await readRefusal(response);
 
       expect({ refused, next: await pushMilk(app) }).toEqual({
-        refused: { status: 400, problem: notABatch(response) },
+        refused: refusal(response, 400, 'Bad Request', NOT_A_BATCH),
         next: { syncVersion: 1, results: [APPLIED] },
       });
     },
@@ -558,18 +559,9 @@ describe("POST /api/grocery/sync/push, given a body that isn't a batch", () => {
       headers: { ...ALEX_HEADERS, 'Content-Type': 'application/json' },
     });
 
-    expect({
-      status: response.status,
-      problem: await readProblem(response),
-    }).toEqual({
-      status: 400,
-      problem: {
-        type: 'about:blank',
-        title: 'Bad Request',
-        status: 400,
-        requestId: response.headers.get('X-Request-Id'),
-      },
-    });
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 400, 'Bad Request'),
+    );
   });
 
   // A page on another origin can send text/plain without a CORS preflight.
@@ -586,13 +578,10 @@ describe("POST /api/grocery/sync/push, given a body that isn't a batch", () => {
         'Sec-Fetch-Site': 'same-origin',
       },
     });
-    const refused = {
-      status: response.status,
-      problem: await readProblem(response),
-    };
+    const refused = await readRefusal(response);
 
     expect({ refused, next: await pushMilk(app) }).toEqual({
-      refused: { status: 400, problem: notABatch(response) },
+      refused: refusal(response, 400, 'Bad Request', NOT_A_BATCH),
       next: { syncVersion: 1, results: [APPLIED] },
     });
   });
@@ -669,18 +658,9 @@ describe('POST /api/grocery/sync/push, when SQLite refuses a write part-way', ()
 
     const response = await push(app, batch);
 
-    expect({
-      status: response.status,
-      problem: await readProblem(response),
-    }).toEqual({
-      status: 500,
-      problem: {
-        type: 'about:blank',
-        title: 'Internal Server Error',
-        status: 500,
-        requestId: response.headers.get('X-Request-Id'),
-      },
-    });
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 500, 'Internal Server Error'),
+    );
   });
 
   it("logs the failure once, with the error's message", async () => {
@@ -800,19 +780,9 @@ describe('GET /api/grocery/sync/pull', () => {
 
     const response = await pull(app, query);
 
-    expect({
-      status: response.status,
-      problem: await readProblem(response),
-    }).toEqual({
-      status: 400,
-      problem: {
-        type: 'about:blank',
-        title: 'Bad Request',
-        status: 400,
-        detail: NOT_A_VERSION,
-        requestId: response.headers.get('X-Request-Id'),
-      },
-    });
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 400, 'Bad Request', NOT_A_VERSION),
+    );
   });
 
   // 502 items at a version each, so that a pull from version 1 leaves one
