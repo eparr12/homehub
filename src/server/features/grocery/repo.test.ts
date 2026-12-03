@@ -584,6 +584,28 @@ describe("hasItemsChangedSince's query", () => {
   );
 });
 
+describe('bumpSyncVersion', () => {
+  it('returns 1 on a new database and then 2, which sync_state then holds', async () => {
+    const { db, repo } = await openRepo();
+
+    const versions = [repo.bumpSyncVersion(), repo.bumpSyncVersion()];
+
+    expect({
+      versions,
+      syncState: db.prepare('SELECT * FROM sync_state').all(),
+    }).toEqual({ versions: [1, 2], syncState: [{ id: 1, version: 2 }] });
+  });
+
+  // Nothing deletes the row, and a push must never go on with an undefined
+  // version.
+  it('throws when sync_state has no row', async () => {
+    const { db, repo } = await openRepo();
+    db.prepare('DELETE FROM sync_state').run();
+
+    expect(() => repo.bumpSyncVersion()).toThrow('sync_state has no row');
+  });
+});
+
 describe('findMutation', () => {
   it('returns undefined for a mutation ID that was never recorded', async () => {
     const { repo } = await openRepo();

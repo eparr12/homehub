@@ -47,6 +47,8 @@ export const pushRequestSchema = z
   })
   .readonly();
 
+export type PushRequest = z.infer<typeof pushRequestSchema>;
+
 /**
  * What a pull sends: since, the version the client has every change up to.
  * A query string is text, so since arrives as digits and comes out as a

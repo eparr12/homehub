@@ -38,6 +38,12 @@ export interface GroceryRepo {
    * whether a pull from `since` would bring anything.
    */
   readonly hasItemsChangedSince: (since: number) => boolean;
+  /**
+   * Adds 1 to sync_state's version and returns the new version, which a push
+   * stamps on every row it changes (SYNC-5). Throws when sync_state has no
+   * row.
+   */
+  readonly bumpSyncVersion: () => number;
   /** The result recorded for a mutation, or undefined when there's none. */
   readonly findMutation: (mutationId: string) => MutationResult | undefined;
   /** Records a mutation's result; a second record of its ID throws (SYNC-4). */
@@ -84,6 +90,10 @@ interface PageParameters {
 
 interface FoundRow {
   readonly found: 1;
+}
+
+interface SyncStateRow {
+  readonly version: number;
 }
 
 // reason_exactly_when_rejected gives a rejected row a reason and no other row
@@ -172,6 +182,11 @@ export const ITEMS_CHANGED_SINCE_SQL = `
 export const ANY_ITEM_CHANGED_SINCE_SQL = `
   SELECT 1 AS found FROM grocery_items WHERE sync_version > ? LIMIT 1`;
 
+// The overview's statement, under Versioning. It returns no row only when
+// sync_state has none.
+const BUMP_SYNC_VERSION_SQL = `
+  UPDATE sync_state SET version = version + 1 WHERE id = 1 RETURNING version`;
+
 const SELECT_MUTATION_SQL = `
   SELECT status, reason FROM processed_mutations WHERE mutation_id = ?`;
 
@@ -184,12 +199,13 @@ const INSERT_MUTATION_SQL = `
   VALUES (:mutation_id, :status, :reason, :processed_at)`;
 
 /**
- * Creates the grocery repo: the SQL for grocery_items and processed_mutations,
- * and no rules (ARCH-5). Its caller runs a push's reads and writes inside one
- * db.transaction() of its own (DATA-7), so the repo opens no transaction,
- * reads no clock and bumps no version, and it trusts its arguments. It
- * prepares each statement once, here, and preparing one before its table
- * exists throws, so `db` must be one that migrate() has run on.
+ * Creates the grocery repo: the SQL for grocery_items, processed_mutations
+ * and sync_state, and no rules (ARCH-5). Its caller runs a push's reads and
+ * writes, the version bump included, inside one db.transaction() of its own
+ * (DATA-7), so the repo opens no transaction, reads no clock, bumps the
+ * version only when asked, and trusts its arguments. It prepares each
+ * statement once, here, and preparing one before its table exists throws, so
+ * `db` must be one that migrate() has run on.
  */
 export function createGroceryRepo(db: Database.Database): GroceryRepo {
   const selectItem = db.prepare<[string], ItemRow>(SELECT_ITEM_SQL);
@@ -200,6 +216,7 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
   const selectAnyChange = db.prepare<[number], FoundRow>(
     ANY_ITEM_CHANGED_SINCE_SQL,
   );
+  const bumpVersion = db.prepare<[], SyncStateRow>(BUMP_SYNC_VERSION_SQL);
   const selectMutation = db.prepare<[string], MutationRow>(SELECT_MUTATION_SQL);
   const insertMutation = db.prepare<ProcessedMutationRow>(INSERT_MUTATION_SQL);
   return {
@@ -215,6 +232,15 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
         .all({ since, pageSize })
         .map((row) => ({ syncVersion: row.sync_version, item: toItem(row) })),
     hasItemsChangedSince: (since) => selectAnyChange.get(since) !== undefined,
+    bumpSyncVersion: () => {
+      const row = bumpVersion.get();
+      if (row === undefined) {
+        // Nothing deletes the row, and a push must never go on with an
+        // undefined version, so this is a bug, not an outcome (TS-7).
+        throw new Error('sync_state has no row to bump');
+      }
+      return row.version;
+    },
     findMutation: (mutationId) => {
       const row = selectMutation.get(mutationId);
       return row === undefined ? undefined : toResult(row);

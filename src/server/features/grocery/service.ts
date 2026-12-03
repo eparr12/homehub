@@ -1,5 +1,12 @@
+import type Database from 'better-sqlite3';
+import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
-import type { GroceryRepo } from './repo.ts';
+import { applyIntent } from '../../../shared/grocery/reducer.ts';
+import {
+  INVALID_MUTATION_REASON,
+  type PushRequest,
+} from '../../../shared/grocery/sync.ts';
+import type { GroceryRepo, MutationResult } from './repo.ts';
 
 /**
  * How many items a pull asks the repo for. A page holds whole versions, so
@@ -24,9 +31,35 @@ export interface PullPage {
   readonly hasMore: boolean;
 }
 
+/**
+ * A push's answer to one mutation: applied, rejected with a reason, or
+ * duplicate for a mutation ID that was applied before (SYNC-4). A reason is a
+ * string, as the repo records it, because a retry answers with the reason it
+ * was recorded with, which a newer image may have written.
+ */
+export type PushResult = MutationResult | { readonly status: 'duplicate' };
+
+/** A push's answer. */
+export interface PushOutcome {
+  /**
+   * The version the push took, as every push does, even one that changes
+   * nothing.
+   */
+  readonly syncVersion: number;
+  /** One result for each mutation, in the batch's order. */
+  readonly results: readonly PushResult[];
+  /**
+   * How many of the mutations stored an item: for the server's log and its
+   * "pull now" notice, not for the client.
+   */
+  readonly changes: number;
+}
+
 /** What the grocery service needs from its caller (TS-11). */
 export interface GroceryServiceDependencies {
+  readonly db: Database.Database;
   readonly repo: GroceryRepo;
+  readonly clock: () => Temporal.Instant;
 }
 
 /** The grocery sync's rules (ARCH-5). */
@@ -36,11 +69,43 @@ export interface GroceryService {
    * and whether more is waiting.
    */
   readonly pull: (since: number) => PullPage;
+  /**
+   * Applies a batch in order, in one transaction at one new version, and
+   * answers each mutation. The actor is the short name of whoever sent the
+   * batch, and null is an entry the intent schema couldn't read.
+   */
+  readonly push: (
+    mutations: PushRequest['mutations'],
+    actor: string,
+  ) => PushOutcome;
 }
+
+// What every mutation of one push shares.
+interface PushContext {
+  readonly repo: GroceryRepo;
+  readonly actor: string;
+  readonly syncVersion: number;
+  readonly processedAt: Temporal.Instant;
+}
+
+// A mutation's answer, and whether it stored an item.
+interface ProcessedMutation {
+  readonly result: PushResult;
+  readonly storedItem: boolean;
+}
+
+const APPLIED = { status: 'applied' } as const;
+const DUPLICATE = { status: 'duplicate' } as const;
+const UNREADABLE = {
+  status: 'rejected',
+  reason: INVALID_MUTATION_REASON,
+} as const;
 
 /** Creates the grocery service: the sync's rules, over the repo's SQL. */
 export function createGroceryService({
+  db,
   repo,
+  clock,
 }: GroceryServiceDependencies): GroceryService {
   return {
     pull: (since) => {
@@ -64,5 +129,90 @@ export function createGroceryService({
         hasMore: repo.hasItemsChangedSince(cursor),
       };
     },
+    push: (mutations, actor) => {
+      // Once for the push, before its transaction, so every mutation it
+      // records carries the same instant (TS-8).
+      const processedAt = clock();
+      // Synchronous, as better-sqlite3 requires (DATA-7). Nothing is caught:
+      // a throw rolls back the bump with every write and reaches the caller,
+      // because a database error is never turned into a rejection (OBS-3).
+      // The client retries the whole batch.
+      return db.transaction((): PushOutcome => {
+        // First, and in every push, even one that changes nothing, so every
+        // row the batch stores carries the version that commits with it
+        // (SYNC-5).
+        const syncVersion = repo.bumpSyncVersion();
+        const context = { repo, actor, syncVersion, processedAt };
+        // In order, so each mutation applies on what the one before left.
+        const processed = mutations.map((mutation) =>
+          processMutation(mutation, context),
+        );
+        return {
+          syncVersion,
+          results: processed.map(({ result }) => result),
+          changes: processed.filter(({ storedItem }) => storedItem).length,
+        };
+      })();
+    },
   };
+}
+
+/**
+ * Answers one mutation of a push from its record when its mutation ID is
+ * known, and otherwise applies it.
+ */
+function processMutation(
+  mutation: GroceryIntent | null,
+  context: PushContext,
+): ProcessedMutation {
+  if (mutation === null) {
+    // Never recorded: the entry may carry no mutation ID to record it under,
+    // the same schema gives its retry the same answer, and once a newer
+    // image can read it, a retry applies it.
+    return { result: UNREADABLE, storedItem: false };
+  }
+  // The mutation ID alone decides what's a retry, whatever change it carries.
+  // Looked up here, one mutation at a time, so an ID that comes twice in a
+  // batch finds the record its first one wrote (SYNC-4).
+  const recorded = context.repo.findMutation(mutation.mutationId);
+  if (recorded === undefined) {
+    return applyMutation(mutation, context);
+  }
+  // A rejection is answered again with its reason, never as a duplicate: its
+  // first answer may never have arrived, and the client has to show it
+  // (SYNC-9). It stays rejected even if it would apply now, because a client
+  // that tries the change again sends a new mutation ID.
+  return {
+    result: recorded.status === 'applied' ? DUPLICATE : recorded,
+    storedItem: false,
+  };
+}
+
+/**
+ * Applies a mutation the server hasn't seen through the shared reducer
+ * (SYNC-3), stores the item when it changed, and records the result.
+ */
+function applyMutation(
+  mutation: GroceryIntent,
+  { repo, actor, syncVersion, processedAt }: PushContext,
+): ProcessedMutation {
+  // As the repo stored it, unparsed: after a rollback, this image changes
+  // rows that a newer one wrote.
+  const item = repo.getItem(mutation.itemId);
+  const outcome = applyIntent(item, mutation, actor);
+  if (!outcome.ok) {
+    const rejected = { status: 'rejected', reason: outcome.reason } as const;
+    repo.recordMutation(mutation.mutationId, rejected, processedAt);
+    return { result: rejected, storedItem: false };
+  }
+  // applyIntent hands back the item it was given when the list already shows
+  // what was asked. That's no change, so the row keeps its version, and a
+  // push of repeats sends nobody the list again. Never told by the times:
+  // two taps can carry the same millisecond.
+  const isChange = outcome.item !== item;
+  if (isChange) {
+    repo.upsertItem(outcome.item, syncVersion);
+  }
+  repo.recordMutation(mutation.mutationId, APPLIED, processedAt);
+  return { result: APPLIED, storedItem: isChange };
 }
