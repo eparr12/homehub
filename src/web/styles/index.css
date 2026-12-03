@@ -2,6 +2,14 @@
 @import './themes.css';
 
 /*
+ * Tailwind takes any word in any file it scans for a class name, comments and
+ * tests included, and data/ holds no markup, so a word there could add an
+ * unused utility, which renames the stylesheet and offers every device a new
+ * version that changes nothing.
+ */
+@source not '../data';
+
+/*
  * Color utilities read the theme tokens at runtime, so changing data-theme
  * restyles everything. Resetting --color-* drops Tailwind's own palette: a
  * class such as bg-white generates nothing (WEB-5).
