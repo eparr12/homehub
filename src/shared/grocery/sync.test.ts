@@ -112,9 +112,10 @@ const UNREADABLE = [
 // The largest mutation the intent schema returns, as JSON.stringify writes
 // it: an AddItem with every field at its limit, and a name and notes of a
 // control character, which JSON writes in six bytes, as \u0001. It takes
-// 3,746 bytes, so 25 take 93,690 of the 102,400 the server takes. When a
-// limit grows or AddItem gains a field, a test below fails, and whoever made
-// the change works the batch out again.
+// 3,746 bytes, so a full batch of 25 takes 93,690 of the 102,400 the server
+// takes: 27 would fit, and 28 wouldn't. When the cap or a limit grows, or
+// AddItem gains a field, a test below fails, and whoever made the change
+// works the batch out again.
 const LARGEST_MUTATION = {
   intent: 'AddItem',
   mutationId: '01a222a4-4f0c-7b1e-8f3a-6c2d9e0b4a71',
@@ -127,8 +128,10 @@ const LARGEST_MUTATION = {
   notes: '\u0001'.repeat(500),
 } as const;
 
+// A full batch: as many of the largest mutation as a push may carry, so that
+// the size test follows the cap.
 const LARGEST_BATCH = {
-  mutations: Array.from({ length: 25 }, () => LARGEST_MUTATION),
+  mutations: Array.from({ length: MAX_PUSH_MUTATIONS }, () => LARGEST_MUTATION),
 };
 
 // The server's cap on an /api body: API_BODY_LIMIT_BYTES in src/server/app.ts,
@@ -270,13 +273,13 @@ describe('pushRequestSchema', () => {
 });
 
 // What the cap protects: no batch is too big to send, so a client can always
-// send its oldest 25 entries.
+// send a full batch of its oldest entries.
 describe('pushRequestSchema and the largest mutation', () => {
-  it('takes 25 of the largest mutation unchanged', () => {
+  it('takes a full batch of the largest mutation unchanged', () => {
     expect(pushRequestSchema.parse(LARGEST_BATCH)).toEqual(LARGEST_BATCH);
   });
 
-  it('sends 25 of the largest mutation in no more than the 100 KiB the server takes', () => {
+  it('sends a full batch of the largest mutation in no more than the 100 KiB the server takes', () => {
     expect(jsonBytes(LARGEST_BATCH)).toBeLessThanOrEqual(
       SERVER_BODY_LIMIT_BYTES,
     );

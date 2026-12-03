@@ -24,7 +24,7 @@ export interface PullPage {
   readonly hasMore: boolean;
 }
 
-/** What the grocery service needs from main.ts or a test (TS-11). */
+/** What the grocery service needs from its caller (TS-11). */
 export interface GroceryServiceDependencies {
   readonly repo: GroceryRepo;
 }
