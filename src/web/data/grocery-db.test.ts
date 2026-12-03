@@ -1,6 +1,13 @@
+import { Dexie } from 'dexie';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
-import { type GroceryDb, type MetaRow, readMeta } from './grocery-db.ts';
+import {
+  type GroceryDb,
+  type MetaKey,
+  type MetaRow,
+  readMeta,
+} from './grocery-db.ts';
 import { createTestDb, TEST_DEVICE_NAME, testId } from './test-support.ts';
 
 /**
@@ -126,6 +133,34 @@ describe('createGroceryDb', () => {
 
     await expect(added).rejects.toMatchObject({ name: 'ConstraintError' });
     expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent: first }]);
+  });
+
+  // A rollback: a device that a later app upgraded runs this version again.
+  // Plain IndexedDB refuses an open below the version it holds with
+  // VersionError; Dexie opens it at that version, with this one's tables.
+  it('opens the database a later version upgraded, and reads and writes it', async () => {
+    const factory = new IDBFactory();
+    const later = new Dexie('homehub', { indexedDB: factory, IDBKeyRange });
+    later.version(1).stores({
+      serverItems: 'id',
+      items: 'id',
+      outbox: '++seq, &intent.mutationId, intent.itemId',
+      rejected: 'seq',
+      meta: 'key',
+    });
+    later.version(2).stores({ items: 'id, status', staples: 'id' });
+    await later
+      .table<MetaRow, MetaKey>('meta')
+      .put({ key: 'cursor', value: 42 });
+    later.close();
+    const db = createTestDb(factory);
+
+    const cursor = await readMeta(db, 'cursor');
+    await db.outbox.add({ intent: markPurchased(testId(11), testId(1)) });
+
+    expect(cursor).toBe(42);
+    expect(await db.outbox.count()).toBe(1);
+    expect(db.backendDB().version).toBe(20);
   });
 });
 

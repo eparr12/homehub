@@ -22,13 +22,13 @@ const TEST_ID_COUNT_DIGITS = 12;
 const HEX = 16;
 
 /**
- * Opens a database on an IndexedDB of its own, so no test sees another's rows
- * (TEST-8). When the test finishes, it checks that items is exactly
- * serverItems with the outbox replayed on top, without the deleted ones, then
- * closes the database.
+ * Opens a database on an IndexedDB of its own, or on the one its test made,
+ * so no test sees another's rows (TEST-8). When the test finishes, it checks
+ * that items is exactly serverItems with the outbox replayed on top, without
+ * the deleted ones, then closes the database.
  */
-export function createTestDb(): GroceryDb {
-  const db = createGroceryDb({ indexedDB: new IDBFactory(), IDBKeyRange });
+export function createTestDb(factory = new IDBFactory()): GroceryDb {
+  const db = createGroceryDb({ indexedDB: factory, IDBKeyRange });
   onTestFinished(async () => {
     try {
       expect(await db.items.toArray()).toEqual(await replayedItems(db));

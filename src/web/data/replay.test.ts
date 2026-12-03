@@ -78,6 +78,14 @@ const NEWER_PURCHASED_ITEM: LocalItem = {
   updatedAt: '2026-11-28T15:58:07.112Z',
   purchasedAt: '2026-11-28T15:58:07.112Z',
 };
+// SERVER_ITEM once the server has applied SET_QUANTITY below and someone else
+// has edited the notes.
+const PULLED_ITEM: LocalItem = {
+  ...SERVER_ITEM,
+  quantity: 4,
+  notes: 'Any size will do',
+  updatedAt: '2026-11-28T16:14:27.318Z',
+};
 
 const SET_QUANTITY = {
   intent: 'SetQuantity',
@@ -122,6 +130,16 @@ const ADD_ITEM = {
   category: 'bakery',
   quantity: 1,
   notes: 'Sourdough',
+} as const satisfies GroceryIntent;
+// groceryIntentSchema trims a name and notes, so the replay must apply what
+// it returns, never the stored intent.
+const ADD_ITEM_WITH_SPACES = {
+  intent: 'AddItem',
+  ...madeNow(NEW_ITEM_ID),
+  name: ' Bread ',
+  category: 'bakery',
+  quantity: 1,
+  notes: 'Sourdough\n',
 } as const satisfies GroceryIntent;
 const MARK_OTHER_PURCHASED = {
   intent: 'MarkPurchased',
@@ -186,6 +204,20 @@ async function addToOutbox(
   await db.outbox.bulkAdd(intents.map((intent) => ({ intent })));
 }
 
+/**
+ * Writes what a pull would, PULLED_ITEM and an outbox with nothing left to
+ * send, in plain IndexedDB and without waiting. IndexedDB starts transactions
+ * that share a table in the order they were made, so this write waits for one
+ * that's open now and goes ahead of any made after it.
+ */
+function pullWithoutWaiting(db: GroceryDb): void {
+  const pull = db
+    .backendDB()
+    .transaction(['serverItems', 'outbox'], 'readwrite');
+  pull.objectStore('serverItems').put(PULLED_ITEM);
+  pull.objectStore('outbox').clear();
+}
+
 // replayOutbox skips an intent it can't read without a word, so a slip in one
 // of the intents above, such as a mutation ID one character too long, would
 // fail the tests below for the wrong reason. This comes first.
@@ -203,6 +235,26 @@ describe('the intents these tests replay', () => {
       expect(groceryIntentSchema.safeParse(intent).success).toBe(false);
     },
   );
+
+  it('include ADD_ITEM_WITH_SPACES, which groceryIntentSchema reads trimmed', () => {
+    expect(groceryIntentSchema.parse(ADD_ITEM_WITH_SPACES)).toEqual({
+      ...ADD_ITEM_WITH_SPACES,
+      name: 'Bread',
+      notes: 'Sourdough',
+    });
+  });
+
+  // A time of its own lets a test tell which change set updatedAt, so a test
+  // clock that never moved would hide a slip.
+  it('each carry a time of their own', () => {
+    const times = [
+      ...Object.values(READABLE),
+      ADD_ITEM_WITH_SPACES,
+      ...UNREADABLE.map(({ intent }) => intent),
+    ].map((intent) => intent.occurredAt);
+
+    expect(new Set(times).size).toBe(times.length);
+  });
 });
 
 describe('replayOutbox', () => {
@@ -224,6 +276,20 @@ describe('replayOutbox', () => {
     const item = replayOutbox(undefined, entries(ADD_ITEM), 'zoe');
 
     expect(item).toEqual({ ...ADDED_ITEM, addedBy: 'zoe' });
+  });
+
+  it('applies an intent as groceryIntentSchema returns it, trimmed', () => {
+    const item = replayOutbox(
+      undefined,
+      entries(ADD_ITEM_WITH_SPACES),
+      TEST_SHORT_NAME,
+    );
+
+    expect(item).toEqual({
+      ...ADDED_ITEM,
+      addedAt: ADD_ITEM_WITH_SPACES.occurredAt,
+      updatedAt: ADD_ITEM_WITH_SPACES.occurredAt,
+    });
   });
 
   it.each([
@@ -463,6 +529,35 @@ describe('currentItem', () => {
     expect(item).toEqual({ ...ADDED_ITEM, addedBy: 'zoe' });
   });
 
+  it('reads the row and the entries at one moment, before a write made between the two reads', async () => {
+    const db = createTestDb();
+    await setUpDevice(db);
+    await db.serverItems.put(SERVER_ITEM);
+    await addToOutbox(db, SET_QUANTITY);
+    await refreshItems(db, [ITEM_ID]);
+    const readRow = db.serverItems.get.bind(db.serverItems);
+    vi.spyOn(db.serverItems, 'get').mockImplementationOnce(
+      // get has overloads, and a mock's function is typed by the last, which
+      // takes no plain key, so this one is cast.
+      ((key: string) =>
+        readRow(key).then((row) => {
+          pullWithoutWaiting(db);
+          return row;
+        })) as typeof db.serverItems.get,
+    );
+
+    const item = await currentItem(db, ITEM_ID, TEST_SHORT_NAME);
+
+    expect(item).toEqual({
+      ...SERVER_ITEM,
+      quantity: 4,
+      updatedAt: SET_QUANTITY.occurredAt,
+    });
+    // Made after the pull, this refresh waits for it, so the check after the
+    // test finds the screens caught up.
+    await refreshItems(db, [ITEM_ID]);
+  });
+
   it.each([
     {
       case: 'the server deleted',
@@ -491,4 +586,30 @@ describe('currentItem', () => {
 
     expect(item).toEqual(returns);
   });
+});
+
+// The check after each test is what fails these, so each is expected to fail,
+// and a check that stopped checking would pass it.
+describe("createTestDb's check after each test", () => {
+  it.fails(
+    'fails a test that puts a server row and never refreshes the screens',
+    async () => {
+      const db = createTestDb();
+      await setUpDevice(db);
+
+      await db.serverItems.put(SERVER_ITEM);
+    },
+  );
+
+  it.fails(
+    'fails a test that adds an unsent change and never refreshes the screens',
+    async () => {
+      const db = createTestDb();
+      await setUpDevice(db);
+      await db.serverItems.put(SERVER_ITEM);
+      await refreshItems(db, [ITEM_ID]);
+
+      await addToOutbox(db, SET_QUANTITY);
+    },
+  );
 });
