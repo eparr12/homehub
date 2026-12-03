@@ -1,8 +1,8 @@
 /**
- * Reads the clock, in milliseconds since the epoch: the one place in src/web
- * that does (TS-8). main.tsx hands it to whatever needs the time, which takes
- * it as a parameter and never imports it, so a test can hand it a clock of
- * its own (TS-11).
+ * Reads the clock, in milliseconds since the epoch: web code's one read of it
+ * (TS-8). Code that needs the time takes a Now as a parameter and never
+ * imports this, so a test can pass a clock of its own, and only main.tsx may
+ * pass this one (TS-11).
  */
 export function now(): number {
   return Date.now();

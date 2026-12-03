@@ -172,10 +172,14 @@ Every client writes to a local database first and syncs through an outbox, so th
 - One reducer in src/shared defines what each intent does. The client uses it to apply changes locally, and the server uses the same function, so the two can't disagree.
 - The outbox flushes shortly after each local change, on the online event, on visibilitychange, on a 30-second heartbeat while the app is open, and when a "pull now" event arrives. iOS Safari has no Background Sync API, so syncing only happens with the app open.
 - After a pull, unsent intents are re-applied on top of the server's rows, so local changes aren't overwritten.
+- A device keeps one Dexie database, homehub, with five tables: serverItems, the server's rows as the last pull left them, tombstones included; items, what the screens read; the outbox, each unsent change as its intent and a seq that numbers it in the order it was made, each mutationId once; rejected, each refused change with its seq, the reason as text and when; and meta, one row for each thing the device knows about itself: the pull's cursor, the short name, the device name and when it last synced. The database's name and version 1 are frozen once devices hold it, as a migration is (DATA-4): a change is a version 2 beside it.
+- The screens' rows are always the server's rows with the outbox replayed on top, without the deleted ones. One function writes them, for the items that a change, a pull or a push's answer touched, in the same transaction. One table for both couldn't be rebased: after a SetQuantity whose push the server applied while its answer was lost, and someone else's later change to the item, the pull brings the newer row, the replay puts the unsent quantity back on top, the next push answers duplicate and the entry leaves the outbox, and a single table would keep the replayed quantity for good, because no later pull holds that row. A refused change would leave its guess behind the same way, and a refused AddItem a row the server never had. With two tables, an item is rebuilt without an entry once the entry leaves.
+- The replay skips an intent the reducer refuses, which on a device is only a preview of the server's answer, and one this version can't read, such as a newer app's left by a rollback. Only the server's answer takes an entry out of the outbox.
+- A pulled row is read loosely and kept whole. A phone keeps its version of the app until Reload is tapped, so after every deploy it meets a newer server's rows, and the shared item schema would refuse a new category on every pull and drop a new field, which the phone could never get back once its cursor had moved on. So a device checks each field's type alone, with no limit, pattern, trim or coercion, keeps a field it doesn't know, and refuses only a row it can't use at all, such as one with a third status.
 - A rejected change, such as checking off an item someone deleted, leaves the outbox and shows in the UI.
 - The wall uses the same outbox, so items added while the server is unreachable aren't lost.
 
-Example outbox entry. The mutationId doubles as the idempotency key, so a retried push is never applied twice.
+An example of an outbox entry's intent, which the entry holds beside its seq. The mutationId doubles as the idempotency key, so a retried push is never applied twice.
 
 ```json
 {
@@ -363,7 +367,7 @@ homehub/
 │   │   └── features/          # grocery, shopping, photos, themes, status
 │   └── web/                   # React PWA (Vite root, its own tsconfig.json)
 │       ├── app/               # router, wall and phone layouts, error boundaries, app updates
-│       ├── data/              # Dexie database, sync manager, API client, live-query hooks
+│       ├── data/              # Dexie database and the outbox's replay, sync manager, API client, live-query hooks, now()
 │       ├── features/          # grocery, photos, themes, shopping, status
 │       ├── components/
 │       ├── public/            # icon.svg and the PWA icons that npm run icons makes from it
