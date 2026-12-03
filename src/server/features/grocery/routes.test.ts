@@ -616,6 +616,25 @@ describe('POST /api/grocery/sync/push, in the log', () => {
     ]);
   });
 
+  // A retry that changes nothing is most of what a trip logs, so its zeros
+  // are counts too (OBS-7).
+  it('puts the counts on the request line of a retry that changes nothing', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+    await push(app, { mutations: [ADD_MILK] });
+
+    await push(app, { mutations: [ADD_MILK] });
+
+    expect(lines[1]).toMatchObject({
+      syncVersion: 2,
+      mutations: 1,
+      applied: 0,
+      duplicate: 1,
+      rejected: 0,
+      changes: 0,
+    });
+  });
+
   // Names and notes are the family's own words, and the log keeps counts
   // only (SEC-7).
   it('logs nothing from a batch, for a push or a pull: no name, note, ID or device', async () => {
@@ -663,7 +682,9 @@ describe('POST /api/grocery/sync/push, when SQLite refuses a write part-way', ()
     );
   });
 
-  it("logs the failure once, with the error's message", async () => {
+  // The batch's size on both lines, so that a failed push still shows how
+  // big it was (OBS-7).
+  it("logs the failure once, with the error's message, and the batch's size on both lines", async () => {
     const { app, lines } = await createRefusingApp();
 
     const response = await push(app, batch);
@@ -674,9 +695,10 @@ describe('POST /api/grocery/sync/push, when SQLite refuses a write part-way', ()
         level: 'error',
         msg: 'request failed',
         requestId: response.headers.get('X-Request-Id'),
+        mutations: 3,
         err: { message: REFUSAL },
       },
-      { msg: 'request completed', status: 500 },
+      { msg: 'request completed', status: 500, mutations: 3 },
     ]);
   });
 
@@ -783,6 +805,22 @@ describe('GET /api/grocery/sync/pull', () => {
     expect(await readRefusal(response)).toEqual(
       refusal(response, 400, 'Bad Request', NOT_A_VERSION),
     );
+  });
+
+  // A pull that brings nothing is most of what a trip logs (OBS-7).
+  it('puts its values on the request line of a pull that brings nothing', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+    await push(app, { mutations: [ADD_MILK] });
+
+    await pull(app, '?since=1');
+
+    expect(lines[1]).toMatchObject({
+      since: 1,
+      items: 0,
+      cursor: 1,
+      hasMore: false,
+    });
   });
 
   // 502 items at a version each, so that a pull from version 1 leaves one

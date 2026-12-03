@@ -101,8 +101,8 @@ export default defineConfig(
       // files, which AppType reaches, typecheck there. Safari doesn't ship
       // Temporal yet, so web code that called it would break on the iPhones.
       // This rule refuses the global and no-restricted-syntax below refuses
-      // the property, and a type-only use passes. What still gets past is
-      // `const { Temporal } = globalThis`,
+      // the property, and a type-only use passes. What still gets past
+      // includes `const { Temporal } = globalThis`,
       // `Reflect.get(globalThis, 'Temporal')` and a key in a variable, such
       // as `globalThis[key]`.
       'no-restricted-globals': [

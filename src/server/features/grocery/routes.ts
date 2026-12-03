@@ -39,19 +39,21 @@ export function createGroceryRoutes(service: GroceryService) {
       }),
       (c) => {
         const { mutations } = c.req.valid('json');
+        // Counts only, never the batch: names and notes are the family's own
+        // words (SEC-7). The batch's size goes on before the push, so that a
+        // push that fails still shows it, on the error's line and on the
+        // request's line (OBS-7).
+        c.set('log', c.get('log').child({ mutations: mutations.length }));
         // From the request's identity alone: nothing in a body says who made
         // a change (SEC-3).
         const { syncVersion, results, changes } = service.push(
           mutations,
           c.get('user').shortName,
         );
-        // Counts only, never the batch: names and notes are the family's own
-        // words (SEC-7).
         c.set(
           'log',
           c.get('log').child({
             syncVersion,
-            mutations: mutations.length,
             ...countResults(results),
             changes,
           }),
