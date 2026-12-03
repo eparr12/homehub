@@ -3,7 +3,7 @@
   "compilerOptions": {
     "module": "preserve",
     "jsx": "react-jsx",
-    "lib": ["es2025", "dom"],
+    "lib": ["es2025", "esnext.temporal", "dom"],
     "types": ["vite/client", "node", "vite-plugin-pwa/react"]
   },
   "include": [".", "../shared"]

@@ -9,6 +9,9 @@ import { HEALTH_PATH, type HealthResponse } from '../shared/health.ts';
 import type { MeResponse } from '../shared/me.ts';
 import type { AllowedUsers } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
+import { createGroceryRepo } from './features/grocery/repo.ts';
+import { createGroceryRoutes } from './features/grocery/routes.ts';
+import { createGroceryService } from './features/grocery/service.ts';
 import { handleError, handleNotFound } from './middleware/errors.ts';
 import { identity } from './middleware/identity.ts';
 import { ownHost } from './middleware/own-host.ts';
@@ -26,8 +29,11 @@ export const API_BODY_LIMIT_BYTES = 100 * 1024;
 
 /** What the app needs from main.ts or a test (TS-11). */
 export interface AppDependencies {
+  /** Open, and migrated: the grocery repo prepares its statements as the app is built. */
   readonly db: Database.Database;
   readonly log: Logger;
+  /** Reads the time for what the app records, such as when a push was processed (TS-8). */
+  readonly clock: () => Temporal.Instant;
   readonly allowedUsers: AllowedUsers;
   /** The login that a request without a login header counts as, in development only. */
   readonly devUser?: string | undefined;
@@ -41,11 +47,19 @@ export interface AppDependencies {
 export function createApp({
   db,
   log,
+  clock,
   allowedUsers,
   devUser,
   webDir,
   version,
 }: AppDependencies) {
+  // Once for the app, not per request: the repo prepares its statements as
+  // it's made.
+  const groceryService = createGroceryService({
+    db,
+    repo: createGroceryRepo(db),
+    clock,
+  });
   const healthy: HealthResponse = { status: 'ok', database: 'ok', version };
   // A status report, not Problem Details: Docker's health check and the wall's
   // status tile read it, and it never carries the error or a path (SRV-6).
@@ -101,6 +115,8 @@ export function createApp({
         const me: MeResponse = { shortName, displayName };
         return c.json(me, HTTP_OK);
       })
+      // Chained, so that AppType has them for the typed client (SRV-1).
+      .route('/api/grocery', createGroceryRoutes(groceryService))
       // Last, below every /api route, and open: the web app's files hold no
       // data until the app calls /api, which needs an identity.
       .use(webDir === undefined ? noWebFiles : webFiles(webDir))

@@ -7,6 +7,7 @@ import {
   captureLogs,
   createTestApp,
   openMigratedDatabase,
+  TEST_INSTANT,
   TEST_VERSION,
 } from './test-support.ts';
 
@@ -20,6 +21,7 @@ describe('GET /api/health', () => {
     const app = createApp({
       db: await openMigratedDatabase(),
       log: captureLogs().log,
+      clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
     });
@@ -36,13 +38,14 @@ describe('GET /api/health', () => {
 
   it('answers 503 with only the status fields and its version when the database fails', async () => {
     const db = await openMigratedDatabase();
-    db.close();
     const app = createApp({
       db,
       log: captureLogs().log,
+      clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
     });
+    db.close();
 
     const response = await app.request('/api/health');
 
@@ -58,14 +61,15 @@ describe('GET /api/health', () => {
 
   it('logs a failed database check once', async () => {
     const db = await openMigratedDatabase();
-    db.close();
     const { log, lines } = captureLogs();
     const app = createApp({
       db,
       log,
+      clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
     });
+    db.close();
 
     await app.request('/api/health');
 
@@ -79,9 +83,9 @@ describe('GET /api/health', () => {
 
   it('logs a failed database check with the request ID', async () => {
     const db = await openMigratedDatabase();
-    db.close();
     const { log, lines } = captureLogs();
     const app = await createTestApp({ db, log });
+    db.close();
 
     const response = await app.request('/api/health');
 
@@ -133,6 +137,8 @@ describe('route registration', () => {
     );
 
     expect(answers).toContain('GET /api/me 401');
+    expect(answers).toContain('POST /api/grocery/sync/push 401');
+    expect(answers).toContain('GET /api/grocery/sync/pull 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );

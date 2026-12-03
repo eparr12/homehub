@@ -19,6 +19,12 @@ export const ALLOWED_USERS: AllowedUsers = new Map([
 export const TEST_VERSION = '0123456789abcdef0123456789abcdef01234567';
 
 /**
+ * What a test app's clock always reads, so that a test can expect what the
+ * app records, such as when a push was processed (TS-8).
+ */
+export const TEST_INSTANT = Temporal.Instant.from('2026-11-28T16:10:02.537Z');
+
+/**
  * Matches any number in an expected value. Typed unknown because expect.any()
  * returns `any`, which strict linting refuses inside an object (TS-1).
  */
@@ -66,8 +72,9 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
 }
 
 /**
- * Builds the app on a migrated in-memory database, allowing ALLOWED_USERS and
- * reporting TEST_VERSION, with whatever dependencies the test overrides.
+ * Builds the app on a migrated in-memory database, with a clock that reads
+ * TEST_INSTANT, allowing ALLOWED_USERS and reporting TEST_VERSION, with
+ * whatever dependencies the test overrides.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -75,6 +82,7 @@ export async function createTestApp(
   return createApp({
     db: await openMigratedDatabase(),
     log: captureLogs().log,
+    clock: () => TEST_INSTANT,
     allowedUsers: ALLOWED_USERS,
     version: TEST_VERSION,
     ...overrides,
