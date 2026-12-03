@@ -10,10 +10,27 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 const SHARED_IS_PURE = 'src/shared is pure TypeScript (ARCH-1).';
+const SHARED_READS_NO_CLOCK =
+  'src/shared reads no clock and no random source, so that the client and the server give the same answer: take the value as a parameter (TS-8).';
+// The usual ways to read a clock or a random source, not every way:
+// `const { now } = Date` and `globalThis.Date.now()` get past. A Date built
+// from a value, Date.parse and Date.UTC stay allowed.
+const CLOCK_AND_RANDOM_READS = [
+  'NewExpression[callee.name="Date"][arguments.length=0]',
+  // Date() returns the time now whatever it's passed.
+  'CallExpression[callee.name="Date"]',
+  'MemberExpression[object.name="Date"][property.name="now"]',
+  'MemberExpression[object.name="Temporal"][property.name="Now"]',
+  'MemberExpression[object.name="performance"][property.name="now"]',
+  'MemberExpression[object.name="Math"][property.name="random"]',
+  'Identifier[name="crypto"]',
+];
 const WEB_RUNS_NO_SERVER_CODE =
   'src/web never imports runtime code from src/server (ARCH-2).';
 const WEB_TAKES_ONLY_APP_TYPE =
   'Of src/server, src/web imports only `import type { AppType }` (ARCH-2).';
+const WEB_CALLS_NO_TEMPORAL =
+  "src/web's lib declares Temporal only for the server's types, and a browser may lack it: take the time from the now() helper (TS-8).";
 const SERVER_NEVER_IMPORTS_WEB =
   'src/server never imports from src/web (ARCH-3).';
 const SPECS_USE_THE_GUARD =
@@ -51,10 +68,16 @@ export default defineConfig(
   {
     files: ['src/shared/**/*.ts'],
     rules: {
-      // Pure code loads nothing at run time, so every import() is refused.
+      // Pure code loads nothing at run time, so every import() is refused,
+      // and it reads no clock. One entry for both, because a later block that
+      // set this rule would replace these options.
       'no-restricted-syntax': [
         'error',
         { selector: 'ImportExpression', message: SHARED_IS_PURE },
+        ...CLOCK_AND_RANDOM_READS.map((selector) => ({
+          selector,
+          message: SHARED_READS_NO_CLOCK,
+        })),
       ],
       'no-restricted-imports': [
         'error',
@@ -74,11 +97,32 @@ export default defineConfig(
   {
     files: ['src/web/**/*.{ts,tsx}'],
     rules: {
+      // The web config's lib has esnext.temporal only so that the server's
+      // files, which AppType reaches, typecheck there. Safari doesn't ship
+      // Temporal yet, so web code that called it would break on the iPhones.
+      // This rule refuses the global and no-restricted-syntax below refuses
+      // the property, and a type-only use passes. What still gets past
+      // includes `const { Temporal } = globalThis`,
+      // `Reflect.get(globalThis, 'Temporal')` and a key in a variable, such
+      // as `globalThis[key]`.
+      'no-restricted-globals': [
+        'error',
+        { name: 'Temporal', message: WEB_CALLS_NO_TEMPORAL },
+      ],
       'no-restricted-syntax': [
         'error',
         {
           selector: 'ImportExpression[source.value=/(^|\\/)server\\//]',
           message: WEB_RUNS_NO_SERVER_CODE,
+        },
+        // Temporal as a property, such as globalThis.Temporal,
+        // window.Temporal or self.Temporal, which no-restricted-globals
+        // doesn't see (with checkGlobalObject, it sees globalThis alone).
+        // Not no-restricted-properties: the src/** block below replaces that
+        // rule's options.
+        {
+          selector: 'MemberExpression[property.name="Temporal"]',
+          message: WEB_CALLS_NO_TEMPORAL,
         },
       ],
       'no-restricted-imports': [

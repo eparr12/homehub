@@ -1,0 +1,853 @@
+import type Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import {
+  type GroceryItem,
+  groceryItemSchema,
+} from '../../../shared/grocery/item.ts';
+import { API_BODY_LIMIT_BYTES, type AppType } from '../../app.ts';
+import {
+  ALEX_HEADERS,
+  ANY_NUMBER,
+  captureLogs,
+  createTestApp,
+  openMigratedDatabase,
+  readProblem,
+  TEST_INSTANT,
+} from '../../test-support.ts';
+import { createGroceryRepo } from './repo.ts';
+
+const PUSH_PATH = '/api/grocery/sync/push';
+const PULL_PATH = '/api/grocery/sync/pull';
+
+// Each 400's one fixed sentence, which echoes nothing from the request.
+const NOT_A_BATCH =
+  "The request's body isn't a JSON batch of 1 to 25 mutations.";
+const NOT_A_VERSION =
+  "The request's query doesn't give since once, as a version in digits.";
+
+// Zoë's identity headers, as Serve sends a login and a name that aren't
+// ASCII. Her display name, Zoë Example, isn't her short name, zoe.
+const ZOE_HEADERS = {
+  'Tailscale-User-Login': '=?utf-8?q?zo=C3=AB@example.com?=',
+  'Tailscale-User-Name': '=?utf-8?q?Zo=C3=AB_Example?=',
+} as const;
+
+// Someone who sends nothing, named in a body to claim a change.
+const SAM = 'sam';
+
+const REFUSAL = 'refused by the test';
+
+/** A UUIDv7 that sorts by `n`, for item `n`. */
+function itemId(n: number): string {
+  return `019ad3c2-5e10-7a3b-8c4d-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** A UUIDv7 for mutation `n`, unlike any item's ID. */
+function mutationId(n: number): string {
+  return `019ad3c2-6a00-7b1c-9d2e-${n.toString(16).padStart(12, '0')}`;
+}
+
+const ADD_MILK = {
+  intent: 'AddItem',
+  mutationId: mutationId(1),
+  itemId: itemId(1),
+  occurredAt: '2026-11-28T16:05:00.000Z',
+  device: 'alex-phone',
+  name: 'Milk',
+  category: 'dairy',
+  quantity: 1,
+  notes: '',
+} as const satisfies GroceryIntent;
+
+const ADD_EGGS = {
+  intent: 'AddItem',
+  mutationId: mutationId(2),
+  itemId: itemId(2),
+  occurredAt: '2026-11-28T16:05:30.250Z',
+  device: 'wall',
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 12,
+  notes: 'Brown, free range',
+} as const satisfies GroceryIntent;
+
+const ADD_BREAD = {
+  intent: 'AddItem',
+  mutationId: mutationId(3),
+  itemId: itemId(3),
+  occurredAt: '2026-11-28T16:06:12.537Z',
+  device: 'sam-phone',
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 2,
+  notes: 'Sliced',
+} as const satisfies GroceryIntent;
+
+const DELETE_BREAD = {
+  intent: 'DeleteItem',
+  mutationId: mutationId(4),
+  itemId: ADD_BREAD.itemId,
+  occurredAt: '2026-11-28T16:07:45.120Z',
+  device: 'alex-phone',
+} as const satisfies GroceryIntent;
+
+const MARK_MILK = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(5),
+  itemId: ADD_MILK.itemId,
+  occurredAt: '2026-11-28T16:08:41.530Z',
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+const SET_EGGS_QUANTITY = {
+  intent: 'SetQuantity',
+  mutationId: mutationId(6),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: '2026-11-28T16:08:52.004Z',
+  device: 'wall',
+  quantity: 6,
+} as const satisfies GroceryIntent;
+
+const EDIT_EGGS_NOTES = {
+  intent: 'EditNotes',
+  mutationId: mutationId(7),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: '2026-11-28T16:09:03.771Z',
+  device: 'wall',
+  notes: 'White, large',
+} as const satisfies GroceryIntent;
+
+// Once MARK_MILK applies, the list already shows this: applied, no change.
+const MARK_MILK_AGAIN = {
+  ...MARK_MILK,
+  mutationId: mutationId(8),
+  occurredAt: '2026-11-28T16:09:15.000Z',
+} as const satisfies GroceryIntent;
+
+// A check-off of an item that was never added: item-not-found.
+const MARK_UNKNOWN = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(9),
+  itemId: itemId(9),
+  occurredAt: '2026-11-28T16:09:20.300Z',
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+// A check-off of bread after DELETE_BREAD: item-deleted.
+const MARK_BREAD = {
+  intent: 'MarkPurchased',
+  mutationId: mutationId(10),
+  itemId: ADD_BREAD.itemId,
+  occurredAt: '2026-11-28T16:09:27.640Z',
+  device: 'sam-phone',
+} as const satisfies GroceryIntent;
+
+// Milk added again, as something else, under a new mutation ID: item-exists.
+const ADD_MILK_AGAIN = {
+  ...ADD_MILK,
+  mutationId: mutationId(11),
+  occurredAt: '2026-11-28T16:09:33.218Z',
+  name: 'Oat milk',
+} as const satisfies GroceryIntent;
+
+// An intent the schema doesn't know, as a newer app could send one.
+const RENAME_EGGS = {
+  intent: 'RenameItem',
+  mutationId: mutationId(12),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: '2026-11-28T16:09:41.905Z',
+  device: 'wall',
+  name: 'Free-range eggs',
+};
+
+const DELETE_MILK = {
+  intent: 'DeleteItem',
+  mutationId: mutationId(13),
+  itemId: ADD_MILK.itemId,
+  occurredAt: '2026-11-28T16:09:58.877Z',
+  device: 'zoe-phone',
+} as const satisfies GroceryIntent;
+
+// The item ADD_MILK builds when Alex pushes it.
+const MILK: GroceryItem = {
+  id: itemId(1),
+  name: 'Milk',
+  category: 'dairy',
+  quantity: 1,
+  notes: '',
+  status: 'needed',
+  addedBy: 'alex',
+  device: 'alex-phone',
+  addedAt: '2026-11-28T16:05:00.000Z',
+  updatedAt: '2026-11-28T16:05:00.000Z',
+  purchasedAt: null,
+  isDeleted: false,
+};
+
+// A tombstone keeps every field but the two a delete sets (SYNC-6).
+const MILK_DELETED: GroceryItem = {
+  ...MILK,
+  updatedAt: DELETE_MILK.occurredAt,
+  isDeleted: true,
+};
+
+// A row that only a newer image's schema would take: a category this image's
+// schema doesn't list, and a name and a quantity past its limits. After a
+// rollback, an older image pulls the rows that a newer one wrote.
+const FROM_A_NEWER_IMAGE: GroceryItem = {
+  ...MILK,
+  category: 'pet-supplies' as string as GroceryItem['category'],
+  name: 'n'.repeat(81),
+  quantity: 100,
+};
+
+const APPLIED = { status: 'applied' } as const;
+const DUPLICATE = { status: 'duplicate' } as const;
+
+// Each kind of answer once: applied, rejected as unreadable, rejected by
+// applyIntent, and duplicate.
+const BATCH_OF_EVERY_ANSWER = [ADD_MILK, RENAME_EGGS, MARK_UNKNOWN, ADD_MILK];
+
+// What a later push in these tests builds on: three items, one deleted.
+const FIRST_BATCH = [ADD_MILK, ADD_EGGS, ADD_BREAD, DELETE_BREAD];
+
+// After FIRST_BATCH, a push whose counts differ from each other and from its
+// version, 2, so that a count left out, swapped or taken from another shows.
+const MIXED_BATCH = [
+  MARK_MILK, // applied, a change
+  SET_EGGS_QUANTITY, // applied, a change
+  EDIT_EGGS_NOTES, // applied, a change
+  MARK_MILK_AGAIN, // applied, no change
+  ADD_MILK, // duplicate
+  MARK_UNKNOWN, // item-not-found
+  MARK_BREAD, // item-deleted
+  ADD_MILK_AGAIN, // item-exists
+  RENAME_EGGS, // invalid-mutation
+  42, // invalid-mutation
+];
+
+// The pull's answer, read only as far as a test needs its items.
+const pulledItemsSchema = z.object({ items: z.array(z.unknown()) });
+
+/** A push's answer to a mutation it rejected for this reason. */
+function rejected(reason: string): unknown {
+  return { status: 'rejected', reason };
+}
+
+/**
+ * Sends `body` as JSON to the push, from Alex unless `headers` name someone
+ * else.
+ */
+async function push(
+  app: AppType,
+  body: unknown,
+  headers: Readonly<Record<string, string>> = ALEX_HEADERS,
+): Promise<Response> {
+  return app.request(PUSH_PATH, {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers: { ...headers, 'Content-Type': 'application/json' },
+  });
+}
+
+/** Pulls as Alex, with a query such as ?since=0. */
+async function pull(app: AppType, query: string): Promise<Response> {
+  return app.request(`${PULL_PATH}${query}`, { headers: ALEX_HEADERS });
+}
+
+/** A response's status and its body, raw, so that an extra field shows. */
+async function readAnswer(
+  response: Response,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  const body: unknown = await response.json();
+  return { status: response.status, body };
+}
+
+/**
+ * The answer to a push of ADD_MILK alone: version 1 and applied, unless an
+ * earlier request took a version or added the milk.
+ */
+async function pushMilk(app: AppType): Promise<unknown> {
+  return (await push(app, { mutations: [ADD_MILK] })).json();
+}
+
+/** A refusal's status and its Problem Details, raw, once its media type is checked. */
+async function readRefusal(
+  response: Response,
+): Promise<{ readonly status: number; readonly problem: unknown }> {
+  return { status: response.status, problem: await readProblem(response) };
+}
+
+/**
+ * The refusal a test expects: a problem with no type of its own, the
+ * request's ID, and a detail only when one is given, since toEqual takes an
+ * undefined detail as none.
+ */
+function refusal(
+  response: Response,
+  status: number,
+  title: string,
+  detail?: string,
+): unknown {
+  return {
+    status,
+    problem: {
+      type: 'about:blank',
+      title,
+      status,
+      detail,
+      requestId: response.headers.get('X-Request-Id'),
+    },
+  };
+}
+
+/**
+ * The largest mutation the schemas take, as sync.test.ts works it out: an
+ * AddItem at every limit, with a name and notes of a control character,
+ * which JSON writes in six bytes. Each `n` has IDs of its own, so that a
+ * batch of them all applies.
+ */
+function largestMutation(n: number): GroceryIntent {
+  return {
+    intent: 'AddItem',
+    mutationId: mutationId(n),
+    itemId: itemId(n),
+    occurredAt: '2026-11-28T14:52:03.212Z',
+    device: 'd'.repeat(32),
+    name: '\u0001'.repeat(80),
+    category: 'personal-care',
+    quantity: 99,
+    notes: '\u0001'.repeat(500),
+  };
+}
+
+/** A push's body of `count` largest mutations. */
+function largestBatch(count: number): unknown {
+  return {
+    mutations: Array.from({ length: count }, (_, index) =>
+      largestMutation(index + 1),
+    ),
+  };
+}
+
+/** How many bytes a body takes as the JSON a client sends. */
+function jsonBytes(body: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(body)).byteLength;
+}
+
+/** Every string in a value, at any depth, but the empty one, which every text holds. */
+function stringsIn(value: unknown): string[] {
+  if (typeof value === 'string') return value === '' ? [] : [value];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.values(value).flatMap(stringsIn);
+}
+
+/** Stores items 1 to `count` through the repo, item n at version n. */
+function storeItems(db: Database.Database, count: number): GroceryItem[] {
+  const repo = createGroceryRepo(db);
+  const items = Array.from({ length: count }, (_, index) => ({
+    ...MILK,
+    id: itemId(index + 1),
+  }));
+  db.transaction(() => {
+    items.forEach((item, index) => {
+      repo.upsertItem(item, index + 1);
+    });
+  })();
+  return items;
+}
+
+/**
+ * Makes SQLite refuse to record one mutation ID, as a full disk or a broken
+ * CHECK would, with a temporary trigger that raises ABORT before that insert
+ * into processed_mutations, so the real repo stays in the test (TEST-6). A
+ * trigger takes no bound parameter, so the ID waits in a temporary table,
+ * and the message is a constant in code (DATA-6).
+ */
+function refuseToRecord(db: Database.Database, refusedId: string): void {
+  db.exec(`
+    CREATE TEMP TABLE refused_mutations (
+      mutation_id TEXT NOT NULL PRIMARY KEY
+    ) STRICT;
+    CREATE TEMP TRIGGER refuse_to_record
+    BEFORE INSERT ON processed_mutations
+    WHEN NEW.mutation_id IN (SELECT mutation_id FROM refused_mutations)
+    BEGIN
+      SELECT RAISE(ABORT, '${REFUSAL}');
+    END;`);
+  db.prepare('INSERT INTO refused_mutations (mutation_id) VALUES (?)').run(
+    refusedId,
+  );
+}
+
+describe('POST /api/grocery/sync/push', () => {
+  // Compared raw, so that an extra field, such as the service's changes,
+  // fails.
+  it("answers 200 with exactly the push's version and a result for each mutation, in the batch's order", async () => {
+    const app = await createTestApp();
+
+    const response = await push(app, { mutations: BATCH_OF_EVERY_ANSWER });
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: {
+        syncVersion: 1,
+        results: [
+          APPLIED,
+          rejected('invalid-mutation'),
+          rejected('item-not-found'),
+          DUPLICATE,
+        ],
+      },
+    });
+  });
+
+  it('stores what it applied, which a pull then brings', async () => {
+    const app = await createTestApp();
+    await push(app, { mutations: BATCH_OF_EVERY_ANSWER });
+
+    const response = await pull(app, '?since=0');
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: { items: [MILK], cursor: 1, hasMore: false },
+    });
+  });
+
+  // The short name is where config.ts's rule for it meets the item schema's:
+  // a client would refuse an item whose addedBy that schema refuses.
+  it("adds an item as the request's user, by a short name that the item schema takes, whatever the body says", async () => {
+    const app = await createTestApp();
+    const claim = { addedBy: SAM, actor: SAM };
+    await push(
+      app,
+      { ...claim, mutations: [{ ...ADD_MILK, ...claim }] },
+      ZOE_HEADERS,
+    );
+
+    const { items } = pulledItemsSchema.parse(
+      await (await pull(app, '?since=0')).json(),
+    );
+
+    const zoesMilk = { ...MILK, addedBy: 'zoe' };
+    expect({
+      items,
+      parsed: items.map((item) => groceryItemSchema.parse(item)),
+    }).toEqual({ items: [zoesMilk], parsed: [zoesMilk] });
+  });
+
+  it('answers the same request again with duplicates, and leaves the list as it was', async () => {
+    const app = await createTestApp();
+    const batch = { mutations: [ADD_MILK, ADD_EGGS, SET_EGGS_QUANTITY] };
+    await push(app, batch);
+    const before = await readAnswer(await pull(app, '?since=0'));
+
+    const replay = await readAnswer(await push(app, batch));
+
+    expect({
+      replay,
+      after: await readAnswer(await pull(app, '?since=0')),
+    }).toEqual({
+      replay: {
+        status: 200,
+        body: { syncVersion: 2, results: [DUPLICATE, DUPLICATE, DUPLICATE] },
+      },
+      after: before,
+    });
+  });
+
+  it("records a mutation at the instant the app's clock reads", async () => {
+    const db = await openMigratedDatabase();
+    const app = await createTestApp({ db });
+
+    await push(app, { mutations: [ADD_MILK] });
+
+    expect(
+      db.prepare('SELECT processed_at FROM processed_mutations').pluck().all(),
+    ).toEqual([TEST_INSTANT.epochMilliseconds]);
+  });
+
+  it('applies a full batch of the largest mutation, which fits under the body limit', async () => {
+    const app = await createTestApp();
+    const body = largestBatch(25);
+
+    const answer = await readAnswer(await push(app, body));
+
+    expect({
+      fits: jsonBytes(body) <= API_BODY_LIMIT_BYTES,
+      answer,
+    }).toEqual({
+      fits: true,
+      answer: {
+        status: 200,
+        body: {
+          syncVersion: 1,
+          results: Array.from({ length: 25 }, () => APPLIED),
+        },
+      },
+    });
+  });
+
+  // Only the body limit can answer this: 28 is also past the batch's cap,
+  // which a route above the limit would answer with the 400.
+  it('answers 28 of the largest mutation, past the body limit, with a 413 problem, and applies nothing', async () => {
+    const app = await createTestApp();
+    const body = largestBatch(28);
+
+    const response = await push(app, body);
+    const refused = await readRefusal(response);
+
+    expect({
+      fits: jsonBytes(body) <= API_BODY_LIMIT_BYTES,
+      refused,
+      next: await pushMilk(app),
+    }).toEqual({
+      fits: false,
+      refused: refusal(response, 413, 'Payload Too Large'),
+      next: { syncVersion: 1, results: [APPLIED] },
+    });
+  });
+
+  // A request that changes state is never a GET (SEC-4).
+  it('answers a GET on its path with a 404 problem', async () => {
+    const app = await createTestApp();
+
+    const response = await app.request(PUSH_PATH, { headers: ALEX_HEADERS });
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 404, 'Not Found'),
+    );
+  });
+});
+
+// A client's bug, which SYNC-9 never retries, so nothing of it may apply:
+// the next push still takes version 1.
+describe("POST /api/grocery/sync/push, given a body that isn't a batch", () => {
+  it.each([
+    { what: 'an empty object', body: {} },
+    { what: 'an empty batch', body: { mutations: [] } },
+    {
+      what: 'a batch of 26 mutations',
+      body: { mutations: Array.from({ length: 26 }, () => ADD_EGGS) },
+    },
+    { what: 'a bare array of mutations', body: [ADD_EGGS] },
+    { what: 'one mutation outside a batch', body: ADD_EGGS },
+    { what: 'null', body: null },
+  ])(
+    'answers $what with the 400 problem, and applies nothing',
+    async ({ body }) => {
+      const app = await createTestApp();
+
+      const response = await push(app, body);
+      const refused = await readRefusal(response);
+
+      expect({ refused, next: await pushMilk(app) }).toEqual({
+        refused: refusal(response, 400, 'Bad Request', NOT_A_BATCH),
+        next: { syncVersion: 1, results: [APPLIED] },
+      });
+    },
+  );
+
+  it("answers a body that isn't JSON with a 400 problem", async () => {
+    const app = await createTestApp();
+
+    const response = await app.request(PUSH_PATH, {
+      method: 'POST',
+      body: '{"mutations":[',
+      headers: { ...ALEX_HEADERS, 'Content-Type': 'application/json' },
+    });
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 400, 'Bad Request'),
+    );
+  });
+
+  // A page on another origin can send text/plain without a CORS preflight.
+  // Marked same-origin, so that csrf passes it on to the route (SEC-4).
+  it('answers a batch sent as text/plain with the 400 problem, and applies nothing', async () => {
+    const app = await createTestApp();
+
+    const response = await app.request(PUSH_PATH, {
+      method: 'POST',
+      body: JSON.stringify({ mutations: [ADD_EGGS] }),
+      headers: {
+        ...ALEX_HEADERS,
+        'Content-Type': 'text/plain',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    });
+    const refused = await readRefusal(response);
+
+    expect({ refused, next: await pushMilk(app) }).toEqual({
+      refused: refusal(response, 400, 'Bad Request', NOT_A_BATCH),
+      next: { syncVersion: 1, results: [APPLIED] },
+    });
+  });
+});
+
+describe('POST /api/grocery/sync/push, in the log', () => {
+  it('puts the version and the counts on the request line: mutations, applied, duplicate, rejected and changes', async () => {
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ log });
+    const first = await push(app, { mutations: FIRST_BATCH });
+
+    const response = await push(app, { mutations: MIXED_BATCH });
+
+    expect(lines).toEqual([
+      expect.objectContaining({ requestId: first.headers.get('X-Request-Id') }),
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        syncVersion: 2,
+        mutations: 10,
+        applied: 4,
+        duplicate: 1,
+        rejected: 5,
+        changes: 3,
+        method: 'POST',
+        path: PUSH_PATH,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+
+  // A retry that changes nothing is most of what a trip logs, so its zeros
+  // are counts too (OBS-7).
+  it('puts the counts on the request line of a retry that changes nothing', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+    await push(app, { mutations: [ADD_MILK] });
+
+    await push(app, { mutations: [ADD_MILK] });
+
+    expect(lines[1]).toMatchObject({
+      syncVersion: 2,
+      mutations: 1,
+      applied: 0,
+      duplicate: 1,
+      rejected: 0,
+      changes: 0,
+    });
+  });
+
+  // Names and notes are the family's own words, and the log keeps counts
+  // only (SEC-7).
+  it('logs nothing from a batch, for a push or a pull: no name, note, ID or device', async () => {
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ log });
+    await push(app, { mutations: FIRST_BATCH });
+    await push(app, { mutations: MIXED_BATCH });
+    await pull(app, '?since=0');
+
+    const batchText = stringsIn([FIRST_BATCH, MIXED_BATCH]);
+    expect({
+      lines: lines.length,
+      logged: lines.flatMap((line) =>
+        batchText.filter((text) => JSON.stringify(line).includes(text)),
+      ),
+    }).toEqual({ lines: 3, logged: [] });
+  });
+});
+
+// SQLite refuses to record the second mutation of three.
+describe('POST /api/grocery/sync/push, when SQLite refuses a write part-way', () => {
+  const batch = { mutations: [ADD_MILK, ADD_EGGS, ADD_BREAD] };
+
+  async function createRefusingApp(): Promise<{
+    readonly db: Database.Database;
+    readonly app: AppType;
+    readonly lines: readonly unknown[];
+  }> {
+    const db = await openMigratedDatabase();
+    refuseToRecord(db, ADD_EGGS.mutationId);
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ db, log });
+    return { db, app, lines };
+  }
+
+  // The push rolled back, so the client retries the batch (SYNC-9), and the
+  // message could hold SQL (SRV-4).
+  it('answers a 500 problem with no detail', async () => {
+    const { app } = await createRefusingApp();
+
+    const response = await push(app, batch);
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 500, 'Internal Server Error'),
+    );
+  });
+
+  // The batch's size on both lines, so that a failed push still shows how
+  // big it was (OBS-7).
+  it("logs the failure once, with the error's message, and the batch's size on both lines", async () => {
+    const { app, lines } = await createRefusingApp();
+
+    const response = await push(app, batch);
+
+    expect(lines).toHaveLength(2);
+    expect(lines).toMatchObject([
+      {
+        level: 'error',
+        msg: 'request failed',
+        requestId: response.headers.get('X-Request-Id'),
+        mutations: 3,
+        err: { message: REFUSAL },
+      },
+      { msg: 'request completed', status: 500, mutations: 3 },
+    ]);
+  });
+
+  it('keeps nothing: once SQLite takes it, the same push applies at version 1', async () => {
+    const { db, app } = await createRefusingApp();
+    await push(app, batch);
+    db.exec('DROP TRIGGER refuse_to_record');
+
+    const retry = await push(app, batch);
+
+    expect(await readAnswer(retry)).toEqual({
+      status: 200,
+      body: { syncVersion: 1, results: [APPLIED, APPLIED, APPLIED] },
+    });
+  });
+});
+
+describe('GET /api/grocery/sync/pull', () => {
+  it('answers an empty list with exactly no items, a cursor of 0 and no more', async () => {
+    const app = await createTestApp();
+
+    const response = await pull(app, '?since=0');
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: { items: [], cursor: 0, hasMore: false },
+    });
+  });
+
+  // Alex adds milk at version 1, and Zoë deletes it at version 2.
+  it.each([
+    {
+      since: '1',
+      what: 'the tombstone, whole,',
+      body: { items: [MILK_DELETED], cursor: 2, hasMore: false },
+    },
+    {
+      since: '2',
+      what: 'no items',
+      body: { items: [], cursor: 2, hasMore: false },
+    },
+  ])(
+    'answers since=$since after an add and a delete by two users with $what at cursor 2',
+    async ({ since, body }) => {
+      const app = await createTestApp();
+      await push(app, { mutations: [ADD_MILK] });
+      await push(app, { mutations: [DELETE_MILK] }, ZOE_HEADERS);
+
+      const response = await pull(app, `?since=${since}`);
+
+      expect(await readAnswer(response)).toEqual({ status: 200, body });
+    },
+  );
+
+  it('pages 501 items as 500, with more waiting, and then the last one', async () => {
+    const db = await openMigratedDatabase();
+    const items = storeItems(db, 501);
+    const app = await createTestApp({ db });
+
+    const first = await readAnswer(await pull(app, '?since=0'));
+    const second = await readAnswer(await pull(app, '?since=500'));
+
+    expect({ first, second }).toEqual({
+      first: {
+        status: 200,
+        body: { items: items.slice(0, 500), cursor: 500, hasMore: true },
+      },
+      second: {
+        status: 200,
+        body: { items: items.slice(500), cursor: 501, hasMore: false },
+      },
+    });
+  });
+
+  // After a rollback, an older image pulls the rows a newer one wrote, so
+  // the answer is never parsed on its way out.
+  it("answers an item that only a newer image's schema takes as it was stored", async () => {
+    const db = await openMigratedDatabase();
+    createGroceryRepo(db).upsertItem(FROM_A_NEWER_IMAGE, 1);
+    const app = await createTestApp({ db });
+
+    const response = await pull(app, '?since=0');
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: { items: [FROM_A_NEWER_IMAGE], cursor: 1, hasMore: false },
+    });
+  });
+
+  // A client's bug, which SYNC-9 never retries.
+  it.each([
+    { what: 'no since', query: '' },
+    { what: 'an empty since', query: '?since=' },
+    { what: 'a word', query: '?since=latest' },
+    { what: 'a negative since', query: '?since=-1' },
+    { what: 'a fraction', query: '?since=1.5' },
+    { what: 'a leading zero', query: '?since=007' },
+    { what: 'since given twice', query: '?since=1&since=2' },
+  ])('answers $what with the 400 problem', async ({ query }) => {
+    const app = await createTestApp();
+
+    const response = await pull(app, query);
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 400, 'Bad Request', NOT_A_VERSION),
+    );
+  });
+
+  // A pull that brings nothing is most of what a trip logs (OBS-7).
+  it('puts its values on the request line of a pull that brings nothing', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+    await push(app, { mutations: [ADD_MILK] });
+
+    await pull(app, '?since=1');
+
+    expect(lines[1]).toMatchObject({
+      since: 1,
+      items: 0,
+      cursor: 1,
+      hasMore: false,
+    });
+  });
+
+  // 502 items at a version each, so that a pull from version 1 leaves one
+  // waiting, and its four values all differ.
+  it('puts since, the item count, the cursor and hasMore on the request line', async () => {
+    const db = await openMigratedDatabase();
+    storeItems(db, 502);
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ db, log });
+
+    const response = await pull(app, '?since=1');
+
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        since: 1,
+        items: 500,
+        cursor: 501,
+        hasMore: true,
+        method: 'GET',
+        path: PULL_PATH,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+});

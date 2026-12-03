@@ -187,12 +187,35 @@ Example outbox entry. The mutationId doubles as the idempotency key, so a retrie
 }
 ```
 
+### What each intent does
+
+applyIntent, in src/shared/grocery/reducer.ts, is that reducer. It takes the item an intent names, or none, the intent, and the short name of whoever made the change, and it returns the item as the intent leaves it or refuses the intent with a reason:
+
+| Intent | Needed item | Checked-off item | Deleted item | No such item |
+| --- | --- | --- | --- | --- |
+| AddItem | `item-exists` | `item-exists` | `item-exists` | Adds it |
+| MarkPurchased | Checks it off | No change | `item-deleted` | `item-not-found` |
+| NeedAgain | No change | Needed again | `item-deleted` | `item-not-found` |
+| SetQuantity | Sets it | Sets it | `item-deleted` | `item-not-found` |
+| EditNotes | Sets them | Sets them | `item-deleted` | `item-not-found` |
+| DeleteItem | Tombstone | Tombstone | No change | `item-not-found` |
+
+- No change returns the item it was given, untouched, updatedAt included, so a caller can tell that nothing changed with `===`. The list already shows what was asked, so it counts as done and nobody gets a notice: two of us checking off the same item with no signal is the usual case, and the first check-off's time stands. SetQuantity to the quantity the item has, and EditNotes to the notes it has, are no change too.
+- AddItem builds the item from the intent: needed, addedBy the short name of whoever made it, the intent's device, addedAt and updatedAt the intent's occurredAt, purchasedAt null, and not deleted.
+- A change sets updatedAt to the intent's occurredAt. MarkPurchased also sets purchasedAt to it, and NeedAgain clears purchasedAt. Nothing else moves: SetQuantity and EditNotes leave a checked-off item checked off, and DeleteItem keeps every other field (SYNC-6).
+- The three reasons are a closed list: item-not-found, item-deleted and item-exists. An ID is never used twice, so AddItem for a deleted item's ID is item-exists. On the wire, the push adds invalid-mutation, for an entry the server can't read, which never reaches applyIntent.
+- An item whose id isn't the intent's itemId is the caller's bug, and applyIntent throws (TS-7).
+- Changes apply in the order the server receives them, not by their clocks, so on the same field the later sync wins.
+
 ### Server
 
-- POST /api/grocery/sync/push applies a batch of mutations in order, in one transaction, and returns a result for each: applied, duplicate or rejected.
-- GET /api/grocery/sync/pull?since={version} returns every row changed after the client's cursor, including deleted rows (tombstones), plus the new cursor and the current shopping session.
+- POST /api/grocery/sync/push takes 1 to 25 mutations and applies them in order, in one transaction. It returns the push's sync version and a result for each mutation, in the batch's order: applied, duplicate, or rejected with a reason. A mutation the server can't read is rejected with invalid-mutation and never recorded, and the rest still apply. A retry gets duplicate for an applied mutation and its rejection again for a rejected one. A change stamps its row with the push's version, and a mutation that changes nothing, such as a second check-off, is applied while its row keeps its version.
+- GET /api/grocery/sync/pull?since={version} returns a page of the rows changed after the client's cursor, tombstones included, oldest change first: at least 500 rows when that many are waiting, and always to the end of a version. With them come the new cursor, which is the page's last version (or since, for an empty page), and hasMore, which says whether more rows are waiting, so a client pulls again while it's true. From Phase 4, a pull also returns the current shopping session.
+- A client tells the sync's answers apart by status. A 200 carries a push's syncVersion and a result for each mutation, some of which may be rejected, and each result settles its outbox entry. A 400 is a client's bug, never retried (SYNC-9): a push whose body isn't a JSON batch of 1 to 25 mutations, or a pull whose since isn't a version in digits, given once. Each says so in one fixed sentence that echoes nothing from the request, and JSON that doesn't parse gets the 400 without one. A 413 comes from the 100 KiB body limit, which no batch of 25 reaches: 25 of the largest mutation take 93,690 bytes. A 500 is a failure inside the push, which rolled back whole, so the client retries the batch with backoff.
+- Each push and pull puts its counts on its request line, the one that reports its duration (OBS-7). A push adds mutations, the batch's size, before it runs, so a push that fails still logs it, on the error's line and the request's, and adds syncVersion, applied, duplicate, rejected and changes, the mutations that changed an item, once it's done; a pull adds since, items (a count), cursor and hasMore. Never a name, a note, an ID or a device (SEC-7).
 - GET /api/events is a Server-Sent Events stream. After a commit that changed something, every connected client gets a `changed` event with no row data; data always travels through the pull endpoint.
 - Tables: grocery_items, processed_mutations (each mutation ID with its result) and sync_state, and from Phase 4 catalog_items, stores and shopping_sessions.
+- The database refuses only what can never be right, each with a named CHECK, so that SQLite's error names the rule a write broke (DATA-12): a quantity below 1, a status off its list, a purchase time on a needed item or none on a purchased one, a deleted flag other than 0 or 1, a sync version below 1, and a reason on any mutation but a rejected one, or none on a rejected one. processed_mutations stores only applied and rejected, because duplicate is the answer to a retry. Every column is required but purchased_at and reason, and none has a default. What may grow is left to the shared schemas: a name's and the notes' lengths, the largest quantity, the categories, the short-name and device patterns, an ID's shape and the rejection reasons, because SQLite can't change a CHECK without rebuilding the table. No CHECK compares the times, since changes apply in the order the server receives them.
 
 **Versioning.** Each push runs in one SQLite transaction that bumps a single counter row and stamps every changed row with the new version:
 
@@ -200,7 +223,7 @@ Example outbox entry. The mutationId doubles as the idempotency key, so a retrie
 UPDATE sync_state SET version = version + 1 WHERE id = 1 RETURNING version;
 ```
 
-SQLite allows one writer at a time, and better-sqlite3 runs each transaction synchronously, so versions are committed strictly in order and a client's cursor can never skip a row. The old PostgreSQL design needed a row lock to get this guarantee; SQLite gives it for free, as long as the bump and the writes share one transaction (SYNC-5).
+SQLite allows one writer at a time, and better-sqlite3 runs each transaction synchronously, so versions are committed strictly in order and a client's cursor can never skip a row. The old PostgreSQL design needed a row lock to get this guarantee; SQLite gives it for free, as long as the bump and the writes share one transaction (SYNC-5). Every push takes a version, even one that changes nothing, so the counter can run ahead of the newest row, and a cursor is always a row's version.
 
 ### Shopping Mode
 

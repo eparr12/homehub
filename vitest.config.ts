@@ -16,6 +16,10 @@ if (process.platform === 'win32' && LOWERCASE_DRIVE_LETTER.test(cwd)) {
 
 export default defineConfig({
   test: {
+    // Test names stay whole sentences (TEST-4). By default Vitest cuts each
+    // value that it writes into a test.each name at 40 characters, which cut
+    // 20 names short; 0 turns the cut off.
+    taskTitleValueFormatTruncate: 0,
     // On only in CI, as forbidOnly is in playwright.config.ts, so `npm run
     // check` stays one command for everyone; `npm run test -- --coverage`
     // prints the table locally. No thresholds: the number is a signal, not a

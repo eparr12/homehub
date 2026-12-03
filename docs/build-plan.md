@@ -531,8 +531,8 @@ In src/shared/grocery:
   and for each intent: AddItem, MarkPurchased, NeedAgain,
   SetQuantity, EditNotes and DeleteItem, each with mutationId, itemId,
   occurredAt and device
-- applyIntent(item or undefined, intent), returning { ok: true, item } or
-  { ok: false, reason }: pure and deterministic
+- applyIntent(item or undefined, intent, actor), returning
+  { ok: true, item } or { ok: false, reason }: pure and deterministic
 - decide and test the edge cases: an intent on a deleted or unknown item,
   AddItem for an id that exists, MarkPurchased twice, NeedAgain on a needed
   item, a quantity below 1
@@ -592,16 +592,19 @@ record a mutation. Tests run against the real migrations.
 ```text
 Implement the grocery sync service and routes per the Server and
 Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
-- push: validate the batch with the shared schemas. In one synchronous
+- push: validate a batch of 1 to 25 mutations with the shared schemas; an
+  entry the intent schema can't read is rejected as invalid-mutation in
+  its place, never recorded, and the rest still apply. In one synchronous
   db.transaction, bump sync_state with UPDATE ... RETURNING, then for each
   mutation in order: a known mutationId returns its recorded result
   (applied becomes duplicate); otherwise run applyIntent on the current
   row; on ok, upsert the row stamped with the new version and record
-  applied; on error, record rejected with the reason. Return the result for
-  each mutation and the version.
+  applied; on error, record rejected with the reason. Answer syncVersion
+  and the result for each mutation, in the batch's order.
 - pull: rows with sync_version above `since`, ordered by sync_version,
-  tombstones included, up to 500; the cursor is the highest version
-  returned (or `since`), and a page never splits one version
+  tombstones included, in the repo's page: at least 500 rows when that
+  many are waiting, and always whole versions; the cursor is the page's
+  last version (or `since`), and hasMore says whether more are waiting
 - tests: a replayed batch applies once, every changed row carries the new
   version, a delete comes back as a tombstone, a rejected mutation doesn't
   block the ones after it, and paging never skips a version
@@ -636,7 +639,8 @@ SYNC-1 to SYNC-10:
 - a sync manager in plain TypeScript, with its API client, database and
   clock passed in: one sync at a time; runs shortly after local writes, on
   online, on visibilitychange to visible, and every 30 s while visible;
-  pushes, then pulls; after a pull, rebases unsent intents in one
+  pushes the outbox 25 entries at a time, oldest first, then pulls while
+  hasMore is true; after a pull, rebases unsent intents in one
   transaction; removes applied and duplicate entries; moves rejected ones
   to the rejected table; backs off exponentially on network errors and 5xx
   responses only
