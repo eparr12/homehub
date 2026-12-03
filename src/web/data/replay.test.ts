@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   type GroceryIntent,
   groceryIntentSchema,
@@ -405,6 +405,28 @@ describe('refreshItems', () => {
     const refreshed = refreshItems(db, [OTHER_ITEM_ID]);
 
     await expect(refreshed).rejects.toThrow(/short name/);
+  });
+
+  it('leaves the screens as they were when a write fails', async () => {
+    const db = createTestDb();
+    await setUpDevice(db);
+    await db.serverItems.bulkPut([SERVER_ITEM, OTHER_SERVER_ITEM]);
+    await refreshItems(db, [ITEM_ID, OTHER_ITEM_ID]);
+    await db.serverItems.put(DELETED_SERVER_ITEM);
+    // The deleted item's removal succeeds and the write after it fails, as a
+    // full disk would make it, so only a transaction around both takes the
+    // removal back.
+    vi.spyOn(db.items, 'bulkPut').mockRejectedValueOnce(
+      new Error('The disk is full'),
+    );
+
+    const refreshed = refreshItems(db, [ITEM_ID, OTHER_ITEM_ID]);
+
+    await expect(refreshed).rejects.toThrow('The disk is full');
+    expect(await db.items.toArray()).toEqual([SERVER_ITEM, OTHER_SERVER_ITEM]);
+    // The write works again, so the check after the test finds the screens
+    // caught up.
+    await refreshItems(db, [ITEM_ID, OTHER_ITEM_ID]);
   });
 });
 

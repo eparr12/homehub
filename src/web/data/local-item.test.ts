@@ -69,7 +69,7 @@ const FROM_A_NEWER_SERVER = [
   },
   { case: 'an ID in another shape', item: { ...PURCHASED, id: 'item-42' } },
   ...(['addedAt', 'updatedAt', 'purchasedAt'] as const).map((field) => ({
-    case: `an ${field} spelled another way`,
+    case: `${field} spelled another way`,
     item: { ...PURCHASED, [field]: INSTANT_SPELLED_ANOTHER_WAY },
   })),
   {
@@ -100,7 +100,7 @@ const REFUSED = [
   { case: 'an addedBy as a number', item: { ...PURCHASED, addedBy: 7 } },
   { case: 'a device as a list', item: { ...PURCHASED, device: ['wall'] } },
   ...(['addedAt', 'updatedAt', 'purchasedAt'] as const).map((field) => ({
-    case: `an ${field} in milliseconds`,
+    case: `${field} in milliseconds`,
     item: { ...PURCHASED, [field]: 1_795_882_200_000 },
   })),
   { case: "isDeleted as 'false'", item: { ...PURCHASED, isDeleted: 'false' } },
