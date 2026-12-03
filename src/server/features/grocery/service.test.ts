@@ -216,10 +216,29 @@ const DELETE_MILK_AGAIN = {
   occurredAt: SENT_AGAIN_AT,
 } as const satisfies GroceryIntent;
 
-// A check-off at the very instant the eggs were added.
+// Changes made at the very instant the eggs were added, each to a field of
+// its own.
 const MARK_EGGS_AS_ADDED = {
   ...MARK_EGGS,
   mutationId: mutationId(16),
+  occurredAt: ADD_EGGS.occurredAt,
+} as const satisfies GroceryIntent;
+const SET_EGGS_QUANTITY_AS_ADDED = {
+  ...SET_EGGS_QUANTITY,
+  mutationId: mutationId(18),
+  occurredAt: ADD_EGGS.occurredAt,
+} as const satisfies GroceryIntent;
+const EDIT_EGGS_NOTES_AS_ADDED = {
+  intent: 'EditNotes',
+  mutationId: mutationId(19),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: ADD_EGGS.occurredAt,
+  device: 'wall',
+  notes: 'White, large',
+} as const satisfies GroceryIntent;
+const DELETE_EGGS_AS_ADDED = {
+  ...DELETE_EGGS,
+  mutationId: mutationId(20),
   occurredAt: ADD_EGGS.occurredAt,
 } as const satisfies GroceryIntent;
 
@@ -254,6 +273,9 @@ const PUSHED_INTENTS: readonly GroceryIntent[] = [
   SET_EGGS_QUANTITY_UNCHANGED,
   DELETE_MILK_AGAIN,
   MARK_EGGS_AS_ADDED,
+  SET_EGGS_QUANTITY_AS_ADDED,
+  EDIT_EGGS_NOTES_AS_ADDED,
+  DELETE_EGGS_AS_ADDED,
   DELETE_MILK_UNDER_ADD_MILKS_ID,
   MARK_FROM_A_NEWER_IMAGE,
 ];
@@ -854,27 +876,43 @@ describe('push', () => {
   );
 
   // Two taps can carry the same millisecond, so a change is never told by
-  // its time.
-  it("stores a change made at the very instant of the item's last one", async () => {
-    const { repo, service } = await openService();
-    service.push([ADD_EGGS], ACTOR);
+  // its time. Each case changes another field, so a comparison of updatedAt
+  // and any one field still shows.
+  it.each([
+    {
+      what: 'a check-off',
+      change: MARK_EGGS_AS_ADDED,
+      item: { ...EGGS, status: 'purchased', purchasedAt: ADD_EGGS.occurredAt },
+    },
+    {
+      what: 'a new quantity',
+      change: SET_EGGS_QUANTITY_AS_ADDED,
+      item: { ...EGGS, quantity: SET_EGGS_QUANTITY_AS_ADDED.quantity },
+    },
+    {
+      what: 'new notes',
+      change: EDIT_EGGS_NOTES_AS_ADDED,
+      item: { ...EGGS, notes: EDIT_EGGS_NOTES_AS_ADDED.notes },
+    },
+    {
+      what: 'a delete',
+      change: DELETE_EGGS_AS_ADDED,
+      item: { ...EGGS, isDeleted: true },
+    },
+  ])(
+    "stores $what made at the very instant of the item's last change",
+    async ({ change, item }) => {
+      const { repo, service } = await openService();
+      service.push([ADD_EGGS], ACTOR);
 
-    const outcome = service.push([MARK_EGGS_AS_ADDED], ACTOR);
+      const outcome = service.push([change], ACTOR);
 
-    expect({ changes: outcome.changes, items: storedItems(repo) }).toEqual({
-      changes: 1,
-      items: [
-        {
-          syncVersion: 2,
-          item: {
-            ...EGGS,
-            status: 'purchased',
-            purchasedAt: ADD_EGGS.occurredAt,
-          },
-        },
-      ],
-    });
-  });
+      expect({ changes: outcome.changes, items: storedItems(repo) }).toEqual({
+        changes: 1,
+        items: [{ syncVersion: 2, item }],
+      });
+    },
+  );
 
   it('rejects an unreadable entry as invalid-mutation in its place, records only the others, and applies them', async () => {
     const { db, repo, service } = await openService();
