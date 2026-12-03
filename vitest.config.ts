@@ -28,10 +28,11 @@ export default defineConfig({
       enabled: Boolean(process.env.CI),
       // Every source file counts, so a module that no test imports shows at
       // 0% instead of going missing from the table. Vitest leaves out the
-      // test files and setup files itself; test-support.ts holds the server
-      // tests' helpers, which aren't code under test.
+      // test files and setup files itself; each test-support.ts holds the
+      // helpers of the server's tests or the data layer's, which aren't code
+      // under test.
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/server/test-support.ts'],
+      exclude: ['src/server/test-support.ts', 'src/web/data/test-support.ts'],
       reporter: ['text'],
     },
     projects: [

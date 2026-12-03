@@ -1,0 +1,87 @@
+import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
+import type { GroceryIntent } from '../../shared/grocery/intents.ts';
+import type { LocalItem } from './local-item.ts';
+
+// The name and version 1 below are frozen once the app opens this database on
+// our devices, as a migration is (DATA-4): a change is a version(2) beside
+// version 1, never an edit of it. grocery-db.test.ts holds them as literals.
+const DATABASE_NAME = 'homehub';
+
+/** An unsent change, numbered in the order it was made. */
+export interface OutboxEntry {
+  readonly seq: number;
+  /** As groceryIntentSchema returned it, in the version that wrote it. */
+  readonly intent: GroceryIntent;
+}
+
+/** A change the server refused, kept to show (SYNC-9). */
+export interface RejectedChange {
+  /** The outbox entry's own seq. */
+  readonly seq: number;
+  readonly intent: GroceryIntent;
+  /** As text: a newer server may give a reason this version doesn't know. */
+  readonly reason: string;
+  /** When the server refused it: an instant, as Date#toISOString writes it. */
+  readonly rejectedAt: string;
+}
+
+/** What the device knows about itself, and the kind of value each key holds. */
+interface MetaValues {
+  /** The version the device has every change up to: the last pull's cursor. */
+  readonly cursor: number;
+  /** Who uses the device, as the server's identity names them (SEC-3). */
+  readonly shortName: string;
+  /** Where its changes are made, such as alex-phone. */
+  readonly deviceName: string;
+  /** When the last sync finished: an instant, as Date#toISOString writes it. */
+  readonly lastSyncedAt: string;
+}
+
+export type MetaKey = keyof MetaValues;
+
+/** A meta row, typed so that a key holds only its own kind of value. */
+export type MetaRow = {
+  [K in MetaKey]: { readonly key: K; readonly value: MetaValues[K] };
+}[MetaKey];
+
+/**
+ * The device's database: the list as the server and the screens see it, the
+ * unsent and refused changes, and what the device knows about itself.
+ */
+export type GroceryDb = Dexie & {
+  /** The server's rows as the last pull left them, deleted ones too (SYNC-6). */
+  readonly serverItems: Table<LocalItem, string>;
+  /**
+   * What the screens read: serverItems with the outbox replayed on top, and
+   * no deleted item. Only refreshItems writes it.
+   */
+  readonly items: Table<LocalItem, string>;
+  readonly outbox: EntityTable<OutboxEntry, 'seq'>;
+  readonly rejected: Table<RejectedChange, number>;
+  readonly meta: Table<MetaRow, MetaKey>;
+};
+
+/** Creates the device's database, on the IndexedDB in options if a test passes one. */
+export function createGroceryDb(options?: DexieOptions): GroceryDb {
+  const db = new Dexie(DATABASE_NAME, options) as GroceryDb;
+  db.version(1).stores({
+    serverItems: 'id',
+    items: 'id',
+    // Numbered in the order the changes were made, each mutation ID once
+    // (SYNC-4), and found by item for the replay.
+    outbox: '++seq, &intent.mutationId, intent.itemId',
+    rejected: 'seq',
+    meta: 'key',
+  });
+  return db;
+}
+
+/** What the device knows under key, or undefined when it doesn't know it yet. */
+export async function readMeta<K extends MetaKey>(
+  db: GroceryDb,
+  key: K,
+): Promise<MetaValues[K] | undefined> {
+  const row = await db.meta.get(key);
+  // The row under key K holds K's kind of value, as MetaRow types it.
+  return row?.value as MetaValues[K] | undefined;
+}
