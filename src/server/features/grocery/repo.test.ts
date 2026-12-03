@@ -6,6 +6,7 @@ import {
 } from '../../../shared/grocery/item.ts';
 import { openMigratedDatabase } from '../../test-support.ts';
 import {
+  ANY_ITEM_CHANGED_SINCE_SQL,
   type ChangedItem,
   createGroceryRepo,
   type GroceryRepo,
@@ -245,6 +246,15 @@ function pullPlan(db: Database.Database): string[] {
       `EXPLAIN QUERY PLAN ${ITEMS_CHANGED_SINCE_SQL}`,
     )
     .all({ since: 0, pageSize: PAGE_SIZE })
+    .map(({ detail }) => detail);
+}
+
+function anyChangePlan(db: Database.Database): string[] {
+  return db
+    .prepare<[number], PlanLine>(
+      `EXPLAIN QUERY PLAN ${ANY_ITEM_CHANGED_SINCE_SQL}`,
+    )
+    .all(0)
     .map(({ detail }) => detail);
 }
 
@@ -511,6 +521,60 @@ describe("listItemsChangedSince's query", () => {
       if (analyze) db.exec('ANALYZE');
 
       const plan = pullPlan(db);
+
+      expect({
+        namesTheIndex: plan.some((line) => line.includes(PULL_INDEX)),
+        scansOrSorts: plan.filter((line) => SCAN_OR_SORT.test(line)),
+      }).toEqual({ namesTheIndex: true, scansOrSorts: [] });
+    },
+  );
+});
+
+describe('hasItemsChangedSince', () => {
+  it('answers false on an empty table', async () => {
+    const { repo } = await openRepo();
+
+    expect(repo.hasItemsChangedSince(0)).toBe(false);
+  });
+
+  // PUSHES's last change is at version 4.
+  it.each([
+    { since: 0, changed: true },
+    { since: 3, changed: true },
+    { since: 4, changed: false },
+    { since: 5, changed: false },
+  ])(
+    'answers $changed above version $since when the last change is at version 4',
+    async ({ since, changed }) => {
+      const { repo } = await openRepo();
+      storePushes(repo);
+
+      expect(repo.hasItemsChangedSince(since)).toBe(changed);
+    },
+  );
+
+  it('counts a tombstone as a change', async () => {
+    const { repo } = await openRepo();
+    repo.upsertItem({ ...NEEDED, id: itemId(1) }, 1);
+    repo.upsertItem({ ...DELETED, id: itemId(2) }, 2);
+
+    expect(repo.hasItemsChangedSince(1)).toBe(true);
+  });
+});
+
+describe("hasItemsChangedSince's query", () => {
+  it.each([
+    { table: 'an empty table', rows: 0, analyze: false },
+    { table: '20,000 rows', rows: MANY_ROWS, analyze: false },
+    { table: '20,000 rows after ANALYZE', rows: MANY_ROWS, analyze: true },
+  ])(
+    'searches grocery_items_by_sync_version and never scans or sorts, on $table',
+    async ({ rows, analyze }) => {
+      const { db, repo } = await openRepo();
+      storeMany(db, repo, rows);
+      if (analyze) db.exec('ANALYZE');
+
+      const plan = anyChangePlan(db);
 
       expect({
         namesTheIndex: plan.some((line) => line.includes(PULL_INDEX)),

@@ -33,6 +33,11 @@ export interface GroceryRepo {
     since: number,
     pageSize: number,
   ) => readonly ChangedItem[];
+  /**
+   * Whether any item, tombstones included, changed after version `since`:
+   * whether a pull from `since` would bring anything.
+   */
+  readonly hasItemsChangedSince: (since: number) => boolean;
   /** The result recorded for a mutation, or undefined when there's none. */
   readonly findMutation: (mutationId: string) => MutationResult | undefined;
   /** Records a mutation's result; a second record of its ID throws (SYNC-4). */
@@ -75,6 +80,10 @@ interface VersionedItemRow extends ItemRow {
 interface PageParameters {
   readonly since: number;
   readonly pageSize: number;
+}
+
+interface FoundRow {
+  readonly found: 1;
 }
 
 // reason_exactly_when_rejected gives a rejected row a reason and no other row
@@ -154,6 +163,15 @@ export const ITEMS_CHANGED_SINCE_SQL = `
       (SELECT max(sync_version) FROM grocery_items))
   ORDER BY sync_version, id`;
 
+/**
+ * hasItemsChangedSince's query, exported so that a test can read its plan.
+ * It stops at the first row above `since` in grocery_items_by_sync_version,
+ * one search of the index alone. Written as SELECT EXISTS (...), its plan
+ * would start with SCAN CONSTANT ROW, which the plan test reads as a scan.
+ */
+export const ANY_ITEM_CHANGED_SINCE_SQL = `
+  SELECT 1 AS found FROM grocery_items WHERE sync_version > ? LIMIT 1`;
+
 const SELECT_MUTATION_SQL = `
   SELECT status, reason FROM processed_mutations WHERE mutation_id = ?`;
 
@@ -179,6 +197,9 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
   const selectChanges = db.prepare<PageParameters, VersionedItemRow>(
     ITEMS_CHANGED_SINCE_SQL,
   );
+  const selectAnyChange = db.prepare<[number], FoundRow>(
+    ANY_ITEM_CHANGED_SINCE_SQL,
+  );
   const selectMutation = db.prepare<[string], MutationRow>(SELECT_MUTATION_SQL);
   const insertMutation = db.prepare<ProcessedMutationRow>(INSERT_MUTATION_SQL);
   return {
@@ -193,6 +214,7 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
       selectChanges
         .all({ since, pageSize })
         .map((row) => ({ syncVersion: row.sync_version, item: toItem(row) })),
+    hasItemsChangedSince: (since) => selectAnyChange.get(since) !== undefined,
     findMutation: (mutationId) => {
       const row = selectMutation.get(mutationId);
       return row === undefined ? undefined : toResult(row);
