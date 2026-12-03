@@ -1,0 +1,426 @@
+import { describe, expect, it } from 'vitest';
+import { GROCERY_CATEGORIES } from './fields.ts';
+import { groceryIntentSchema } from './intents.ts';
+import { REJECTION_REASONS } from './reducer.ts';
+import {
+  INVALID_MUTATION_REASON,
+  MAX_PUSH_MUTATIONS,
+  pullQuerySchema,
+  pushRequestSchema,
+} from './sync.ts';
+
+// The wire format: what a client sends to push and to pull, written out as
+// literals that no helper builds. Add a case when the format gains one, and
+// never edit one: a phone may hold unsent entries from an older version of
+// the app, and the server must still take them (SYNC-10).
+
+const ADD_ITEM = {
+  intent: 'AddItem',
+  mutationId: '01a222a4-4f0c-7b1e-8f3a-6c2d9e0b4a71',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T14:52:03.212Z',
+  device: 'wall',
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 1,
+  notes: '',
+} as const;
+const MARK_PURCHASED = {
+  intent: 'MarkPurchased',
+  mutationId: '01a222eb-abc0-7d58-a2e7-4f19c6b03d8e',
+  itemId: '01a21eea-76cd-7a64-b0d2-5e8c47f19a3b',
+  occurredAt: '2026-11-28T16:10:00.000Z',
+  device: 'alex-phone',
+} as const;
+const NEED_AGAIN = {
+  intent: 'NeedAgain',
+  mutationId: '01a22376-59d2-7f41-8b6e-d3a9c20e5f17',
+  itemId: '01a21eea-76cd-7a64-b0d2-5e8c47f19a3b',
+  occurredAt: '2026-11-28T18:41:27.530Z',
+  device: 'wall',
+} as const;
+const SET_QUANTITY = {
+  intent: 'SetQuantity',
+  mutationId: '01a222b0-c990-7c25-9a8f-17e4b6d0c3a2',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T15:05:41.008Z',
+  device: 'sam-phone',
+  quantity: 2,
+} as const;
+const EDIT_NOTES = {
+  intent: 'EditNotes',
+  mutationId: '01a222b1-1e93-7a0d-b5c8-2f6e9d14a7b3',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T15:06:02.771Z',
+  device: 'sam-phone',
+  notes: 'Brown, a dozen',
+} as const;
+const DELETE_ITEM = {
+  intent: 'DeleteItem',
+  mutationId: '01a222be-8895-7e6c-8d2b-a5f03c9e1b74',
+  itemId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
+  occurredAt: '2026-11-28T15:20:41.877Z',
+  device: 'wall',
+} as const;
+
+// What uuid's v4() and crypto.randomUUID() make (TS-9).
+const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
+
+// Entries the intent schema refuses. The first five are intents that an older
+// server meets after a rollback, or that a client's bug sends; the rest aren't
+// intents at all.
+const UNREADABLE = [
+  {
+    what: "an intent the schema doesn't know, RenameItem,",
+    entry: {
+      intent: 'RenameItem',
+      mutationId: '01a22410-7c2e-7b5a-9e3d-2c8f1a6b0d94',
+      itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+      occurredAt: '2026-11-28T15:02:19.340Z',
+      device: 'sam-phone',
+      name: 'Free-range eggs',
+    },
+  },
+  {
+    what: "a mutation ID that isn't a UUIDv7",
+    entry: { ...MARK_PURCHASED, mutationId: UUID_V4 },
+  },
+  {
+    what: 'an intent without a mutation ID',
+    entry: {
+      intent: 'MarkPurchased',
+      itemId: '01a21eea-76cd-7a64-b0d2-5e8c47f19a3b',
+      occurredAt: '2026-11-28T16:10:00.000Z',
+      device: 'alex-phone',
+    },
+  },
+  {
+    what: 'a category off the list',
+    entry: { ...ADD_ITEM, category: 'pet-supplies' },
+  },
+  {
+    what: 'a name of 81 characters',
+    entry: { ...ADD_ITEM, name: 'n'.repeat(81) },
+  },
+  { what: 'an empty object', entry: {} },
+  { what: 'null', entry: null },
+  { what: 'a string', entry: 'MarkPurchased' },
+  { what: 'a number', entry: 42 },
+  { what: 'an array', entry: [MARK_PURCHASED] },
+];
+
+// The largest mutation the intent schema returns, as JSON.stringify writes
+// it: an AddItem with every field at its limit, and a name and notes of a
+// control character, which JSON writes in six bytes, as \u0001. It takes
+// 3,746 bytes, so a full batch of 25 takes 93,690 of the 102,400 the server
+// takes: 27 would fit, and 28 wouldn't. When the cap or a limit grows, or
+// AddItem gains a field, a test below fails, and whoever made the change
+// works the batch out again.
+const LARGEST_MUTATION = {
+  intent: 'AddItem',
+  mutationId: '01a222a4-4f0c-7b1e-8f3a-6c2d9e0b4a71',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T14:52:03.212Z',
+  device: 'd'.repeat(32),
+  name: '\u0001'.repeat(80),
+  category: 'personal-care',
+  quantity: 99,
+  notes: '\u0001'.repeat(500),
+} as const;
+
+// A full batch: as many of the largest mutation as a push may carry, so that
+// the size test follows the cap.
+const LARGEST_BATCH = {
+  mutations: Array.from({ length: MAX_PUSH_MUTATIONS }, () => LARGEST_MUTATION),
+};
+
+// The server's cap on an /api body: API_BODY_LIMIT_BYTES in src/server/app.ts,
+// which src/shared can't import (ARCH-1).
+const SERVER_BODY_LIMIT_BYTES = 100 * 1024;
+
+/** How many bytes a body takes as the JSON a client sends. */
+function jsonBytes(body: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(body)).byteLength;
+}
+
+describe('MAX_PUSH_MUTATIONS', () => {
+  it('caps a push at 25 mutations', () => {
+    expect(MAX_PUSH_MUTATIONS).toBe(25);
+  });
+});
+
+describe('INVALID_MUTATION_REASON', () => {
+  it("names an entry the server can't read invalid-mutation", () => {
+    expect(INVALID_MUTATION_REASON).toBe('invalid-mutation');
+  });
+
+  it("isn't one of the reasons applyIntent returns", () => {
+    expect(REJECTION_REASONS).not.toContain(INVALID_MUTATION_REASON);
+  });
+});
+
+describe('pushRequestSchema', () => {
+  it('takes one of each intent, in order, and returns each as the intent schema does', () => {
+    const request = {
+      mutations: [
+        { ...ADD_ITEM, name: ' Eggs\n' },
+        MARK_PURCHASED,
+        NEED_AGAIN,
+        SET_QUANTITY,
+        EDIT_NOTES,
+        { ...DELETE_ITEM, fromNewerApp: true },
+      ],
+    };
+
+    expect(pushRequestSchema.parse(request)).toEqual({
+      mutations: [
+        ADD_ITEM,
+        MARK_PURCHASED,
+        NEED_AGAIN,
+        SET_QUANTITY,
+        EDIT_NOTES,
+        DELETE_ITEM,
+      ],
+    });
+  });
+
+  it("drops a field it doesn't know from the batch", () => {
+    const request = { mutations: [MARK_PURCHASED], fromNewerApp: true };
+
+    expect(pushRequestSchema.parse(request)).toEqual({
+      mutations: [MARK_PURCHASED],
+    });
+  });
+
+  it.each(UNREADABLE)(
+    'reads $what as null, in its place between two mutations that come through',
+    ({ entry }) => {
+      const request = { mutations: [ADD_ITEM, entry, DELETE_ITEM] };
+
+      expect(pushRequestSchema.parse(request)).toEqual({
+        mutations: [ADD_ITEM, null, DELETE_ITEM],
+      });
+    },
+  );
+
+  it('takes a batch of nothing but unreadable entries', () => {
+    const request = { mutations: [null, 'MarkPurchased', {}] };
+
+    expect(pushRequestSchema.parse(request)).toEqual({
+      mutations: [null, null, null],
+    });
+  });
+
+  it.each([
+    { what: 'one mutation', mutations: [MARK_PURCHASED] },
+    {
+      what: '25 mutations',
+      mutations: Array.from({ length: 25 }, () => MARK_PURCHASED),
+    },
+  ])('takes $what', ({ mutations }) => {
+    expect(pushRequestSchema.parse({ mutations })).toEqual({ mutations });
+  });
+
+  // The cap counts every entry, readable or not.
+  it.each([
+    { what: 'an empty batch', body: { mutations: [] } },
+    {
+      what: '26 mutations',
+      body: { mutations: Array.from({ length: 26 }, () => MARK_PURCHASED) },
+    },
+    {
+      what: '26 unreadable entries',
+      body: { mutations: Array.from({ length: 26 }, () => null) },
+    },
+    {
+      what: '25 mutations and an unreadable entry',
+      body: {
+        mutations: [...Array.from({ length: 25 }, () => MARK_PURCHASED), null],
+      },
+    },
+    { what: 'a body without mutations', body: {} },
+    {
+      what: 'one mutation outside an array',
+      body: { mutations: MARK_PURCHASED },
+    },
+    {
+      what: 'mutations as text',
+      body: { mutations: JSON.stringify([MARK_PURCHASED]) },
+    },
+    { what: 'mutations as null', body: { mutations: null } },
+    { what: 'a bare array of mutations', body: [MARK_PURCHASED] },
+    { what: 'null', body: null },
+    {
+      what: 'a batch as text',
+      body: JSON.stringify({ mutations: [MARK_PURCHASED] }),
+    },
+  ])('refuses $what', ({ body }) => {
+    expect(pushRequestSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('returns a batch that nothing can change (TS-12)', () => {
+    const request = pushRequestSchema.parse({ mutations: [MARK_PURCHASED] });
+
+    expect(() => {
+      // @ts-expect-error -- the type is read-only, and the object is frozen.
+      request.mutations = [];
+    }).toThrow(TypeError);
+    expect(() => {
+      // @ts-expect-error -- the type is read-only, and the array is frozen.
+      request.mutations[0] = null;
+    }).toThrow(TypeError);
+  });
+});
+
+// What the cap protects: no batch is too big to send, so a client can always
+// send a full batch of its oldest entries.
+describe('pushRequestSchema and the largest mutation', () => {
+  it('takes a full batch of the largest mutation unchanged', () => {
+    expect(pushRequestSchema.parse(LARGEST_BATCH)).toEqual(LARGEST_BATCH);
+  });
+
+  it('sends a full batch of the largest mutation in no more than the 100 KiB the server takes', () => {
+    expect(jsonBytes(LARGEST_BATCH)).toBeLessThanOrEqual(
+      SERVER_BODY_LIMIT_BYTES,
+    );
+  });
+
+  it.each([
+    {
+      what: 'a name of 81 characters',
+      entry: { ...LARGEST_MUTATION, name: '\u0001'.repeat(81) },
+    },
+    {
+      what: 'notes of 501 characters',
+      entry: { ...LARGEST_MUTATION, notes: '\u0001'.repeat(501) },
+    },
+    {
+      what: 'a device name of 33 characters',
+      entry: { ...LARGEST_MUTATION, device: 'd'.repeat(33) },
+    },
+    {
+      what: 'a quantity of 100',
+      entry: { ...LARGEST_MUTATION, quantity: 100 },
+    },
+  ])(
+    'reads the largest mutation with $what as null, so none is larger',
+    ({ entry }) => {
+      expect(pushRequestSchema.parse({ mutations: [entry] })).toEqual({
+        mutations: [null],
+      });
+    },
+  );
+
+  it('has a category as long as the longest on the list', () => {
+    expect(
+      GROCERY_CATEGORIES.filter(
+        (key) => key.length > LARGEST_MUTATION.category.length,
+      ),
+    ).toEqual([]);
+  });
+
+  // AddItem is the intent union's first option. An intent can gain an
+  // optional field (SYNC-10), and that would make a larger mutation.
+  it('carries every field an AddItem has', () => {
+    const [addItem] = groceryIntentSchema.unwrap().options;
+
+    expect(Object.keys(LARGEST_MUTATION).toSorted()).toEqual(
+      Object.keys(addItem.shape).toSorted(),
+    );
+  });
+});
+
+// The browser runs Zod with jitless set, because the security policy blocks
+// eval (src/web/zod-config.ts), while Node compiles a parser for each object
+// schema. A phone and the server must decide alike. Nothing in these schemas
+// makes the two differ: this is here for Zod updates.
+describe('pushRequestSchema without compiled parsers', () => {
+  it.each([
+    {
+      what: 'a batch with an unreadable entry',
+      body: {
+        mutations: [ADD_ITEM, { ...MARK_PURCHASED, intent: 'RenameItem' }],
+      },
+    },
+    {
+      what: 'one of each intent',
+      body: {
+        mutations: [
+          { ...ADD_ITEM, name: ' Eggs\n' },
+          MARK_PURCHASED,
+          NEED_AGAIN,
+          SET_QUANTITY,
+          EDIT_NOTES,
+          { ...DELETE_ITEM, fromNewerApp: true },
+        ],
+      },
+    },
+    { what: 'an empty batch', body: { mutations: [] } },
+  ])('gives $what the same answer', ({ body }) => {
+    const compiled = pushRequestSchema.safeParse(body);
+    const interpreted = pushRequestSchema.safeParse(body, { jitless: true });
+
+    expect([interpreted.success, interpreted.data]).toEqual([
+      compiled.success,
+      compiled.data,
+    ]);
+  });
+});
+
+describe('pullQuerySchema', () => {
+  it.each([
+    { since: '0', version: 0 },
+    { since: '1', version: 1 },
+    { since: '1042', version: 1042 },
+    { since: '9007199254740991', version: 9007199254740991 },
+  ])('reads since=$since as the version $version', ({ since, version }) => {
+    expect(pullQuerySchema.parse({ since })).toEqual({ since: version });
+  });
+
+  // A query string is text, so these are what a client's bug could send.
+  it.each([
+    { what: 'an empty since', query: { since: '' } },
+    { what: 'a since of a space', query: { since: ' ' } },
+    { what: 'a negative since', query: { since: '-1' } },
+    { what: 'a since with a plus sign', query: { since: '+1' } },
+    { what: 'a fraction', query: { since: '1.5' } },
+    { what: 'a whole number with a fraction', query: { since: '1.0' } },
+    { what: 'an exponent', query: { since: '1e3' } },
+    { what: 'hexadecimal', query: { since: '0x10' } },
+    { what: 'a leading zero', query: { since: '007' } },
+    { what: 'a leading space', query: { since: ' 5' } },
+    { what: 'a trailing space', query: { since: '5 ' } },
+    {
+      what: 'a trailing line break, which a multiline pattern would take',
+      query: { since: '5\n' },
+    },
+    { what: 'a word', query: { since: 'latest' } },
+    {
+      what: 'the first number past the largest safe integer',
+      query: { since: '9007199254740992' },
+    },
+    {
+      what: 'a since given twice, which Hono hands over as an array',
+      query: { since: ['1', '2'] },
+    },
+    { what: 'a since that is a number, not text', query: { since: 5 } },
+    { what: 'no since', query: {} },
+  ])('refuses $what', ({ query }) => {
+    expect(pullQuerySchema.safeParse(query).success).toBe(false);
+  });
+
+  it("drops a field it doesn't know", () => {
+    expect(pullQuerySchema.parse({ since: '5', limit: '10' })).toEqual({
+      since: 5,
+    });
+  });
+
+  it('returns a query that nothing can change (TS-12)', () => {
+    const query = pullQuerySchema.parse({ since: '5' });
+
+    expect(() => {
+      // @ts-expect-error -- the type is read-only, and the object is frozen.
+      query.since = 0;
+    }).toThrow(TypeError);
+  });
+});
