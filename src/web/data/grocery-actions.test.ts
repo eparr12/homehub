@@ -382,14 +382,17 @@ describe('a change to an item', () => {
     },
   );
 
-  it('queues one MarkPurchased for two taps on one check-off', async () => {
+  // Neither tap waits for the other, as two taps' handlers don't, so only one
+  // transaction for each tap's read and write keeps the second tap's read
+  // after the first tap's write.
+  it('queues one MarkPurchased for two taps at once on one check-off', async () => {
     const db = await createDevice(EGGS);
     const { actions, onQueued } = createActions(db);
 
-    const results = [
-      await actions.markPurchased(EGGS_ID),
-      await actions.markPurchased(EGGS_ID),
-    ];
+    const results = await Promise.all([
+      actions.markPurchased(EGGS_ID),
+      actions.markPurchased(EGGS_ID),
+    ]);
 
     expect(results).toEqual([{ ok: true }, { ok: true }]);
     expect(await db.outbox.toArray()).toEqual([
