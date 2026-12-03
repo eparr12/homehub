@@ -1124,7 +1124,7 @@ describe('push, given a mutation ID it has recorded', () => {
   });
 });
 
-// The third mutation of the batch is the one SQLite refuses to record.
+// In the batch of four, SQLite refuses to record the third mutation.
 describe('push, when SQLite refuses a write part-way', () => {
   const batch = [ADD_EGGS, MARK_MILK, SET_EGGS_QUANTITY, ADD_BREAD];
 
@@ -1135,6 +1135,21 @@ describe('push, when SQLite refuses a write part-way', () => {
     const before = groceryTables(db);
 
     expect(() => service.push(batch, ACTOR)).toThrow(REFUSAL);
+    expect({
+      tables: groceryTables(db),
+      inTransaction: db.inTransaction,
+    }).toEqual({ tables: before, inTransaction: false });
+  });
+
+  // Most pushes carry one mutation, so a batch of one needs the transaction
+  // as much as a batch of four.
+  it('throws that error for a batch of one, and leaves every table as it was before it, its version included', async () => {
+    const { db, service } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    refuseToRecord(db, ADD_BREAD.mutationId);
+    const before = groceryTables(db);
+
+    expect(() => service.push([ADD_BREAD], ACTOR)).toThrow(REFUSAL);
     expect({
       tables: groceryTables(db),
       inTransaction: db.inTransaction,
