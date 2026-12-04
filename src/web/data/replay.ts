@@ -3,7 +3,10 @@ import {
   groceryIntentSchema,
 } from '../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../shared/grocery/item.ts';
-import { applyIntent } from '../../shared/grocery/reducer.ts';
+import {
+  applyIntent,
+  type RejectionReason,
+} from '../../shared/grocery/reducer.ts';
 import { type GroceryDb, type OutboxEntry, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 
@@ -113,20 +116,34 @@ function entriesFor(
   return db.outbox.where('intent.itemId').anyOf(itemIds).sortBy('seq');
 }
 
+/** What applyIntent answers for a LocalItem. */
+export type LocalItemOutcome =
+  | { readonly ok: true; readonly item: LocalItem }
+  | { readonly ok: false; readonly reason: RejectionReason };
+
 /**
- * The item once applyIntent has applied the intent, or as it was when the
- * reducer refuses it. The reducer is typed for the shared item, and a
+ * Applies the intent with applyIntent (SYNC-3), which hands back the very
+ * item for no change. The reducer is typed for the shared item, and a
  * LocalItem may hold what only a newer server sends: a category off this
  * version's list, a longer name, a field it doesn't know (local-item.ts).
  * The cast holds because applyIntent reads only an item's id, status,
  * quantity, notes and isDeleted, whose types the two share, and copies every
  * other field as it is. It never parses the item.
  */
+export function applyToLocalItem(
+  item: LocalItem | undefined,
+  intent: GroceryIntent,
+  actor: string,
+): LocalItemOutcome {
+  return applyIntent(item as GroceryItem | undefined, intent, actor);
+}
+
+/** The item once the intent applies, or as it was when the reducer refuses it. */
 function applyOrSkip(
   item: LocalItem | undefined,
   intent: GroceryIntent,
   actor: string,
 ): LocalItem | undefined {
-  const outcome = applyIntent(item as GroceryItem | undefined, intent, actor);
+  const outcome = applyToLocalItem(item, intent, actor);
   return outcome.ok ? outcome.item : item;
 }

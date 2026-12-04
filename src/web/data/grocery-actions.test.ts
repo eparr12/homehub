@@ -1,0 +1,684 @@
+import { Dexie, type Transaction } from 'dexie';
+import { describe, expect, it, vi } from 'vitest';
+import type { GroceryIntent } from '../../shared/grocery/intents.ts';
+import {
+  createGroceryActions,
+  type GroceryActions,
+  type NewItem,
+} from './grocery-actions.ts';
+import {
+  type GroceryDb,
+  type MetaRow,
+  type OutboxEntry,
+  readMeta,
+  type RejectedChange,
+} from './grocery-db.ts';
+import type { LocalItem } from './local-item.ts';
+import { refreshItems } from './replay.ts';
+import {
+  createTestClock,
+  createTestDb,
+  createTestIds,
+  setUpDevice,
+  TEST_DEVICE_NAME,
+  TEST_SHORT_NAME,
+  type TestClock,
+  testId,
+} from './test-support.ts';
+
+// createTestClock's start, a whole second, at which an instant must keep its
+// .000 (sync.md, One spelling).
+const CLOCK_START = '2026-11-28T16:10:00.000Z';
+// The clock moved off the whole second, so that its milliseconds show.
+const PAST_THE_SECOND = 537;
+const CLOCK_PAST_THE_SECOND = '2026-11-28T16:10:00.537Z';
+
+// Made on other devices, so never one the actions' IDs count up to: a
+// mutation ID that took its item's would show.
+const EGGS_ID = '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26';
+const NOBODYS_ID = '01a222a6-1d7e-7b40-8e95-3f6a0c2d9b14';
+
+// The server's row, added by someone else on another device before the test
+// clock's time.
+const EGGS: LocalItem = {
+  id: EGGS_ID,
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 2,
+  notes: 'Brown, a dozen',
+  status: 'needed',
+  addedBy: 'sam',
+  device: 'wall',
+  addedAt: '2026-11-27T21:30:12.045Z',
+  updatedAt: '2026-11-28T09:15:30.250Z',
+  purchasedAt: null,
+  isDeleted: false,
+};
+const EGGS_CHECKED_OFF: LocalItem = {
+  ...EGGS,
+  status: 'purchased',
+  updatedAt: '2026-11-28T15:58:07.112Z',
+  purchasedAt: '2026-11-28T15:58:07.112Z',
+};
+const EGGS_DELETED: LocalItem = {
+  ...EGGS,
+  updatedAt: '2026-11-28T15:20:41.877Z',
+  isDeleted: true,
+};
+
+// No field at a value that a fixed one in the code would match by chance.
+const BREAD: NewItem = {
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+};
+// What addItem(BREAD) queues as a device's first change: its item's ID is the
+// first new ID, and its mutation's the second.
+const ADD_BREAD = {
+  intent: 'AddItem',
+  mutationId: testId(2),
+  itemId: testId(1),
+  occurredAt: CLOCK_START,
+  device: TEST_DEVICE_NAME,
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+} as const satisfies GroceryIntent;
+// What the screens show for it.
+const BREAD_ADDED: LocalItem = {
+  id: testId(1),
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+  status: 'needed',
+  addedBy: TEST_SHORT_NAME,
+  device: TEST_DEVICE_NAME,
+  addedAt: CLOCK_START,
+  updatedAt: CLOCK_START,
+  purchasedAt: null,
+  isDeleted: false,
+};
+
+/** What a change to the eggs carries as the device's nth new ID, at the clock's start. */
+function changeToEggs(n: number) {
+  return {
+    mutationId: testId(n),
+    itemId: EGGS_ID,
+    occurredAt: CLOCK_START,
+    device: TEST_DEVICE_NAME,
+  };
+}
+
+/** A check-off of the eggs that the server refused, kept under its entry's seq. */
+function refusedCheckOff(seq: number): RejectedChange {
+  return {
+    seq,
+    intent: {
+      intent: 'MarkPurchased',
+      mutationId: testId(seq),
+      itemId: EGGS_ID,
+      occurredAt: '2026-11-28T15:59:12.481Z',
+      device: TEST_DEVICE_NAME,
+    },
+    reason: 'item-deleted',
+    rejectedAt: '2026-11-28T16:02:45.903Z',
+  };
+}
+
+/** A set-up device with these server rows, on the screens as refreshItems puts them. */
+async function createDevice(...serverItems: LocalItem[]): Promise<GroceryDb> {
+  const db = createTestDb();
+  await setUpDevice(db);
+  await db.serverItems.bulkPut(serverItems);
+  await refreshItems(
+    db,
+    serverItems.map(({ id }) => id),
+  );
+  return db;
+}
+
+/** The actions over db, with IDs that count up from testId(1) and a spy for onQueued. */
+function createActions(db: GroceryDb, clock: TestClock = createTestClock()) {
+  const onQueued = vi.fn<() => void>();
+  const actions = createGroceryActions({
+    db,
+    now: clock.now,
+    newId: createTestIds(),
+    onQueued,
+  });
+  return { actions, onQueued };
+}
+
+/** Every table's rows, so a test can show that an action wrote nothing. */
+async function readTables(db: GroceryDb) {
+  return {
+    serverItems: await db.serverItems.toArray(),
+    items: await db.items.toArray(),
+    outbox: await db.outbox.toArray(),
+    rejected: await db.rejected.toArray(),
+    meta: await db.meta.toArray(),
+  };
+}
+
+describe('addItem', () => {
+  it("adds the item to the screens, queues its AddItem with the first new ID as the item's and the second as the mutation's, and tells the sync", async () => {
+    const db = await createDevice();
+    const { actions, onQueued } = createActions(db);
+
+    const result = await actions.addItem(BREAD);
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([BREAD_ADDED]);
+    expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent: ADD_BREAD }]);
+    expect(await db.serverItems.toArray()).toEqual([]);
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  // The lowest values the schema takes: code that put something else in
+  // their place would pass every test of BREAD.
+  it('adds an item with a quantity of 1 and no notes, on the screens and in the outbox', async () => {
+    const db = await createDevice();
+    const { actions } = createActions(db);
+
+    const result = await actions.addItem({ ...BREAD, quantity: 1, notes: '' });
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([
+      { ...BREAD_ADDED, quantity: 1, notes: '' },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { ...ADD_BREAD, quantity: 1, notes: '' } },
+    ]);
+  });
+
+  // The clock moves after the actions are made, so that they read it when
+  // the change is made.
+  it('writes the time of the change, to the millisecond', async () => {
+    const db = await createDevice();
+    const clock = createTestClock();
+    const { actions } = createActions(db, clock);
+    clock.advance(PAST_THE_SECOND);
+
+    await actions.addItem(BREAD);
+
+    expect(await db.items.toArray()).toEqual([
+      {
+        ...BREAD_ADDED,
+        addedAt: CLOCK_PAST_THE_SECOND,
+        updatedAt: CLOCK_PAST_THE_SECOND,
+      },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { ...ADD_BREAD, occurredAt: CLOCK_PAST_THE_SECOND } },
+    ]);
+  });
+
+  it('keeps the name and the notes as the schema trims them, on the screens and in the outbox', async () => {
+    const db = await createDevice();
+    const { actions } = createActions(db);
+
+    await actions.addItem({
+      ...BREAD,
+      name: '  Bread\t',
+      notes: '\nSourdough ',
+    });
+
+    expect(await db.items.toArray()).toEqual([BREAD_ADDED]);
+    expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent: ADD_BREAD }]);
+  });
+
+  it("carries the device's own name, whatever it is", async () => {
+    const db = createTestDb();
+    await db.meta.bulkPut([
+      { key: 'shortName', value: TEST_SHORT_NAME },
+      { key: 'deviceName', value: 'kitchen-tablet' },
+    ]);
+    const { actions } = createActions(db);
+
+    await actions.addItem(BREAD);
+
+    expect(await db.items.toArray()).toEqual([
+      { ...BREAD_ADDED, device: 'kitchen-tablet' },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { ...ADD_BREAD, device: 'kitchen-tablet' } },
+    ]);
+  });
+
+  it.each([
+    { case: 'an empty name', item: { ...BREAD, name: '' } },
+    { case: 'a category off the list', item: { ...BREAD, category: 'baby' } },
+    { case: 'a quantity of 0', item: { ...BREAD, quantity: 0 } },
+    { case: 'a quantity of 100', item: { ...BREAD, quantity: 100 } },
+    {
+      case: 'notes of 501 characters',
+      item: { ...BREAD, notes: 'n'.repeat(501) },
+    },
+  ])(
+    'answers invalid-input for $case, writes nothing and never calls onQueued',
+    async ({ item }) => {
+      const db = await createDevice();
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.addItem(item);
+
+      expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('a change to an item', () => {
+  it('checks off an item on top of its server row, which stays as it was', async () => {
+    const db = await createDevice(EGGS);
+    const { actions } = createActions(db);
+
+    const result = await actions.markPurchased(EGGS_ID);
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([
+      {
+        ...EGGS,
+        status: 'purchased',
+        purchasedAt: CLOCK_START,
+        updatedAt: CLOCK_START,
+      },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { intent: 'MarkPurchased', ...changeToEggs(1) } },
+    ]);
+    expect(await db.serverItems.toArray()).toEqual([EGGS]);
+  });
+
+  // The clock stands still, so every change after the first sets updatedAt to
+  // the time the item already has: only a check by identity sees them.
+  it('applies five changes in a row, each on top of the ones before it, queues them in order and tells the sync of each', async () => {
+    const db = await createDevice(EGGS);
+    const { actions, onQueued } = createActions(db);
+
+    const results = [
+      await actions.markPurchased(EGGS_ID),
+      await actions.needAgain(EGGS_ID),
+      await actions.markPurchased(EGGS_ID),
+      await actions.setQuantity(EGGS_ID, 5),
+      await actions.editNotes(EGGS_ID, 'Free range'),
+    ];
+
+    expect(results).toEqual(Array.from({ length: 5 }, () => ({ ok: true })));
+    expect(await db.items.toArray()).toEqual([
+      {
+        ...EGGS,
+        quantity: 5,
+        notes: 'Free range',
+        status: 'purchased',
+        purchasedAt: CLOCK_START,
+        updatedAt: CLOCK_START,
+      },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { intent: 'MarkPurchased', ...changeToEggs(1) } },
+      { seq: 2, intent: { intent: 'NeedAgain', ...changeToEggs(2) } },
+      { seq: 3, intent: { intent: 'MarkPurchased', ...changeToEggs(3) } },
+      {
+        seq: 4,
+        intent: { intent: 'SetQuantity', ...changeToEggs(4), quantity: 5 },
+      },
+      {
+        seq: 5,
+        intent: {
+          intent: 'EditNotes',
+          ...changeToEggs(5),
+          notes: 'Free range',
+        },
+      },
+    ]);
+    expect(onQueued).toHaveBeenCalledTimes(5);
+  });
+
+  // The lowest values the schema takes: code that put something else in
+  // their place would pass every other test of a change.
+  it.each([
+    {
+      case: "sets an item's quantity to 1",
+      act: (actions: GroceryActions) => actions.setQuantity(EGGS_ID, 1),
+      item: { ...EGGS, quantity: 1, updatedAt: CLOCK_START },
+      intent: { intent: 'SetQuantity', ...changeToEggs(1), quantity: 1 },
+    },
+    {
+      case: "empties an item's notes",
+      act: (actions: GroceryActions) => actions.editNotes(EGGS_ID, ''),
+      item: { ...EGGS, notes: '', updatedAt: CLOCK_START },
+      intent: { intent: 'EditNotes', ...changeToEggs(1), notes: '' },
+    },
+  ])(
+    '$case, on the screens and in the outbox',
+    async ({ act, item, intent }) => {
+      const db = await createDevice(EGGS);
+      const { actions } = createActions(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([item]);
+      expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent }]);
+    },
+  );
+
+  it('takes a deleted item off the screens and queues its DeleteItem', async () => {
+    const db = await createDevice(EGGS);
+    const { actions } = createActions(db);
+
+    const result = await actions.deleteItem(EGGS_ID);
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { intent: 'DeleteItem', ...changeToEggs(1) } },
+    ]);
+  });
+
+  it.each([
+    {
+      case: 'a check-off of a checked-off item',
+      serverItem: EGGS_CHECKED_OFF,
+      act: (actions: GroceryActions) => actions.markPurchased(EGGS_ID),
+    },
+    {
+      case: 'a needed item needed again',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.needAgain(EGGS_ID),
+    },
+    {
+      case: 'the quantity it has',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.setQuantity(EGGS_ID, 2),
+    },
+    {
+      case: 'the notes it has',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) =>
+        actions.editNotes(EGGS_ID, 'Brown, a dozen'),
+    },
+    {
+      case: 'the notes it has, with space around them',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) =>
+        actions.editNotes(EGGS_ID, ' Brown, a dozen\n'),
+    },
+    {
+      case: 'a delete of a deleted item',
+      serverItem: EGGS_DELETED,
+      act: (actions: GroceryActions) => actions.deleteItem(EGGS_ID),
+    },
+  ])(
+    'answers ok for $case, which the list already shows, and writes nothing and never calls onQueued',
+    async ({ serverItem, act }) => {
+      const db = await createDevice(serverItem);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  // Neither tap waits for the other, as two taps' handlers don't, so only one
+  // transaction for each tap's read and write keeps the second tap's read
+  // after the first tap's write.
+  it('queues one MarkPurchased for two taps at once on one check-off', async () => {
+    const db = await createDevice(EGGS);
+    const { actions, onQueued } = createActions(db);
+
+    const results = await Promise.all([
+      actions.markPurchased(EGGS_ID),
+      actions.markPurchased(EGGS_ID),
+    ]);
+
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { intent: 'MarkPurchased', ...changeToEggs(1) } },
+    ]);
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      case: 'an item nobody has',
+      serverItem: EGGS,
+      itemId: NOBODYS_ID,
+      reason: 'item-not-found',
+    },
+    {
+      case: 'an item the server deleted',
+      serverItem: EGGS_DELETED,
+      itemId: EGGS_ID,
+      reason: 'item-deleted',
+    },
+  ])(
+    'answers $reason for a check-off of $case, and writes nothing',
+    async ({ serverItem, itemId, reason }) => {
+      const db = await createDevice(serverItem);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.markPurchased(itemId);
+
+      expect(result).toEqual({ ok: false, reason });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers item-deleted for a change to an item this device deleted and hasn't sent, and writes nothing", async () => {
+    const db = await createDevice(EGGS);
+    const { actions, onQueued } = createActions(db);
+    await actions.deleteItem(EGGS_ID);
+    const before = await readTables(db);
+
+    const result = await actions.markPurchased(EGGS_ID);
+
+    expect(result).toEqual({ ok: false, reason: 'item-deleted' });
+    expect(await readTables(db)).toEqual(before);
+    // For the delete alone.
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 1.5, 100])(
+    'answers invalid-input for a quantity of %s, and writes nothing',
+    async (quantity) => {
+      const db = await createDevice(EGGS);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.setQuantity(EGGS_ID, quantity);
+
+      expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  // The capitals are the eggs' own ID, which would find the item if nothing
+  // refused it.
+  it.each([
+    { case: 'a UUIDv4', itemId: '2f1c8e0a-6b3d-4f7e-9a2c-5d8b1e4f6a70' },
+    { case: 'a UUIDv7 in capitals', itemId: EGGS_ID.toUpperCase() },
+    { case: 'no UUID at all', itemId: 'eggs' },
+  ])(
+    'answers invalid-input for an item ID that is $case, and writes nothing',
+    async ({ itemId }) => {
+      const db = await createDevice(EGGS);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.markPurchased(itemId);
+
+      expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('one transaction', () => {
+  it('calls onQueued once, with no transaction open, and it finds the entry', async () => {
+    const db = await createDevice(EGGS);
+    const transactions: Transaction[] = [];
+    const outboxReads: Promise<OutboxEntry[]>[] = [];
+    const actions = createGroceryActions({
+      db,
+      now: createTestClock().now,
+      newId: createTestIds(),
+      // A read made inside the transaction would join it and find the entry
+      // too, so only the open transaction tells the two apart. Dexie types
+      // currentTransaction as never null, and it is null outside one.
+      onQueued: () => {
+        transactions.push(Dexie.currentTransaction);
+        outboxReads.push(db.outbox.toArray());
+      },
+    });
+
+    await actions.markPurchased(EGGS_ID);
+
+    expect(transactions).toEqual([null]);
+    expect(await Promise.all(outboxReads)).toEqual([
+      [{ seq: 1, intent: { intent: 'MarkPurchased', ...changeToEggs(1) } }],
+    ]);
+  });
+
+  it("leaves no entry when the screens' row fails to write", async () => {
+    const db = await createDevice();
+    const { actions, onQueued } = createActions(db);
+    // As a full disk would refuse it, after the entry's write has succeeded.
+    db.items.hook('creating', () => {
+      throw new Error('The disk is full');
+    });
+
+    const added = actions.addItem(BREAD);
+
+    await expect(added).rejects.toThrow('The disk is full');
+    expect(await db.outbox.toArray()).toEqual([]);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it('leaves no row on the screens when the entry fails to write', async () => {
+    const db = await createDevice();
+    const { actions, onQueued } = createActions(db);
+    db.outbox.hook('creating', () => {
+      throw new Error('The disk is full');
+    });
+
+    const added = actions.addItem(BREAD);
+
+    await expect(added).rejects.toThrow('The disk is full');
+    expect(await db.items.toArray()).toEqual([]);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+});
+
+describe('a device that is not set up', () => {
+  it.each<{ case: string; meta: MetaRow[] }>([
+    {
+      case: 'no short name',
+      meta: [{ key: 'deviceName', value: TEST_DEVICE_NAME }],
+    },
+    {
+      case: 'no device name',
+      meta: [{ key: 'shortName', value: TEST_SHORT_NAME }],
+    },
+  ])(
+    'answers not-set-up with $case to an addition and to a check-off of an item on the screens, and writes nothing',
+    async ({ meta }) => {
+      const db = createTestDb();
+      await db.meta.bulkPut(meta);
+      await db.serverItems.put(EGGS);
+      await refreshItems(db, [EGGS_ID]);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const results = [
+        await actions.addItem(BREAD),
+        await actions.markPurchased(EGGS_ID),
+      ];
+
+      expect(results).toEqual([
+        { ok: false, reason: 'not-set-up' },
+        { ok: false, reason: 'not-set-up' },
+      ]);
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('setDeviceName', () => {
+  it('keeps a good name on a device that has none', async () => {
+    const db = createTestDb();
+    const { actions } = createActions(db);
+
+    const result = await actions.setDeviceName('kitchen-tablet');
+
+    expect(result).toEqual({ ok: true });
+    expect(await readMeta(db, 'deviceName')).toBe('kitchen-tablet');
+  });
+
+  it('renames a set-up device and leaves the rest of what it knows', async () => {
+    const db = createTestDb();
+    await setUpDevice(db);
+    await db.meta.put({ key: 'cursor', value: 41 });
+    const { actions } = createActions(db);
+
+    const result = await actions.setDeviceName('kitchen-tablet');
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.meta.toArray()).toEqual([
+      { key: 'cursor', value: 41 },
+      { key: 'deviceName', value: 'kitchen-tablet' },
+      { key: 'shortName', value: TEST_SHORT_NAME },
+    ]);
+  });
+
+  it.each([
+    { case: 'an empty one', name: '' },
+    { case: 'one with a capital', name: 'Kitchen-tablet' },
+    { case: 'one with a space', name: 'kitchen tablet' },
+    { case: 'one of 33 characters', name: 'k'.repeat(33) },
+  ])('refuses $case as invalid-input, and keeps nothing', async ({ name }) => {
+    const db = createTestDb();
+    await setUpDevice(db);
+    const { actions } = createActions(db);
+    const before = await readTables(db);
+
+    const result = await actions.setDeviceName(name);
+
+    expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+    expect(await readTables(db)).toEqual(before);
+  });
+});
+
+describe('dismissRejected', () => {
+  it('removes that one row from rejected and leaves the others', async () => {
+    const db = createTestDb();
+    await db.rejected.bulkPut([
+      refusedCheckOff(3),
+      refusedCheckOff(5),
+      refusedCheckOff(8),
+    ]);
+    const { actions } = createActions(db);
+
+    await actions.dismissRejected(5);
+
+    expect(await db.rejected.toArray()).toEqual([
+      refusedCheckOff(3),
+      refusedCheckOff(8),
+    ]);
+  });
+});
