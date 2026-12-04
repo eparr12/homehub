@@ -37,9 +37,12 @@ const pushResultSchema = z.discriminatedUnion('status', [
 // What this version reads of a 200, which is all the sync uses: a field it
 // doesn't know is dropped, and a pulled row is read loosely and kept whole
 // (local-item.ts). A 200 that it still can't read is unreadable, never
-// guessed at.
-const pushAnswerSchema = z.object({ results: z.array(pushResultSchema) });
-const pullAnswerSchema = z.object({
+// guessed at. They're exported for the test that reads them as the browser
+// does, without compiled parsers.
+export const pushAnswerSchema = z.object({
+  results: z.array(pushResultSchema),
+});
+export const pullAnswerSchema = z.object({
   items: z.array(localItemSchema),
   cursor: z.int().nonnegative(),
   hasMore: z.boolean(),

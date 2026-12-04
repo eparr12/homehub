@@ -10,6 +10,8 @@ import { createApiClient } from './api-client.ts';
 import type { LocalItem } from './local-item.ts';
 import {
   createSyncApi,
+  pullAnswerSchema,
+  pushAnswerSchema,
   SYNC_REQUEST_TIMEOUT_MS,
   type SyncAnswer,
   type SyncApi,
@@ -77,6 +79,13 @@ const PUSH_RESULTS = [
   { status: 'rejected', reason: 'item-on-hold' },
 ];
 const PUSHED = { syncVersion: 1043, results: PUSH_RESULTS };
+// The same results from a newer server that adds a field of its own to each,
+// which this version drops.
+const RESULTS_WITH_NEW_FIELDS = [
+  { status: 'applied', syncVersion: 1043 },
+  { status: 'duplicate', appliedAt: '2026-11-28T16:10:01.204Z' },
+  { status: 'rejected', reason: 'item-on-hold', itemId: EGGS_ID },
+];
 
 // A row as this version's server sends it.
 const EGGS: LocalItem = {
@@ -284,6 +293,19 @@ describe('createSyncApi, what each request sends', () => {
     });
   });
 
+  // A new device's cursor is 0, which a check for a falsy value would send as
+  // since= or leave out, and the server answers both with a 400, which stops
+  // the sync at the device's first pull.
+  it("sends a pull from 0, a new device's first, as /api/grocery/sync/pull?since=0", async () => {
+    const { api, requests } = recordingApi(() => Response.json(PAGE));
+
+    await api.pull(0);
+
+    expect(onlyRequest(requests).url).toBe(
+      'http://homehub.test/api/grocery/sync/pull?since=0',
+    );
+  });
+
   it('sends me as a GET of /api/me', async () => {
     const { api, requests } = recordingApi(() => Response.json(ME));
 
@@ -300,6 +322,22 @@ describe('createSyncApi, what each request sends', () => {
 describe("createSyncApi, a push's 200", () => {
   it("reads each status and a reason this version doesn't know, and drops the sync version", async () => {
     const api = apiAnswering(() => Response.json(PUSHED));
+
+    const answer = await api.push([
+      CHECK_OFF_EGGS,
+      ADD_BREAD,
+      SET_EGGS_QUANTITY,
+    ]);
+
+    expect(answer).toEqual({ kind: 'ok', body: { results: PUSH_RESULTS } });
+  });
+
+  // A result refused for a field it doesn't know would make every answer of a
+  // newer server unreadable, which stops the sync.
+  it("drops a field this version doesn't know from each result, whatever its status", async () => {
+    const api = apiAnswering(() =>
+      Response.json({ ...PUSHED, results: RESULTS_WITH_NEW_FIELDS }),
+    );
 
     const answer = await api.push([
       CHECK_OFF_EGGS,
@@ -572,5 +610,44 @@ describe('SYNC_REQUEST_TIMEOUT_MS', () => {
     expect(SYNC_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(
       3 * SERVER_BUSY_TIMEOUT_MS,
     );
+  });
+});
+
+// The browser runs Zod with jitless set, because the security policy blocks
+// eval (src/web/zod-config.ts), while these tests run Node's compiled parsers.
+// Nothing in these schemas makes the two differ: this is here for Zod updates,
+// as it is for the shared schemas and localItemSchema.
+describe('pushAnswerSchema and pullAnswerSchema without compiled parsers', () => {
+  it.each([
+    { case: "a push's answer", schema: pushAnswerSchema, body: PUSHED },
+    {
+      case: "a push's answer whose results carry fields this version doesn't know",
+      schema: pushAnswerSchema,
+      body: { ...PUSHED, results: RESULTS_WITH_NEW_FIELDS },
+    },
+    {
+      case: "a push's answer with a fourth status",
+      schema: pushAnswerSchema,
+      body: { ...PUSHED, results: [{ status: 'deferred' }] },
+    },
+    { case: "a pull's page", schema: pullAnswerSchema, body: PAGE },
+    {
+      case: "a pull's page with a newer server's row",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, items: [BREAD_FROM_A_NEWER_SERVER] },
+    },
+    {
+      case: "a pull's page with a cursor as text",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, cursor: '1043' },
+    },
+  ])('gives $case the same answer', ({ schema, body }) => {
+    const compiled = schema.safeParse(body);
+    const interpreted = schema.safeParse(body, { jitless: true });
+
+    expect([interpreted.success, interpreted.data]).toEqual([
+      compiled.success,
+      compiled.data,
+    ]);
   });
 });
