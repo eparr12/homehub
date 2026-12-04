@@ -319,6 +319,10 @@ describe("createSyncApi, a push's 200", () => {
       case: 'a rejection without a reason',
       body: { ...PUSHED, results: [{ status: 'rejected' }] },
     },
+    {
+      case: 'a reason that is a number',
+      body: { ...PUSHED, results: [{ status: 'rejected', reason: 404 }] },
+    },
     { case: 'no results', body: without(PUSHED, 'results') },
   ])('is unreadable with $case', async ({ body }) => {
     const api = apiAnswering(() => Response.json(body));
