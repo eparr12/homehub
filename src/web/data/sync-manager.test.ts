@@ -230,6 +230,15 @@ describe('createSyncManager, when a sync starts', () => {
     expect(test.started()).toBe(2);
   });
 
+  it('syncs at once on tryAgain() with no stop to clear', async () => {
+    const { manager, started } = await createIdleManager();
+
+    manager.tryAgain();
+    await settle();
+
+    expect(started()).toBe(2);
+  });
+
   it('starts no sync when the page becomes hidden', async () => {
     const { hide, started } = await createIdleManager();
 
@@ -247,6 +256,17 @@ describe('createSyncManager, when no sync starts', () => {
     manager.start();
 
     expect(started()).toBe(0);
+  });
+
+  it('hears no event before start()', async () => {
+    const test = createTestManager();
+
+    test.goOnline();
+    test.hide();
+    test.show();
+    await vi.advanceTimersByTimeAsync(A_MINUTE_MS);
+
+    expect(test.started()).toBe(0);
   });
 
   it.each([
