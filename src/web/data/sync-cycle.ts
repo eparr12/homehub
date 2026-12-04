@@ -194,12 +194,12 @@ function storePage(
 }
 
 /**
- * Inside the last page's transaction: takes every answered entry out of the
- * outbox, keeps each rejected one to show (SYNC-9), and rebuilds the screens'
- * rows for their items, which the server's rows now hold. Only now, so that
- * a change never leaves the screens before the pull brings its row. One
- * reading of the clock dates each rejection and, when the push went through,
- * lastSyncedAt.
+ * Inside the last page's transaction: takes every answered entry that's still
+ * in the outbox out of it, keeps each rejected one to show (SYNC-9), and
+ * rebuilds the screens' rows for their items, which the server's rows now
+ * hold. Only now, so that a change never leaves the screens before the pull
+ * brings its row. One reading of the clock dates each rejection and, when the
+ * push went through, lastSyncedAt.
  */
 async function settle(
   db: GroceryDb,
@@ -208,9 +208,10 @@ async function settle(
   // As Date#toISOString writes it, with three fraction digits (sync.md, One
   // spelling).
   const settledAt = new Date(now()).toISOString();
-  await db.outbox.bulkDelete(answered.map(({ entry }) => entry.seq));
+  const unsettled = await stillInOutbox(db, answered);
+  await db.outbox.bulkDelete(unsettled.map(({ entry }) => entry.seq));
   await db.rejected.bulkPut(
-    answered.flatMap(({ entry, result }) =>
+    unsettled.flatMap(({ entry, result }) =>
       result.status === 'rejected'
         ? [
             {
@@ -224,9 +225,25 @@ async function settle(
     ),
   );
   await refreshItems(db, [
-    ...new Set(answered.map(({ entry }) => entry.intent.itemId)),
+    ...new Set(unsettled.map(({ entry }) => entry.intent.itemId)),
   ]);
   if (isPushed) await db.meta.put({ key: 'lastSyncedAt', value: settledAt });
+}
+
+/**
+ * The answered entries that the outbox still holds. Two tabs push the same
+ * entries and the server answers both alike (SYNC-4), so one that has left
+ * was settled by the other tab, which kept what it had to show, and that may
+ * have been dismissed since.
+ */
+async function stillInOutbox(
+  db: GroceryDb,
+  answered: readonly AnsweredEntry[],
+): Promise<AnsweredEntry[]> {
+  const entries = await db.outbox.bulkGet(
+    answered.map(({ entry }) => entry.seq),
+  );
+  return answered.filter((_, index) => entries[index] !== undefined);
 }
 
 /** What a request's problem means for the sync (SYNC-9). */

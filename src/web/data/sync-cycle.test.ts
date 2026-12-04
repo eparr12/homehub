@@ -766,6 +766,32 @@ describe('runSyncCycle, a rejected change', () => {
     ]);
   });
 
+  // Both tabs push the check-off, and the server refuses it to both
+  // (SYNC-4). The other tab syncs as this tab's pull starts and settles the
+  // entry, and its rejection is dismissed before this tab settles.
+  it('settles only the entries still in the outbox, so a rejection that another tab settled and that was dismissed stays dismissed', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const factory = new IDBFactory();
+    const device = await createDevice(server, { db: createTestDb(factory) });
+    const otherTab = await createDevice(server, {
+      db: createTestDb(factory),
+    });
+    await device.sync();
+    await device.actions.markPurchased(EGGS_ID);
+    server.pushAs(SAM, [DELETE_EGGS_ON_THE_WALL]);
+    server.onNextPullStart(async () => {
+      await otherTab.sync();
+      await otherTab.actions.dismissRejected(1);
+    });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.rejected.toArray()).toEqual([]);
+    expect(await device.db.outbox.toArray()).toEqual([]);
+  });
+
   // A clock that moves on at each reading shows a second one, and the time
   // it moves during the pull shows a reading taken before it.
   it('gives each rejection and lastSyncedAt one reading of the clock, taken as it settles', async () => {
@@ -834,6 +860,25 @@ describe('runSyncCycle, the pull', () => {
     server.loseNextPushAnswer();
     await device.sync();
     server.pushAs(SAM, [SET_EGGS_QUANTITY_ON_THE_WALL]);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.outbox.toArray()).toEqual([]);
+    expect(await device.db.serverItems.toArray()).toEqual([EGGS_SET_TO_6]);
+    expect(await device.db.items.toArray()).toEqual([EGGS_SET_TO_6]);
+  });
+
+  // Its twin, answered applied: someone else changes the quantity once the
+  // push has gone through and before the pull.
+  it("shows the server's row in place of the replayed guess once an applied entry leaves the outbox", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.setQuantity(EGGS_ID, 4);
+    server.onNextPullStart(() => {
+      server.pushAs(SAM, [SET_EGGS_QUANTITY_ON_THE_WALL]);
+    });
 
     const outcome = await device.sync();
 
@@ -1096,8 +1141,11 @@ describe('runSyncCycle, the pull', () => {
   });
 });
 
-// The check after each test is what fails these, so each is expected to
-// fail, and a guard that stopped guarding would pass it.
+// Each test catches the guard's throw itself, as part 5's manager catches
+// what a cycle throws, so only the check after the test, on the problems the
+// stand-in records, can fail it. Each is expected to fail, and a guard that
+// stopped guarding, or a record that stopped being kept or checked, would
+// pass it.
 describe("the stand-in server's guards", () => {
   it.fails(
     'fail a test that makes a request inside a Dexie transaction',
@@ -1107,7 +1155,7 @@ describe("the stand-in server's guards", () => {
 
       await db.transaction('r', db.meta, async () => {
         await db.meta.get('cursor');
-        await server.api.me();
+        await server.api.me().catch(() => undefined);
       });
     },
   );
@@ -1116,7 +1164,45 @@ describe("the stand-in server's guards", () => {
     const server = createFakeServer();
 
     for (let n = 1; n <= 201; n += 1) {
-      await server.api.pull(0);
+      await server.api.pull(0).catch(() => undefined);
     }
+  });
+});
+
+describe("the stand-in server's pages", () => {
+  // The other-tab test leans on this: the page has to be read before the
+  // other tab writes.
+  it("answers a pull with its page as it was read, without a row pushed in onNextPageRead's callback", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    server.onNextPageRead(() => {
+      server.pushAs(SAM, [ADD_MILK]);
+    });
+
+    const answer = await server.api.pull(0);
+
+    expect(answer).toEqual({
+      kind: 'ok',
+      body: { items: [EGGS], cursor: 1, hasMore: false },
+    });
+  });
+
+  // Every other test has one row to a version, where a page cut at its size
+  // would look the same (sync.md, A page ends where a version ends).
+  it('runs a page past its size to the end of its last version, and says a later version is waiting', async () => {
+    const server = createFakeServer({ pageSize: 2 });
+    server.pushAs(SAM, [addedBySam(1), addedBySam(2), addedBySam(3)]);
+    server.pushAs(SAM, [addedBySam(4)]);
+
+    const answer = await server.api.pull(0);
+
+    expect(answer).toEqual({
+      kind: 'ok',
+      body: {
+        items: [samsRow(1), samsRow(2), samsRow(3)],
+        cursor: 1,
+        hasMore: true,
+      },
+    });
   });
 });

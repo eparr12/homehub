@@ -20,7 +20,9 @@ import {
 } from './sync-api.ts';
 import { TEST_SHORT_NAME } from './test-support.ts';
 
-// The server's PULL_PAGE_SIZE, which src/web can't import (ARCH-2).
+// The server's PULL_PAGE_SIZE too, but nothing depends on its matching the
+// server's: the client never reads a page's size, and a test that needs pages
+// names its own.
 const DEFAULT_PAGE_SIZE = 500;
 // Far more than any test's sync makes, so that a sync that never ends fails
 // its test instead of hanging the run.
