@@ -1,5 +1,9 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+// The name of the DOMException that a request which ran out of time is aborted
+// with, by AbortSignal.timeout() and by the sync's own timeout alike.
+const TIMEOUT_ERROR = 'TimeoutError';
+
 /** The parts of `window` the store watches: the browser's verdict and its events. */
 export interface BrowserNetwork {
   readonly navigator: { readonly onLine: boolean };
@@ -61,15 +65,25 @@ export function createConnectivity(network: BrowserNetwork): Connectivity {
           update({ hasLastRequestFailed: false });
           return response;
         } catch (error) {
-          // An aborted request was cancelled, on unmount for example, and
-          // says nothing about the network.
-          if (init?.signal?.aborted !== true) {
+          if (!wasCancelled(init?.signal)) {
             update({ hasLastRequestFailed: true });
           }
           throw error;
         }
       },
   };
+}
+
+/**
+ * Whether a request was aborted for a reason other than running out of time.
+ * One that was cancelled, on unmount for example, says nothing about the
+ * network; one that ran out of time got no answer, as a sync request does
+ * after SYNC_REQUEST_TIMEOUT_MS (sync-api.ts).
+ */
+function wasCancelled(signal: AbortSignal | null | undefined): boolean {
+  if (signal?.aborted !== true) return false;
+  const reason: unknown = signal.reason;
+  return !(reason instanceof DOMException && reason.name === TIMEOUT_ERROR);
 }
 
 /** Hands the store from main.tsx (or a test) to the components (TS-11). */
