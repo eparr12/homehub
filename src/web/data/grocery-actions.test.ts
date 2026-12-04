@@ -164,9 +164,9 @@ async function readTables(db: GroceryDb) {
 }
 
 describe('addItem', () => {
-  it("adds the item to the screens and queues its AddItem, with the first new ID as the item's and the second as the mutation's", async () => {
+  it("adds the item to the screens, queues its AddItem with the first new ID as the item's and the second as the mutation's, and tells the sync", async () => {
     const db = await createDevice();
-    const { actions } = createActions(db);
+    const { actions, onQueued } = createActions(db);
 
     const result = await actions.addItem(BREAD);
 
@@ -174,6 +174,24 @@ describe('addItem', () => {
     expect(await db.items.toArray()).toEqual([BREAD_ADDED]);
     expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent: ADD_BREAD }]);
     expect(await db.serverItems.toArray()).toEqual([]);
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  // The lowest values the schema takes: code that put something else in
+  // their place would pass every test of BREAD.
+  it('adds an item with a quantity of 1 and no notes, on the screens and in the outbox', async () => {
+    const db = await createDevice();
+    const { actions } = createActions(db);
+
+    const result = await actions.addItem({ ...BREAD, quantity: 1, notes: '' });
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([
+      { ...BREAD_ADDED, quantity: 1, notes: '' },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { ...ADD_BREAD, quantity: 1, notes: '' } },
+    ]);
   });
 
   // The clock moves after the actions are made, so that they read it when
@@ -279,9 +297,9 @@ describe('a change to an item', () => {
 
   // The clock stands still, so every change after the first sets updatedAt to
   // the time the item already has: only a check by identity sees them.
-  it('applies five changes in a row, each on top of the ones before it, and queues them in order', async () => {
+  it('applies five changes in a row, each on top of the ones before it, queues them in order and tells the sync of each', async () => {
     const db = await createDevice(EGGS);
-    const { actions } = createActions(db);
+    const { actions, onQueued } = createActions(db);
 
     const results = [
       await actions.markPurchased(EGGS_ID),
@@ -319,7 +337,37 @@ describe('a change to an item', () => {
         },
       },
     ]);
+    expect(onQueued).toHaveBeenCalledTimes(5);
   });
+
+  // The lowest values the schema takes: code that put something else in
+  // their place would pass every other test of a change.
+  it.each([
+    {
+      case: "sets an item's quantity to 1",
+      act: (actions: GroceryActions) => actions.setQuantity(EGGS_ID, 1),
+      item: { ...EGGS, quantity: 1, updatedAt: CLOCK_START },
+      intent: { intent: 'SetQuantity', ...changeToEggs(1), quantity: 1 },
+    },
+    {
+      case: "empties an item's notes",
+      act: (actions: GroceryActions) => actions.editNotes(EGGS_ID, ''),
+      item: { ...EGGS, notes: '', updatedAt: CLOCK_START },
+      intent: { intent: 'EditNotes', ...changeToEggs(1), notes: '' },
+    },
+  ])(
+    '$case, on the screens and in the outbox',
+    async ({ act, item, intent }) => {
+      const db = await createDevice(EGGS);
+      const { actions } = createActions(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([item]);
+      expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent }]);
+    },
+  );
 
   it('takes a deleted item off the screens and queues its DeleteItem', async () => {
     const db = await createDevice(EGGS);
@@ -546,22 +594,33 @@ describe('a device that is not set up', () => {
       case: 'no device name',
       meta: [{ key: 'shortName', value: TEST_SHORT_NAME }],
     },
-  ])('answers not-set-up with $case, and writes nothing', async ({ meta }) => {
-    const db = createTestDb();
-    await db.meta.bulkPut(meta);
-    const { actions, onQueued } = createActions(db);
-    const before = await readTables(db);
+  ])(
+    'answers not-set-up with $case to an addition and to a check-off of an item on the screens, and writes nothing',
+    async ({ meta }) => {
+      const db = createTestDb();
+      await db.meta.bulkPut(meta);
+      await db.serverItems.put(EGGS);
+      await refreshItems(db, [EGGS_ID]);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
 
-    const result = await actions.addItem(BREAD);
+      const results = [
+        await actions.addItem(BREAD),
+        await actions.markPurchased(EGGS_ID),
+      ];
 
-    expect(result).toEqual({ ok: false, reason: 'not-set-up' });
-    expect(await readTables(db)).toEqual(before);
-    expect(onQueued).not.toHaveBeenCalled();
-  });
+      expect(results).toEqual([
+        { ok: false, reason: 'not-set-up' },
+        { ok: false, reason: 'not-set-up' },
+      ]);
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('setDeviceName', () => {
-  it('keeps a good name', async () => {
+  it('keeps a good name on a device that has none', async () => {
     const db = createTestDb();
     const { actions } = createActions(db);
 
@@ -569,6 +628,22 @@ describe('setDeviceName', () => {
 
     expect(result).toEqual({ ok: true });
     expect(await readMeta(db, 'deviceName')).toBe('kitchen-tablet');
+  });
+
+  it('renames a set-up device and leaves the rest of what it knows', async () => {
+    const db = createTestDb();
+    await setUpDevice(db);
+    await db.meta.put({ key: 'cursor', value: 41 });
+    const { actions } = createActions(db);
+
+    const result = await actions.setDeviceName('kitchen-tablet');
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.meta.toArray()).toEqual([
+      { key: 'cursor', value: 41 },
+      { key: 'deviceName', value: 'kitchen-tablet' },
+      { key: 'shortName', value: TEST_SHORT_NAME },
+    ]);
   });
 
   it.each([
