@@ -3,13 +3,21 @@ import { expect, test } from './fixtures.ts';
 import { TEST_SERVER_ORIGIN } from './test-server.ts';
 
 const HEALTH_URL = RegExp.escape(`${TEST_SERVER_ORIGIN}/api/health`);
-// Offline, only the status tile's request for /api/health may fail, in
-// whichever words the browser uses: Chromium says
-// net::ERR_INTERNET_DISCONNECTED, and WebKit "WebKit encountered an internal
-// error". Any other resource that fails, such as one missing from the
-// precache, fails the test.
+// Offline, the status tile's request for /api/health fails, in whichever
+// words the browser uses: Chromium says net::ERR_INTERNET_DISCONNECTED, and
+// WebKit "WebKit encountered an internal error". Besides the sync's below,
+// any other resource that fails, such as one missing from the precache,
+// fails the test.
 const HEALTH_UNREACHABLE = new RegExp(
   `^console error at ${HEALTH_URL}: Failed to load resource: `,
+);
+// So does the sync that each page starts as it loads: its pull, or /api/me
+// when the first visit's sync hadn't learned who the user is before the
+// network went. The browser logs each failed request, so the test fails if
+// the built app doesn't start the sync.
+const SYNC_URL = `${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}(?:me|grocery/sync/pull\\?since=\\d+)`;
+const SYNC_UNREACHABLE = new RegExp(
+  `^console error at ${SYNC_URL}: Failed to load resource: `,
 );
 // WebKit shows a JSON response in a <pre> of its own with a style attribute,
 // which the server's Content Security Policy blocks. Chromium's JSON view
@@ -63,6 +71,7 @@ test('loads the app offline after one visit', async ({
   expectProblem,
 }) => {
   expectProblem(HEALTH_UNREACHABLE);
+  expectProblem(SYNC_UNREACHABLE);
   // Chromium's HTTP cache answers offline for a file the precache lacks, as
   // it would until it evicts the file, so only the worker's answers prove
   // that the precache holds the app shell (WEB-12). Checked in Chromium

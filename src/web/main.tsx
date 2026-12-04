@@ -5,13 +5,16 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { v7 } from 'uuid';
 import { BrowserPageContext } from './app/AppUpdates.tsx';
 import { routes } from './app/routes.tsx';
 import { ApiClientContext, createApiClient } from './data/api-client.ts';
+import { AppDataContext, startAppData } from './data/app-data.ts';
 import {
   ConnectivityContext,
   createConnectivity,
 } from './data/connectivity.ts';
+import { now } from './data/now.ts';
 import './styles/index.css';
 
 const rootElement = document.getElementById('root');
@@ -22,16 +25,28 @@ const apiClient = createApiClient(
   window.location.origin,
   connectivity.trackFetch(fetch),
 );
+// Once for the page, as it loads, so the sync runs whichever screen is open.
+const appData = startAppData({
+  page: window,
+  storage: navigator.storage,
+  apiClient,
+  now,
+  newId: v7,
+  logError: console.error,
+  logWarning: console.warn,
+});
 
 createRoot(rootElement).render(
   <StrictMode>
     <BrowserPageContext value={window}>
       <ConnectivityContext value={connectivity}>
         <ApiClientContext value={apiClient}>
-          {/* Transform animations stop for anyone who prefers reduced motion (WEB-8). */}
-          <MotionConfig reducedMotion="user">
-            <RouterProvider router={createBrowserRouter(routes)} />
-          </MotionConfig>
+          <AppDataContext value={appData}>
+            {/* Transform animations stop for anyone who prefers reduced motion (WEB-8). */}
+            <MotionConfig reducedMotion="user">
+              <RouterProvider router={createBrowserRouter(routes)} />
+            </MotionConfig>
+          </AppDataContext>
         </ApiClientContext>
       </ConnectivityContext>
     </BrowserPageContext>

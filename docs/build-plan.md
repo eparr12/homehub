@@ -626,30 +626,13 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 
 **Why:** Dexie is the source of truth on every device, so the screens never wait on the network (SYNC-1, SYNC-8).
 
-**Prompt (plan mode):**
+**Built:** in five parts, one pull request each, with ADR-0007 recording how a device keeps and syncs the list:
 
-```text
-In src/web/data, per the Client part of docs/project-overview.md and
-SYNC-1 to SYNC-10:
-- a Dexie 4 schema: items, outbox (++seq, &mutationId), rejected, and meta
-  (cursor, device name)
-- actions (addItem, markPurchased and the rest) that apply the intent
-  locally with the shared reducer and append it to the outbox in one Dexie
-  transaction, with a uuid v7 mutationId
-- a sync manager in plain TypeScript, with its API client, database and
-  clock passed in: one sync at a time; runs shortly after local writes, on
-  online, on visibilitychange to visible, and every 30 s while visible;
-  pushes the outbox 25 entries at a time, oldest first, then pulls while
-  hasMore is true; after a pull, rebases unsent intents in one
-  transaction; removes applied and duplicate entries; moves rejected ones
-  to the rejected table; backs off exponentially on network errors and 5xx
-  responses only
-- navigator.storage.persist() on startup
-- the typed Hono client (hc<AppType>) and live-query hooks for the UI
-- Vitest with fake-indexeddb: atomic writes, a retry applies once, rebase
-  keeps local changes, rejection leaves the outbox, and the backoff
-  schedule (fake timers)
-```
+1. **The database and the replay (#31):** the homehub database's five tables, with the server's rows kept apart from the screens', and refreshItems, which rebuilds the screens' rows with the unsent changes on top. A pulled row is read loosely and kept whole.
+2. **The actions (#32):** addItem and the five other changes, each applied with the shared reducer on top of what the device shows and written with its outbox entry in one transaction, beside setDeviceName and dismissRejected.
+3. **The requests and the manager (#34):** me, push and pull through the typed client, each with 15 s to answer, read as ok, refused, failed, no answer or unreadable; and the manager, which decides when a sync runs, backs off after a 5xx or no answer, and stops after a 4xx or an unreadable answer until Try again.
+4. **The sync (#35):** runSyncCycle learns the short name, pushes the outbox 25 entries at a time, pulls every page and settles the push's answers with the last page; fake-server.ts stands in for the server in the client's tests.
+5. **The start (#36):** startAppData, which main.tsx calls once, starts the database, the actions and the sync with the app and asks the browser to keep the storage; four live-query hooks give the screens the list, the refused changes, the sync's status and the device's names.
 
 **Check:** no network call happens inside a Dexie transaction (SYNC-1), components don't import the API client (WEB-4), and a network error never drops an outbox entry.
 
@@ -705,7 +688,12 @@ docs/project-overview.md and WEB-1 to WEB-11:
   dismiss
 - wall: a grocery tile with the needed items and a simple add form (the
   quick-add grid comes in Phase 4)
-- a quiet "synced 2 min ago" or "offline" indicator on both
+- a quiet "synced 2 min ago" or "offline" indicator on both, with how
+  many changes wait to go out and since when
+- when the sync has stopped, why, with a Try again button
+- the device's name, asked for once on first use, before its first
+  change, with a suggestion such as alex-phone
+- a category this version doesn't know listed under Other
 - reads only through the data/ hooks, writes only through the actions
 - component tests for the loading, empty, offline and error states
 ```
