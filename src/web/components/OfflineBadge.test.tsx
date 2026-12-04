@@ -62,6 +62,16 @@ async function send(
   });
 }
 
+/**
+ * A signal aborted with this reason. The reason is made by the test, from the
+ * page's DOMException: under jsdom, what a bare abort() gives isn't one.
+ */
+function abortedWith(reason: Error): AbortSignal {
+  const controller = new AbortController();
+  controller.abort(reason);
+  return controller.signal;
+}
+
 const badgeText = () => screen.getByRole('status').textContent;
 
 describe('OfflineBadge', () => {
@@ -109,6 +119,49 @@ describe('OfflineBadge', () => {
     controller.abort();
 
     await send(connectivity, noAnswer, { signal: controller.signal });
+
+    expect(badgeText()).toBe('');
+  });
+
+  it('shows Offline after a request whose signal never aborted gets no answer', async () => {
+    const { connectivity } = renderBadge();
+
+    await send(connectivity, noAnswer, {
+      signal: new AbortController().signal,
+    });
+
+    expect(badgeText()).toBe('Offline');
+  });
+
+  it('shows Offline after a request aborted with a DOMException named TimeoutError, which ran out of time', async () => {
+    const { connectivity } = renderBadge();
+
+    await send(connectivity, noAnswer, {
+      signal: abortedWith(new DOMException('Ran out of time', 'TimeoutError')),
+    });
+
+    expect(badgeText()).toBe('Offline');
+  });
+
+  it.each([
+    {
+      case: 'a DOMException named AbortError',
+      reason: new DOMException('Cancelled', 'AbortError'),
+    },
+    {
+      case: 'an Error whose message is TimeoutError',
+      reason: new Error('TimeoutError'),
+    },
+    {
+      case: 'an Error named TimeoutError',
+      reason: Object.assign(new Error('Ran out of time'), {
+        name: 'TimeoutError',
+      }),
+    },
+  ])('ignores a request aborted with $case', async ({ reason }) => {
+    const { connectivity } = renderBadge();
+
+    await send(connectivity, noAnswer, { signal: abortedWith(reason) });
 
     expect(badgeText()).toBe('');
   });
