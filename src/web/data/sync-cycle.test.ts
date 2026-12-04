@@ -1,0 +1,1122 @@
+import { IDBFactory } from 'fake-indexeddb';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  type GroceryIntent,
+  groceryIntentSchema,
+} from '../../shared/grocery/intents.ts';
+import { createFakeServer, type FakeServer } from './fake-server.ts';
+import {
+  createGroceryActions,
+  type GroceryActions,
+  type NewItem,
+} from './grocery-actions.ts';
+import { type GroceryDb, type MetaKey, readMeta } from './grocery-db.ts';
+import type { LocalItem } from './local-item.ts';
+import type { Now } from './now.ts';
+import type { SyncApi } from './sync-api.ts';
+import { runSyncCycle } from './sync-cycle.ts';
+import type { SyncOutcome } from './sync-manager.ts';
+import {
+  createTestClock,
+  createTestDb,
+  createTestIds,
+  setUpDevice,
+  TEST_DEVICE_NAME,
+  TEST_SHORT_NAME,
+  type TestClock,
+  testId,
+} from './test-support.ts';
+
+// createTestClock's start, a whole second, at which an instant must keep its
+// .000 (sync.md, One spelling).
+const CLOCK_START = '2026-11-28T16:10:00.000Z';
+// How far a test moves the clock between a tap and the sync that sends it,
+// so that a time taken from the tap shows.
+const A_MINUTE_MS = 60_000;
+const A_MINUTE_LATER = '2026-11-28T16:11:00.000Z';
+// How far a test moves the clock while a pull runs, off the whole second.
+const PAST_THE_SECOND_MS = 537;
+const CLOCK_PAST_THE_SECOND = '2026-11-28T16:10:00.537Z';
+
+// What Hono's requestId middleware makes: a UUIDv4.
+const REQUEST_ID = '3f2b8c1e-5d4a-4e6f-9b7c-0a1d2e3f4a5b';
+
+const SYNCED: SyncOutcome = { kind: 'synced' };
+const RETRY: SyncOutcome = { kind: 'retry' };
+const STOPPED_AS_BAD_REQUEST: SyncOutcome = {
+  kind: 'stopped',
+  why: { kind: 'refused', status: 400, requestId: REQUEST_ID },
+};
+const STOPPED_AS_NOT_ALLOWED: SyncOutcome = {
+  kind: 'stopped',
+  why: { kind: 'refused', status: 401, requestId: REQUEST_ID },
+};
+const STOPPED_AS_UNREADABLE: SyncOutcome = {
+  kind: 'stopped',
+  why: { kind: 'unreadable' },
+};
+
+// What a request can come to besides ok, as sync-api.ts answers.
+const NO_ANSWER = { kind: 'no-answer' } as const;
+const FAILED = { kind: 'failed' } as const;
+const UNREADABLE = { kind: 'unreadable' } as const;
+const BAD_REQUEST = {
+  kind: 'refused',
+  status: 400,
+  requestId: REQUEST_ID,
+} as const;
+const NOT_ALLOWED = {
+  kind: 'refused',
+  status: 401,
+  requestId: REQUEST_ID,
+} as const;
+
+const SAM = 'sam';
+const WALL = 'wall';
+// Made on other devices, so never one that a device's IDs count up to. They
+// sort before every testId, Eggs first and Milk after Sam's other items.
+const EGGS_ID = '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26';
+const MILK_ID = '01a222a6-1d7e-7b40-8e95-3f6a0c2d9b14';
+const SAMS_FIRST_ADDITION = Date.parse('2026-11-27T21:00:00.000Z');
+const SECOND_MS = 1000;
+const HEX = 16;
+const ID_COUNT_DIGITS = 12;
+
+// Sam's changes on the wall, which the server holds before or during a sync.
+const ADD_EGGS = {
+  intent: 'AddItem',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e01',
+  itemId: EGGS_ID,
+  occurredAt: '2026-11-27T21:30:12.045Z',
+  device: WALL,
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 2,
+  notes: 'Brown, a dozen',
+} as const satisfies GroceryIntent;
+const ADD_MILK = {
+  intent: 'AddItem',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e02',
+  itemId: MILK_ID,
+  occurredAt: '2026-11-27T21:31:40.311Z',
+  device: WALL,
+  name: 'Milk',
+  category: 'dairy',
+  quantity: 1,
+  notes: 'The big jug',
+} as const satisfies GroceryIntent;
+const CHECK_OFF_EGGS_ON_THE_WALL = {
+  intent: 'MarkPurchased',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e03',
+  itemId: EGGS_ID,
+  occurredAt: '2026-11-28T15:58:07.112Z',
+  device: WALL,
+} as const satisfies GroceryIntent;
+const DELETE_EGGS_ON_THE_WALL = {
+  intent: 'DeleteItem',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e04',
+  itemId: EGGS_ID,
+  occurredAt: '2026-11-28T15:20:41.877Z',
+  device: WALL,
+} as const satisfies GroceryIntent;
+const EDIT_EGGS_NOTES_ON_THE_WALL = {
+  intent: 'EditNotes',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e05',
+  itemId: EGGS_ID,
+  occurredAt: '2026-11-28T16:14:27.318Z',
+  device: WALL,
+  notes: 'Any size will do',
+} as const satisfies GroceryIntent;
+const SET_EGGS_QUANTITY_ON_THE_WALL = {
+  intent: 'SetQuantity',
+  mutationId: '01a222a4-5a1b-7c2d-8e3f-4a5b6c7d8e06',
+  itemId: EGGS_ID,
+  occurredAt: '2026-11-28T16:15:02.640Z',
+  device: WALL,
+  quantity: 6,
+} as const satisfies GroceryIntent;
+
+/** Sam's nth addition on the wall, with an item ID and a mutation ID of its own. */
+function addedBySam(n: number) {
+  const count = n.toString(HEX).padStart(ID_COUNT_DIGITS, '0');
+  return {
+    intent: 'AddItem',
+    mutationId: `01a222a5-2000-7000-8000-${count}`,
+    itemId: `01a222a5-1000-7000-8000-${count}`,
+    occurredAt: new Date(SAMS_FIRST_ADDITION + n * SECOND_MS).toISOString(),
+    device: WALL,
+    name: `Apples ${String(n)}`,
+    category: 'produce',
+    quantity: n,
+    notes: '',
+  } as const satisfies GroceryIntent;
+}
+
+/** The server's row for addedBySam(n). */
+function samsRow(n: number): LocalItem {
+  const { itemId, name, category, quantity, notes, occurredAt } = addedBySam(n);
+  return {
+    id: itemId,
+    name,
+    category,
+    quantity,
+    notes,
+    status: 'needed',
+    addedBy: SAM,
+    device: WALL,
+    addedAt: occurredAt,
+    updatedAt: occurredAt,
+    purchasedAt: null,
+    isDeleted: false,
+  };
+}
+
+// The server's rows after Sam's changes.
+const EGGS: LocalItem = {
+  id: EGGS_ID,
+  name: 'Eggs',
+  category: 'dairy',
+  quantity: 2,
+  notes: 'Brown, a dozen',
+  status: 'needed',
+  addedBy: SAM,
+  device: WALL,
+  addedAt: ADD_EGGS.occurredAt,
+  updatedAt: ADD_EGGS.occurredAt,
+  purchasedAt: null,
+  isDeleted: false,
+};
+const MILK: LocalItem = {
+  ...EGGS,
+  id: MILK_ID,
+  name: 'Milk',
+  quantity: 1,
+  notes: 'The big jug',
+  addedAt: ADD_MILK.occurredAt,
+  updatedAt: ADD_MILK.occurredAt,
+};
+const EGGS_CHECKED_OFF: LocalItem = {
+  ...EGGS,
+  status: 'purchased',
+  purchasedAt: CHECK_OFF_EGGS_ON_THE_WALL.occurredAt,
+  updatedAt: CHECK_OFF_EGGS_ON_THE_WALL.occurredAt,
+};
+const EGGS_DELETED: LocalItem = {
+  ...EGGS,
+  isDeleted: true,
+  updatedAt: DELETE_EGGS_ON_THE_WALL.occurredAt,
+};
+const EGGS_WITH_NEW_NOTES: LocalItem = {
+  ...EGGS,
+  notes: 'Any size will do',
+  updatedAt: EDIT_EGGS_NOTES_ON_THE_WALL.occurredAt,
+};
+const EGGS_SET_TO_6: LocalItem = {
+  ...EGGS,
+  quantity: 6,
+  updatedAt: SET_EGGS_QUANTITY_ON_THE_WALL.occurredAt,
+};
+// A newer server's row: a category off this version's list and a field it
+// has never heard of.
+const MILK_FROM_A_NEWER_SERVER: LocalItem = {
+  ...MILK,
+  category: 'baby',
+  storeId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
+};
+
+const BREAD: NewItem = {
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+};
+// What addItem(BREAD) queues as a device's first change, at the clock's
+// start: its item's ID is the first new ID, and its mutation's the second.
+const ADD_BREAD = {
+  intent: 'AddItem',
+  mutationId: testId(2),
+  itemId: testId(1),
+  occurredAt: CLOCK_START,
+  device: TEST_DEVICE_NAME,
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+} as const satisfies GroceryIntent;
+// What the screens show for it, and the server holds once it's applied.
+const BREAD_ADDED: LocalItem = {
+  id: testId(1),
+  name: 'Bread',
+  category: 'bakery',
+  quantity: 3,
+  notes: 'Sourdough',
+  status: 'needed',
+  addedBy: TEST_SHORT_NAME,
+  device: TEST_DEVICE_NAME,
+  addedAt: CLOCK_START,
+  updatedAt: CLOCK_START,
+  purchasedAt: null,
+  isDeleted: false,
+};
+// addItem({ ...BREAD, name: 'Rolls' }) as the device's second addition.
+const ROLLS_ADDED: LocalItem = { ...BREAD_ADDED, id: testId(3), name: 'Rolls' };
+
+/** What a device's change to the eggs carries as its nth new ID, at the clock's start. */
+function changeToEggs(n: number) {
+  return {
+    mutationId: testId(n),
+    itemId: EGGS_ID,
+    occurredAt: CLOCK_START,
+    device: TEST_DEVICE_NAME,
+  };
+}
+
+const EMPTY_DEVICE = {
+  serverItems: [],
+  items: [],
+  outbox: [],
+  rejected: [],
+  meta: [],
+};
+
+/** A device's database, its clock, its actions and its sync. */
+interface TestDevice {
+  readonly db: GroceryDb;
+  readonly clock: TestClock;
+  readonly actions: GroceryActions;
+  readonly sync: () => Promise<SyncOutcome>;
+}
+
+interface DeviceOptions {
+  /** Its database, for a test that opens two tabs on one IndexedDB. */
+  readonly db?: GroceryDb;
+  /** What its syncs send their requests through, in place of the server's api. */
+  readonly api?: SyncApi;
+}
+
+/** A device with its short name and device name that has never synced. */
+async function createDevice(
+  server: FakeServer,
+  { db = createTestDb(), api = server.api }: DeviceOptions = {},
+): Promise<TestDevice> {
+  await setUpDevice(db);
+  const clock = createTestClock();
+  const actions = createGroceryActions({
+    db,
+    now: clock.now,
+    newId: createTestIds(),
+    onQueued: () => undefined,
+  });
+  return {
+    db,
+    clock,
+    actions,
+    sync: () => runSyncCycle({ db, api, now: clock.now }),
+  };
+}
+
+/** A device whose first sync went through, at the clock's start. */
+async function createSyncedDevice(server: FakeServer): Promise<TestDevice> {
+  const device = await createDevice(server);
+  expect(await device.sync()).toEqual(SYNCED);
+  return device;
+}
+
+/** Every table's rows, so a test can compare a device's whole state. */
+async function readDevice(db: GroceryDb) {
+  return {
+    serverItems: await db.serverItems.toArray(),
+    items: await db.items.toArray(),
+    outbox: await db.outbox.toArray(),
+    rejected: await db.rejected.toArray(),
+    meta: await db.meta.toArray(),
+  };
+}
+
+/** The server's api, with its second push answered as a 5xx. */
+function failingSecondPush(server: FakeServer): SyncApi {
+  let pushes = 0;
+  return {
+    ...server.api,
+    push: (mutations) => {
+      pushes += 1;
+      if (pushes === 2) server.answerNext('push', FAILED);
+      return server.api.push(mutations);
+    },
+  };
+}
+
+/**
+ * Writes the cursor in plain IndexedDB, as another tab's pull would, without
+ * waiting. IndexedDB starts transactions that share a table in the order they
+ * were made, so this write waits for one that's open now and goes ahead of any
+ * made after it.
+ */
+function storeCursorWithoutWaiting(db: GroceryDb, cursor: number): void {
+  db.backendDB()
+    .transaction(['meta'], 'readwrite')
+    .objectStore('meta')
+    .put({ key: 'cursor', value: cursor });
+}
+
+// The server skips a mutation it can't read with no more than a rejection,
+// so a slip in one of these, such as a mutation ID one character too long,
+// would fail the tests below for the wrong reason (sync.md, A skipped entry
+// is silent). This comes first.
+describe('the intents these tests push as other users', () => {
+  it.each(
+    Object.entries({
+      ADD_EGGS,
+      ADD_MILK,
+      CHECK_OFF_EGGS_ON_THE_WALL,
+      DELETE_EGGS_ON_THE_WALL,
+      EDIT_EGGS_NOTES_ON_THE_WALL,
+      SET_EGGS_QUANTITY_ON_THE_WALL,
+      ...Object.fromEntries(
+        [1, 2, 3, 4, 5].map((n) => [`addedBySam(${String(n)})`, addedBySam(n)]),
+      ),
+    }),
+  )('include %s, which groceryIntentSchema reads as it is', (_, intent) => {
+    expect(groceryIntentSchema.parse(intent)).toEqual(intent);
+  });
+});
+
+describe('runSyncCycle, a first sync', () => {
+  it("learns the short name, pulls from 0, and keeps cursor 0, the short name and lastSyncedAt at the test clock's time", async () => {
+    const server = createFakeServer();
+    const db = createTestDb();
+
+    const outcome = await runSyncCycle({
+      db,
+      api: server.api,
+      now: createTestClock().now,
+    });
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'me' },
+      { kind: 'pull', since: 0 },
+    ]);
+    expect(await db.meta.toArray()).toEqual([
+      { key: 'cursor', value: 0 },
+      { key: 'lastSyncedAt', value: CLOCK_START },
+      { key: 'shortName', value: TEST_SHORT_NAME },
+    ]);
+  });
+
+  it('asks who the user is only until it knows', async () => {
+    const server = createFakeServer();
+    const db = createTestDb();
+    const { now } = createTestClock();
+
+    await runSyncCycle({ db, api: server.api, now });
+    await runSyncCycle({ db, api: server.api, now });
+
+    expect(server.requests).toEqual([
+      { kind: 'me' },
+      { kind: 'pull', since: 0 },
+      { kind: 'pull', since: 0 },
+    ]);
+  });
+
+  it.each([
+    { case: 'a 401', problem: NOT_ALLOWED, outcome: STOPPED_AS_NOT_ALLOWED },
+    {
+      case: 'an unreadable answer',
+      problem: UNREADABLE,
+      outcome: STOPPED_AS_UNREADABLE,
+    },
+    { case: 'no answer', problem: NO_ANSWER, outcome: RETRY },
+    { case: 'a 5xx', problem: FAILED, outcome: RETRY },
+  ])(
+    'ends at $case to me with what it means, before anything else is sent, and keeps nothing',
+    async ({ problem, outcome }) => {
+      const server = createFakeServer();
+      server.pushAs(SAM, [ADD_EGGS]);
+      server.answerNext('me', problem);
+      const db = createTestDb();
+
+      const result = await runSyncCycle({
+        db,
+        api: server.api,
+        now: createTestClock().now,
+      });
+
+      expect(result).toEqual(outcome);
+      expect(server.requests).toEqual([{ kind: 'me' }]);
+      expect(await readDevice(db)).toEqual(EMPTY_DEVICE);
+    },
+  );
+});
+
+describe('runSyncCycle, the push', () => {
+  it("sends an added item, and leaves the outbox empty, the server's own row in serverItems and items, and the cursor at the push's version", async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.rows()).toEqual([{ item: BREAD_ADDED, syncVersion: 1 }]);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [BREAD_ADDED],
+      items: [BREAD_ADDED],
+      outbox: [],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'lastSyncedAt', value: CLOCK_START },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+      ],
+    });
+  });
+
+  it('sends 61 entries as 25, 25 and 11, oldest first, then pulls once', async () => {
+    const server = createFakeServer();
+    const device = await createDevice(server);
+    for (let n = 1; n <= 61; n += 1) {
+      await device.actions.addItem({ ...BREAD, name: `Bread ${String(n)}` });
+    }
+    const sent = (await device.db.outbox.toArray()).map(({ intent }) => intent);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'push', mutations: sent.slice(0, 25) },
+      { kind: 'push', mutations: sent.slice(25, 50) },
+      { kind: 'push', mutations: sent.slice(50) },
+      { kind: 'pull', since: 0 },
+    ]);
+    expect(await device.db.outbox.count()).toBe(0);
+  });
+
+  it('keeps every entry in the outbox and the screens as they were while the pull runs', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.markPurchased(EGGS_ID);
+    await device.actions.addItem(BREAD);
+    const before = {
+      outbox: await device.db.outbox.toArray(),
+      items: await device.db.items.toArray(),
+    };
+    let duringPull: unknown;
+    server.onNextPullStart(async () => {
+      duringPull = {
+        outbox: await device.db.outbox.toArray(),
+        items: await device.db.items.toArray(),
+      };
+    });
+
+    await device.sync();
+
+    expect(before.outbox).toHaveLength(2);
+    expect(duringPull).toEqual(before);
+  });
+
+  it("retries a lost answer with every entry kept, then sends them again, which leaves the change applied once, nothing in rejected and the cursor at the first push's version", async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+    server.loseNextPushAnswer();
+    const before = await readDevice(device.db);
+    const requestsBefore = server.requests.length;
+
+    const first = await device.sync();
+    const afterFirst = await readDevice(device.db);
+    const second = await device.sync();
+
+    expect([first, second]).toEqual([RETRY, SYNCED]);
+    expect(afterFirst).toEqual(before);
+    expect(server.requests.slice(requestsBefore)).toEqual([
+      { kind: 'push', mutations: [ADD_BREAD] },
+      { kind: 'push', mutations: [ADD_BREAD] },
+      { kind: 'pull', since: 0 },
+    ]);
+    expect(server.rows()).toEqual([{ item: BREAD_ADDED, syncVersion: 1 }]);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [BREAD_ADDED],
+      items: [BREAD_ADDED],
+      outbox: [],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'lastSyncedAt', value: CLOCK_START },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+      ],
+    });
+  });
+
+  it.each([
+    { case: 'no answer', problem: NO_ANSWER, outcome: RETRY },
+    { case: 'a 400', problem: BAD_REQUEST, outcome: STOPPED_AS_BAD_REQUEST },
+    {
+      case: 'an unreadable answer',
+      problem: UNREADABLE,
+      outcome: STOPPED_AS_UNREADABLE,
+    },
+  ])(
+    'ends at $case to the push with what it means, and keeps the outbox, pulls nothing and leaves lastSyncedAt unset',
+    async ({ problem, outcome }) => {
+      const server = createFakeServer();
+      server.pushAs(SAM, [ADD_EGGS]);
+      const device = await createDevice(server);
+      await device.actions.addItem(BREAD);
+      server.answerNext('push', problem);
+      const before = await readDevice(device.db);
+
+      const result = await device.sync();
+
+      expect(result).toEqual(outcome);
+      expect(server.requests).toEqual([
+        { kind: 'push', mutations: [ADD_BREAD] },
+      ]);
+      expect(await readDevice(device.db)).toEqual(before);
+    },
+  );
+
+  it("still pulls after a 5xx to the push: another user's item arrives, the entry stays, it's a retry and lastSyncedAt stays unset", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createDevice(server);
+    await device.actions.addItem(BREAD);
+    server.answerNext('push', FAILED);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(RETRY);
+    expect(server.requests).toEqual([
+      { kind: 'push', mutations: [ADD_BREAD] },
+      { kind: 'pull', since: 0 },
+    ]);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [EGGS],
+      items: [EGGS, BREAD_ADDED],
+      outbox: [{ seq: 1, intent: ADD_BREAD }],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+      ],
+    });
+  });
+
+  it('settles the first 25 of 30 entries after a 5xx to the second batch, and still shows the other 5 on top', async () => {
+    const server = createFakeServer();
+    const device = await createDevice(server, {
+      api: failingSecondPush(server),
+    });
+    for (let n = 1; n <= 25; n += 1) {
+      await device.actions.addItem({ ...BREAD, name: `Bread ${String(n)}` });
+    }
+    const added = await device.db.items.toArray();
+    for (const { id } of added.slice(0, 5)) {
+      await device.actions.setQuantity(id, 7);
+    }
+    const unsent = (await device.db.outbox.toArray()).slice(25);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(RETRY);
+    expect(unsent).toHaveLength(5);
+    expect(await device.db.outbox.toArray()).toEqual(unsent);
+    expect(await device.db.serverItems.toArray()).toEqual(added);
+    expect(await device.db.items.toArray()).toEqual([
+      ...added.slice(0, 5).map((item) => ({ ...item, quantity: 7 })),
+      ...added.slice(5),
+    ]);
+    expect(await readMeta(device.db, 'lastSyncedAt')).toBeUndefined();
+  });
+
+  it.each([
+    { case: 'fewer results than entries', count: 1 },
+    { case: 'more results than entries', count: 3 },
+  ])(
+    'stops as unreadable with $case, with no pull and the outbox whole',
+    async ({ count }) => {
+      const server = createFakeServer();
+      const device = await createDevice(server);
+      await device.actions.addItem(BREAD);
+      await device.actions.addItem({ ...BREAD, name: 'Rolls' });
+      server.answerNext('push', {
+        kind: 'ok',
+        body: {
+          results: Array.from({ length: count }, () => ({
+            status: 'applied' as const,
+          })),
+        },
+      });
+      const before = await readDevice(device.db);
+
+      const outcome = await device.sync();
+
+      expect(outcome).toEqual(STOPPED_AS_UNREADABLE);
+      expect(server.requests.map(({ kind }) => kind)).toEqual(['push']);
+      expect(await readDevice(device.db)).toEqual(before);
+    },
+  );
+});
+
+describe('runSyncCycle, a rejected change', () => {
+  // A change settled first, so that the refused entry's seq is neither 1 nor
+  // its place in the batch.
+  it("moves a refused check-off from the outbox to rejected with its own seq and the sync's time, not the tap's, and its guess leaves the screens", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+    await device.sync();
+    await device.actions.setQuantity(testId(1), 4);
+    await device.actions.markPurchased(EGGS_ID);
+    server.pushAs(SAM, [DELETE_EGGS_ON_THE_WALL]);
+    device.clock.advance(A_MINUTE_MS);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.outbox.toArray()).toEqual([]);
+    expect(await device.db.rejected.toArray()).toEqual([
+      {
+        seq: 3,
+        intent: { intent: 'MarkPurchased', ...changeToEggs(4) },
+        reason: 'item-deleted',
+        rejectedAt: A_MINUTE_LATER,
+      },
+    ]);
+    expect(await device.db.items.toArray()).toEqual([
+      { ...BREAD_ADDED, quantity: 4 },
+    ]);
+  });
+
+  it("takes a refused AddItem's row off the screens, beside one that was applied", async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+    await device.actions.addItem({ ...BREAD, name: 'Rolls' });
+    server.refuse(ADD_BREAD.mutationId, 'item-exists');
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [ROLLS_ADDED],
+      items: [ROLLS_ADDED],
+      outbox: [],
+      rejected: [
+        {
+          seq: 1,
+          intent: ADD_BREAD,
+          reason: 'item-exists',
+          rejectedAt: CLOCK_START,
+        },
+      ],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'lastSyncedAt', value: CLOCK_START },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+      ],
+    });
+  });
+
+  it("keeps a reason this version doesn't know as text", async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+    server.refuse(ADD_BREAD.mutationId, 'item-on-hold');
+
+    await device.sync();
+
+    expect(await device.db.rejected.toArray()).toEqual([
+      {
+        seq: 1,
+        intent: ADD_BREAD,
+        reason: 'item-on-hold',
+        rejectedAt: CLOCK_START,
+      },
+    ]);
+  });
+
+  it('keeps a rejection whose first answer was lost in rejected once', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.markPurchased(EGGS_ID);
+    server.pushAs(SAM, [DELETE_EGGS_ON_THE_WALL]);
+    server.loseNextPushAnswer();
+    await device.sync();
+    device.clock.advance(A_MINUTE_MS);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.outbox.toArray()).toEqual([]);
+    expect(await device.db.rejected.toArray()).toEqual([
+      {
+        seq: 1,
+        intent: { intent: 'MarkPurchased', ...changeToEggs(1) },
+        reason: 'item-deleted',
+        rejectedAt: A_MINUTE_LATER,
+      },
+    ]);
+  });
+
+  // A clock that moves on at each reading shows a second one, and the time
+  // it moves during the pull shows a reading taken before it.
+  it('gives each rejection and lastSyncedAt one reading of the clock, taken as it settles', async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.actions.addItem(BREAD);
+    await device.actions.addItem({ ...BREAD, name: 'Rolls' });
+    server.refuse(ADD_BREAD.mutationId, 'item-exists');
+    server.refuse(testId(4), 'item-exists');
+    const syncClock = createTestClock();
+    const readings: number[] = [];
+    const now: Now = () => {
+      const time = syncClock.now();
+      readings.push(time);
+      syncClock.advance(1);
+      return time;
+    };
+    server.onNextPullStart(() => {
+      syncClock.advance(PAST_THE_SECOND_MS);
+    });
+
+    await runSyncCycle({ db: device.db, api: server.api, now });
+
+    expect(readings).toHaveLength(1);
+    expect(
+      (await device.db.rejected.toArray()).map(({ rejectedAt }) => rejectedAt),
+    ).toEqual([CLOCK_PAST_THE_SECOND, CLOCK_PAST_THE_SECOND]);
+    expect(await readMeta(device.db, 'lastSyncedAt')).toBe(
+      CLOCK_PAST_THE_SECOND,
+    );
+  });
+});
+
+describe('runSyncCycle, the pull', () => {
+  it('replays unsent changes on top of the rows it brings', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.setQuantity(EGGS_ID, 5);
+    server.pushAs(SAM, [EDIT_EGGS_NOTES_ON_THE_WALL]);
+    server.answerNext('push', FAILED);
+
+    await device.sync();
+
+    expect(await device.db.serverItems.toArray()).toEqual([
+      EGGS_WITH_NEW_NOTES,
+    ]);
+    expect(await device.db.items.toArray()).toEqual([
+      { ...EGGS_WITH_NEW_NOTES, quantity: 5, updatedAt: CLOCK_START },
+    ]);
+    expect(await device.db.outbox.toArray()).toEqual([
+      {
+        seq: 1,
+        intent: { intent: 'SetQuantity', ...changeToEggs(1), quantity: 5 },
+      },
+    ]);
+  });
+
+  // The prototype's first case: the server applied the quantity while its
+  // answer was lost, then someone else changed it.
+  it("shows the server's row in place of the replayed guess once a duplicate leaves the outbox", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    await device.actions.setQuantity(EGGS_ID, 4);
+    server.loseNextPushAnswer();
+    await device.sync();
+    server.pushAs(SAM, [SET_EGGS_QUANTITY_ON_THE_WALL]);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.outbox.toArray()).toEqual([]);
+    expect(await device.db.serverItems.toArray()).toEqual([EGGS_SET_TO_6]);
+    expect(await device.db.items.toArray()).toEqual([EGGS_SET_TO_6]);
+  });
+
+  it('keeps a deleted row as a tombstone, off the screens', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS, ADD_MILK]);
+    const device = await createSyncedDevice(server);
+    server.pushAs(SAM, [DELETE_EGGS_ON_THE_WALL]);
+
+    await device.sync();
+
+    expect(await device.db.serverItems.toArray()).toEqual([EGGS_DELETED, MILK]);
+    expect(await device.db.items.toArray()).toEqual([MILK]);
+  });
+
+  it("stores a newer server's row whole", async () => {
+    const server = createFakeServer();
+    server.putRow(MILK_FROM_A_NEWER_SERVER);
+    const device = await createDevice(server);
+
+    await device.sync();
+
+    expect(await device.db.serverItems.toArray()).toEqual([
+      MILK_FROM_A_NEWER_SERVER,
+    ]);
+    expect(await device.db.items.toArray()).toEqual([MILK_FROM_A_NEWER_SERVER]);
+  });
+
+  it('pulls five rows at a page size of 2 in three pulls, each asked from the stored cursor, which holds exactly the rows before it', async () => {
+    const server = createFakeServer({ pageSize: 2 });
+    for (const n of [1, 2, 3, 4, 5]) server.pushAs(SAM, [addedBySam(n)]);
+    const device = await createDevice(server);
+    const atEachPull: { cursor: number | undefined; ids: string[] }[] = [];
+    const watchNextPull = () => {
+      server.onNextPullStart(async () => {
+        const rows = await device.db.serverItems.toArray();
+        atEachPull.push({
+          cursor: await readMeta(device.db, 'cursor'),
+          ids: rows.map(({ id }) => id),
+        });
+        watchNextPull();
+      });
+    };
+    watchNextPull();
+    const ids = [1, 2, 3, 4, 5].map((n) => samsRow(n).id);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'pull', since: 0 },
+      { kind: 'pull', since: 2 },
+      { kind: 'pull', since: 4 },
+    ]);
+    expect(atEachPull).toEqual([
+      { cursor: undefined, ids: [] },
+      { cursor: 2, ids: ids.slice(0, 2) },
+      { cursor: 4, ids: ids.slice(0, 4) },
+    ]);
+    expect(await device.db.serverItems.toArray()).toEqual(
+      [1, 2, 3, 4, 5].map((n) => samsRow(n)),
+    );
+    expect(await readMeta(device.db, 'cursor')).toBe(5);
+  });
+
+  // Settled with every page instead of the last, the pushed entry would
+  // leave the outbox here, before the pull that holds its row.
+  it.each([
+    { case: 'no answer', problem: NO_ANSWER, outcome: RETRY },
+    { case: 'a 5xx', problem: FAILED, outcome: RETRY },
+    { case: 'a 400', problem: BAD_REQUEST, outcome: STOPPED_AS_BAD_REQUEST },
+    {
+      case: 'an unreadable answer',
+      problem: UNREADABLE,
+      outcome: STOPPED_AS_UNREADABLE,
+    },
+  ])(
+    'keeps the first page with its cursor and every pushed entry after $case to a second page, and the next sync finishes',
+    async ({ problem, outcome }) => {
+      const server = createFakeServer({ pageSize: 2 });
+      for (const n of [1, 2, 3]) server.pushAs(SAM, [addedBySam(n)]);
+      const device = await createDevice(server);
+      await device.actions.addItem(BREAD);
+      server.onNextPageRead(() => {
+        server.answerNext('pull', problem);
+      });
+
+      const first = await device.sync();
+      const afterFirst = await readDevice(device.db);
+      const second = await device.sync();
+
+      expect([first, second]).toEqual([outcome, SYNCED]);
+      expect(afterFirst).toEqual({
+        serverItems: [samsRow(1), samsRow(2)],
+        items: [samsRow(1), samsRow(2), BREAD_ADDED],
+        outbox: [{ seq: 1, intent: ADD_BREAD }],
+        rejected: [],
+        meta: [
+          { key: 'cursor', value: 2 },
+          { key: 'deviceName', value: TEST_DEVICE_NAME },
+          { key: 'shortName', value: TEST_SHORT_NAME },
+        ],
+      });
+      const allRows = [samsRow(1), samsRow(2), samsRow(3), BREAD_ADDED];
+      expect(await readDevice(device.db)).toEqual({
+        serverItems: allRows,
+        items: allRows,
+        outbox: [],
+        rejected: [],
+        meta: [
+          { key: 'cursor', value: 4 },
+          { key: 'deviceName', value: TEST_DEVICE_NAME },
+          { key: 'lastSyncedAt', value: CLOCK_START },
+          { key: 'shortName', value: TEST_SHORT_NAME },
+        ],
+      });
+    },
+  );
+
+  it('stops at a 400 to the pull even when the push before it only got a 5xx', async () => {
+    const server = createFakeServer();
+    const device = await createDevice(server);
+    await device.actions.addItem(BREAD);
+    server.answerNext('push', FAILED);
+    server.answerNext('pull', BAD_REQUEST);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(STOPPED_AS_BAD_REQUEST);
+  });
+
+  it("stops at a row this version can't use, and stores nothing of its page", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    // A third status, which no version of the app reads: the cast stands in
+    // for a newer server's row.
+    server.putRow({ ...MILK, status: 'bought' } as unknown as LocalItem);
+    const device = await createDevice(server);
+    const before = await readDevice(device.db);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(STOPPED_AS_UNREADABLE);
+    expect(await readDevice(device.db)).toEqual(before);
+  });
+
+  // A hook that refuses a server row would fail its whole bulkPut before any
+  // row is written, so it couldn't show the transaction: the screens' rows
+  // are written after the page's rows and its cursor.
+  it("stores nothing of a page whose rows can't all be written, its cursor included", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS, ADD_MILK]);
+    const device = await createDevice(server);
+    const before = await readDevice(device.db);
+    device.db.items.hook('creating', (id) => {
+      if (id === MILK_ID) throw new Error('The disk is full');
+    });
+
+    const synced = device.sync();
+
+    await expect(synced).rejects.toThrow('The disk is full');
+    expect(await readDevice(device.db)).toEqual(before);
+  });
+
+  // The other tab syncs once the server has read this tab's page and before
+  // this tab stores it, as a slower tab's page would travel.
+  it('drops a page when another tab has stored a newer one meanwhile, and goes on from the cursor that tab stored', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    server.pushAs(SAM, [ADD_MILK]);
+    const factory = new IDBFactory();
+    const device = await createDevice(server, { db: createTestDb(factory) });
+    const otherTab = await createDevice(server, {
+      db: createTestDb(factory),
+    });
+    server.onNextPageRead(async () => {
+      server.pushAs(SAM, [CHECK_OFF_EGGS_ON_THE_WALL]);
+      await otherTab.sync();
+    });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'pull', since: 0 },
+      { kind: 'pull', since: 0 },
+      { kind: 'pull', since: 3 },
+    ]);
+    expect(await device.db.serverItems.toArray()).toEqual([
+      EGGS_CHECKED_OFF,
+      MILK,
+    ]);
+    expect(await device.db.items.toArray()).toEqual([EGGS_CHECKED_OFF, MILK]);
+    expect(await readMeta(device.db, 'cursor')).toBe(3);
+  });
+
+  // Another tab's cursor, written once this tab has read its own for the
+  // check: made inside the page's transaction, that read holds the write back
+  // until the page is stored, and made before it, the read lets the write go
+  // first, under the page (sync.md, A transaction shows only when a write
+  // fails or lands between two reads).
+  it("checks the cursor in the page's own transaction, so another tab's write after the check lands after the page", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createDevice(server);
+    const readRow = device.db.meta.get.bind(device.db.meta);
+    let cursorReads = 0;
+    vi.spyOn(device.db.meta, 'get').mockImplementation(
+      // get has overloads, and a mock's function is typed by the last, which
+      // takes no plain key, so this one is cast.
+      ((key: MetaKey) =>
+        readRow(key).then((row) => {
+          if (key === 'cursor') cursorReads += 1;
+          // The first read is where the pull starts, and the second the
+          // page's check.
+          if (key === 'cursor' && cursorReads === 2) {
+            storeCursorWithoutWaiting(device.db, 7);
+          }
+          return row;
+        })) as typeof device.db.meta.get,
+    );
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.serverItems.toArray()).toEqual([EGGS]);
+    expect(await readMeta(device.db, 'cursor')).toBe(7);
+  });
+
+  it('keeps a change made during the pull in the outbox, on top of the rows it brings', async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    server.pushAs(SAM, [EDIT_EGGS_NOTES_ON_THE_WALL]);
+    server.onNextPullStart(async () => {
+      await device.actions.setQuantity(EGGS_ID, 5);
+    });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await device.db.outbox.toArray()).toEqual([
+      {
+        seq: 1,
+        intent: { intent: 'SetQuantity', ...changeToEggs(1), quantity: 5 },
+      },
+    ]);
+    expect(await device.db.serverItems.toArray()).toEqual([
+      EGGS_WITH_NEW_NOTES,
+    ]);
+    expect(await device.db.items.toArray()).toEqual([
+      { ...EGGS_WITH_NEW_NOTES, quantity: 5, updatedAt: CLOCK_START },
+    ]);
+  });
+});
+
+// The check after each test is what fails these, so each is expected to
+// fail, and a guard that stopped guarding would pass it.
+describe("the stand-in server's guards", () => {
+  it.fails(
+    'fail a test that makes a request inside a Dexie transaction',
+    async () => {
+      const server = createFakeServer();
+      const db = createTestDb();
+
+      await db.transaction('r', db.meta, async () => {
+        await db.meta.get('cursor');
+        await server.api.me();
+      });
+    },
+  );
+
+  it.fails('fail a test whose sync makes a 201st request', async () => {
+    const server = createFakeServer();
+
+    for (let n = 1; n <= 201; n += 1) {
+      await server.api.pull(0);
+    }
+  });
+});

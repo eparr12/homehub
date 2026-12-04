@@ -1,0 +1,244 @@
+import { MAX_PUSH_MUTATIONS } from '../../shared/grocery/sync.ts';
+import { type GroceryDb, type OutboxEntry, readMeta } from './grocery-db.ts';
+import type { Now } from './now.ts';
+import { refreshItems } from './replay.ts';
+import type {
+  PullAnswer,
+  PushAnswer,
+  SyncAnswer,
+  SyncApi,
+} from './sync-api.ts';
+import type { SyncOutcome } from './sync-manager.ts';
+
+/** What one sync needs from main.tsx (TS-11). */
+export interface SyncCycleDependencies {
+  readonly db: GroceryDb;
+  readonly api: SyncApi;
+  readonly now: Now;
+}
+
+// A request's answer that isn't ok: what ends a sync early.
+type SyncProblem = Exclude<SyncAnswer<unknown>, { readonly kind: 'ok' }>;
+type PushResult = PushAnswer['results'][number];
+
+/** An entry the push sent, with the server's answer to it. */
+interface AnsweredEntry {
+  readonly entry: OutboxEntry;
+  readonly result: PushResult;
+}
+
+/** What the push came to: the entries it got answers for, and the problem that ended it, if one did. */
+interface PushReport {
+  readonly answered: readonly AnsweredEntry[];
+  readonly problem: SyncProblem | undefined;
+}
+
+/** What settling needs, with the pull's last page. */
+interface Settlement {
+  readonly answered: readonly AnsweredEntry[];
+  /** Whether the push went through, which lastSyncedAt says. */
+  readonly isPushed: boolean;
+  readonly now: Now;
+}
+
+// A device with no cursor has no server row yet, and pulls them all.
+const FIRST_CURSOR = 0;
+// Below every seq: the outbox numbers its entries from 1.
+const BEFORE_FIRST_SEQ = 0;
+const SYNCED: SyncOutcome = { kind: 'synced' };
+const RETRY: SyncOutcome = { kind: 'retry' };
+const UNREADABLE = { kind: 'unreadable' } as const;
+
+/**
+ * One sync, the cycle that sync-manager.ts runs: it learns the short name on
+ * a device's first sync, pushes the outbox, pulls every page and settles the
+ * push's answers with the last page. It never makes a request inside a Dexie
+ * transaction (SYNC-1), answers what the requests came to (TS-7), and throws
+ * only when the database fails, which the manager logs once and retries
+ * (OBS-3).
+ */
+export async function runSyncCycle({
+  db,
+  api,
+  now,
+}: SyncCycleDependencies): Promise<SyncOutcome> {
+  const meProblem = await learnShortName(db, api);
+  if (meProblem !== undefined) return outcomeOf(meProblem);
+  const push = await pushOutbox(db, api);
+  // A batch the server can't take waits with every later change behind it,
+  // so a 5xx still pulls, or the list would go stale too, with nothing on the
+  // screen to say so. With no answer, the server isn't there to ask.
+  if (push.problem !== undefined && push.problem.kind !== 'failed') {
+    return outcomeOf(push.problem);
+  }
+  const pullProblem = await pullAndSettle(db, api, {
+    answered: push.answered,
+    isPushed: push.problem === undefined,
+    now,
+  });
+  // A stopped pull wins over a push that only got a 5xx.
+  if (pullProblem !== undefined) return outcomeOf(pullProblem);
+  return push.problem === undefined ? SYNCED : RETRY;
+}
+
+/**
+ * Asks the server who the user is when meta has no short name yet, and keeps
+ * it, so a 401 says the login isn't allowed before anything else is sent.
+ * Answers the problem that ends the sync, if there is one.
+ */
+async function learnShortName(
+  db: GroceryDb,
+  api: SyncApi,
+): Promise<SyncProblem | undefined> {
+  if ((await readMeta(db, 'shortName')) !== undefined) return undefined;
+  const answer = await api.me();
+  if (answer.kind !== 'ok') return answer;
+  await db.meta.put({ key: 'shortName', value: answer.body.shortName });
+  return undefined;
+}
+
+/**
+ * Sends the outbox oldest first, MAX_PUSH_MUTATIONS entries at a time, each
+ * batch above the last entry sent, until no entry is left or a problem ends
+ * the push. Settles nothing: each entry stays in the outbox, and the screens
+ * keep showing it, until the pull's last page holds the server's rows.
+ */
+async function pushOutbox(db: GroceryDb, api: SyncApi): Promise<PushReport> {
+  const answered: AnsweredEntry[] = [];
+  let lastSeq = BEFORE_FIRST_SEQ;
+  for (;;) {
+    const batch = await db.outbox
+      .where('seq')
+      .above(lastSeq)
+      .limit(MAX_PUSH_MUTATIONS)
+      .toArray();
+    const last = batch.at(-1);
+    if (last === undefined) return { answered, problem: undefined };
+    const answer = await api.push(batch.map(({ intent }) => intent));
+    if (answer.kind !== 'ok') return { answered, problem: answer };
+    const pairs = pairResults(batch, answer.body.results);
+    if (pairs === undefined) return { answered, problem: UNREADABLE };
+    answered.push(...pairs);
+    lastSeq = last.seq;
+  }
+}
+
+/**
+ * Each entry with its result, in the batch's order, or undefined unless
+ * there's exactly one result for each entry: one too many is as unreadable
+ * as one too few.
+ */
+function pairResults(
+  batch: readonly OutboxEntry[],
+  results: readonly PushResult[],
+): AnsweredEntry[] | undefined {
+  if (results.length > batch.length) return undefined;
+  const pairs: AnsweredEntry[] = [];
+  for (const [index, entry] of batch.entries()) {
+    const result = results[index];
+    if (result === undefined) return undefined;
+    pairs.push({ entry, result });
+  }
+  return pairs;
+}
+
+/**
+ * Pulls from the stored cursor until a page that says no more are waiting
+ * has been stored, and settles with it. Answers the problem that ends the
+ * pull, if there is one; the pages stored before it stay.
+ */
+async function pullAndSettle(
+  db: GroceryDb,
+  api: SyncApi,
+  settlement: Settlement,
+): Promise<SyncProblem | undefined> {
+  for (;;) {
+    const since = (await readMeta(db, 'cursor')) ?? FIRST_CURSOR;
+    const answer = await api.pull(since);
+    if (answer.kind !== 'ok') return answer;
+    if (await storePage(db, since, answer.body, settlement)) return undefined;
+  }
+}
+
+/**
+ * Stores the page in one transaction: its rows as they came, its cursor and
+ * the screens' rows for its items, rebuilt with the unsent changes on top
+ * (SYNC-8), and with the last page, the push's answers. A page asked from a
+ * cursor that has moved since is dropped: another tab of the app shares the
+ * database, and a slower tab's older page would put its rows over newer
+ * ones and move the cursor back. Answers whether the pull is done.
+ */
+function storePage(
+  db: GroceryDb,
+  since: number,
+  page: PullAnswer,
+  settlement: Settlement,
+): Promise<boolean> {
+  return db.transaction(
+    'rw',
+    [db.meta, db.serverItems, db.outbox, db.rejected, db.items],
+    async () => {
+      const cursor = (await readMeta(db, 'cursor')) ?? FIRST_CURSOR;
+      if (cursor !== since) return false;
+      await db.serverItems.bulkPut(page.items);
+      await db.meta.put({ key: 'cursor', value: page.cursor });
+      await refreshItems(
+        db,
+        page.items.map(({ id }) => id),
+      );
+      if (page.hasMore) return false;
+      await settle(db, settlement);
+      return true;
+    },
+  );
+}
+
+/**
+ * Inside the last page's transaction: takes every answered entry out of the
+ * outbox, keeps each rejected one to show (SYNC-9), and rebuilds the screens'
+ * rows for their items, which the server's rows now hold. Only now, so that
+ * a change never leaves the screens before the pull brings its row. One
+ * reading of the clock dates each rejection and, when the push went through,
+ * lastSyncedAt.
+ */
+async function settle(
+  db: GroceryDb,
+  { answered, isPushed, now }: Settlement,
+): Promise<void> {
+  // As Date#toISOString writes it, with three fraction digits (sync.md, One
+  // spelling).
+  const settledAt = new Date(now()).toISOString();
+  await db.outbox.bulkDelete(answered.map(({ entry }) => entry.seq));
+  await db.rejected.bulkPut(
+    answered.flatMap(({ entry, result }) =>
+      result.status === 'rejected'
+        ? [
+            {
+              seq: entry.seq,
+              intent: entry.intent,
+              reason: result.reason,
+              rejectedAt: settledAt,
+            },
+          ]
+        : [],
+    ),
+  );
+  await refreshItems(db, [
+    ...new Set(answered.map(({ entry }) => entry.intent.itemId)),
+  ]);
+  if (isPushed) await db.meta.put({ key: 'lastSyncedAt', value: settledAt });
+}
+
+/** What a request's problem means for the sync (SYNC-9). */
+function outcomeOf(problem: SyncProblem): SyncOutcome {
+  switch (problem.kind) {
+    // A 4xx, or an answer only a newer server sends: nothing syncs until a
+    // restart or Try again, and the answer says why.
+    case 'refused':
+    case 'unreadable':
+      return { kind: 'stopped', why: problem };
+    case 'failed':
+    case 'no-answer':
+      return RETRY;
+  }
+}
