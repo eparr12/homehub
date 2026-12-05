@@ -684,7 +684,7 @@ Build the grocery UI per the Grocery list requirements in
 docs/project-overview.md and WEB-1 to WEB-11:
 - phone: items grouped by category, tap to check off (checked items move
   to the bottom), and a sheet to add or edit the name, category,
-  quantity and notes; rejected changes appear with retry and
+  quantity and notes; rejected changes appear with their reason and
   dismiss
 - wall: a grocery tile with the needed items and a simple add form (the
   quick-add grid comes in Phase 4)

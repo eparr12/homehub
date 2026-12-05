@@ -353,7 +353,12 @@ describe('useSyncStatus', () => {
     app.clock.advance(A_MINUTE_MS);
     const { result } = renderWithData(app, useSyncStatus);
     await waitFor(() => {
-      expect(result.current?.waiting).toBe(1);
+      expect(result.current).toEqual({
+        waiting: 1,
+        waitingSince: CLOCK_START,
+        lastSyncedAt: undefined,
+        stopped: undefined,
+      });
     });
 
     await app.syncOnce();
@@ -418,6 +423,23 @@ describe('useDevice', () => {
       });
     });
     expect(first).toBeUndefined();
+  });
+
+  it('knows the device name that its user gives before the first sync, while the short name is still unknown', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useDevice);
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+
+    await app.actions.setDeviceName(TEST_DEVICE_NAME);
+
+    await waitFor(() => {
+      expect(result.current).toEqual({
+        shortName: undefined,
+        deviceName: TEST_DEVICE_NAME,
+      });
+    });
   });
 });
 
