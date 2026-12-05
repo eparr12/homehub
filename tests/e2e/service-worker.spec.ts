@@ -50,10 +50,12 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
-  // Each test then navigates. WebKit logs a request that a navigation
-  // cancels before its answer as a JavaScript error, "… cannot load … due to
-  // access control checks.", which the guard reports as an uncaught error,
-  // and there the worker can be ready before the first sync is done. So the
+  // Each test then cuts the network or navigates, and a request still
+  // waiting for its answer would fail it: the browser logs the stream's
+  // request when the network fails it, and WebKit logs a request that a
+  // navigation cancels as a JavaScript error, "… cannot load … due to access
+  // control checks.", which the guard reports as an uncaught error. In
+  // WebKit the worker can be ready before the first sync is done, so the
   // page settles first: the first sync's pull opens the event stream, whose
   // opening asks for a second pull. An open stream ends quietly.
   await streamAnswered;
