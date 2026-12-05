@@ -133,8 +133,9 @@ jobs:
       # sure that nothing else gets tested. A build alone proves too little:
       # one with a runtime package in devDependencies passes check and e2e,
       # then exits as it starts. The server must first refuse a backups folder
-      # that it can't write to, such as one that Docker makes for root, and
-      # then start with a writable one.
+      # that it can't write to, such as one that Docker makes for root, then
+      # start with a writable one, and last stop cleanly while it holds an
+      # event stream, which nothing else runs main.ts's shutdown against.
       - name: Smoke test
         id: smoke
         run: |
@@ -159,6 +160,18 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8080/ | grep --quiet '<div id="root">'
           # The real server reads the Host from the header, unlike app.request() (SEC-3).
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header 'Host: attacker.example' http://127.0.0.1:8080/api/health)" = 421
+          # A deploy stops the server while every device holds an event
+          # stream, and Tailscale Serve keeps sending the devices' requests
+          # down the connections it has. So curl holds a stream and, once it
+          # ends, sends a request a second down the same connection, and the
+          # stop below must still end the server cleanly. The wait is for the
+          # stream's request line, which the server logs once it holds the
+          # stream; --count, for the reason above. A server that kept the
+          # stream open, or went on answering on its connection, reaches its
+          # own 8 s limit and exits with 1, which the last line refuses.
+          curl --silent --no-buffer --rate 1/s --header 'Tailscale-User-Login: ci@example.com' \
+            http://127.0.0.1:8080/api/events 'http://127.0.0.1:8080/api/health?[1-10]' > /dev/null &
+          timeout 10 bash -c 'until docker compose logs | grep --count "\"path\":\"/api/events\"" > /dev/null; do sleep 0.2; done'
           docker compose stop
           test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet)")" = 0
       # Only the smoke test leaves a container to read.

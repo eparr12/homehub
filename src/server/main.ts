@@ -1,4 +1,5 @@
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
+import { Server } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
@@ -7,10 +8,14 @@ import { createApp } from './app.ts';
 import { parseConfig } from './config.ts';
 import { openDatabase } from './db/connection.ts';
 import { MIGRATIONS_DIR, migrate } from './db/migrator.ts';
+import { createChangeNotifier } from './features/events/notifier.ts';
 import { SHELL_FILE } from './middleware/web-files.ts';
 
 // Docker sends SIGKILL 10 s after SIGTERM, so shutdown has to finish first (SRV-8).
 const SHUTDOWN_TIMEOUT_MS = 8_000;
+// How often shutdown closes the connections that have gone idle since it
+// began: often enough that a device's next request never finds one open.
+const IDLE_SWEEP_MS = 100;
 const DATABASE_FILE = 'homehub.db';
 const BACKUPS_FOLDER = 'backups';
 // Found from this file, as migrator.ts finds its migrations: dist/web beside
@@ -69,10 +74,21 @@ if (webDir === undefined) {
   log.info('no web build in dist/web, so the server answers /api alone');
 }
 
+// Here, not in the app, so that shutDown can end every event stream (ARCH-6).
+const notifier = createChangeNotifier();
+
 const server = serve(
   {
-    fetch: createApp({ db, log, clock, allowedUsers, devUser, webDir, version })
-      .fetch,
+    fetch: createApp({
+      db,
+      log,
+      clock,
+      allowedUsers,
+      devUser,
+      webDir,
+      version,
+      notifier,
+    }).fetch,
     hostname: config.value.host,
     port: config.value.port,
   },
@@ -87,7 +103,17 @@ function shutDown(signal: NodeJS.Signals): void {
     log.error({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'shutdown timed out');
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS).unref();
+  // Every device holds a stream, which never ends by itself, and close()
+  // below waits for every connection.
+  notifier.close();
+  // close() closes only the connections that are idle as it's called, and
+  // only then. Tailscale Serve keeps its connections and sends the devices'
+  // requests down them, so a connection whose stream has just ended would go
+  // on answering until the timeout. closeAllConnections() would also cut a
+  // push whose answer is on its way out.
+  const sweep = setInterval(closeIdleConnections, IDLE_SWEEP_MS);
   server.close((error) => {
+    clearInterval(sweep);
     // close() fails only when the server wasn't running, so either way no
     // request can still be using the database.
     if (error) {
@@ -99,6 +125,12 @@ function shutDown(signal: NodeJS.Signals): void {
     db.close();
     log.info('database closed');
   });
+}
+
+// serve() is typed to return an HTTP/2 server too, which has no such method;
+// with no server options, it's always node:http's.
+function closeIdleConnections(): void {
+  if (server instanceof Server) server.closeIdleConnections();
 }
 
 process.once('SIGTERM', shutDown);

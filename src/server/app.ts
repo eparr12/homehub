@@ -9,6 +9,8 @@ import { HEALTH_PATH, type HealthResponse } from '../shared/health.ts';
 import type { MeResponse } from '../shared/me.ts';
 import type { AllowedUsers } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
+import type { ChangeNotifier } from './features/events/notifier.ts';
+import { createEventsRoutes } from './features/events/routes.ts';
 import { createGroceryRepo } from './features/grocery/repo.ts';
 import { createGroceryRoutes } from './features/grocery/routes.ts';
 import { createGroceryService } from './features/grocery/service.ts';
@@ -41,6 +43,11 @@ export interface AppDependencies {
   readonly webDir?: string | undefined;
   /** What GET /api/health reports as the version: the image's commit, or dev. */
   readonly version: string;
+  /**
+   * Holds the event streams and tells them when a push has changed the list.
+   * main.ts makes it, so that its shutdown can end every stream.
+   */
+  readonly notifier: ChangeNotifier;
 }
 
 /** Builds the HomeHub Hono app; main.ts serves it and tests call app.request(). */
@@ -52,6 +59,7 @@ export function createApp({
   devUser,
   webDir,
   version,
+  notifier,
 }: AppDependencies) {
   // Once for the app, not per request: the repo prepares its statements as
   // it's made.
@@ -59,6 +67,7 @@ export function createApp({
     db,
     repo: createGroceryRepo(db),
     clock,
+    onChanged: notifier.notifyChanged,
   });
   const healthy: HealthResponse = { status: 'ok', database: 'ok', version };
   // A status report, not Problem Details: Docker's health check and the wall's
@@ -117,6 +126,7 @@ export function createApp({
       })
       // Chained, so that AppType has them for the typed client (SRV-1).
       .route('/api/grocery', createGroceryRoutes(groceryService))
+      .route('/api/events', createEventsRoutes(notifier))
       // Last, below every /api route, and open: the web app's files hold no
       // data until the app calls /api, which needs an identity.
       .use(webDir === undefined ? noWebFiles : webFiles(webDir))

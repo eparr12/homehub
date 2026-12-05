@@ -60,6 +60,11 @@ export interface GroceryServiceDependencies {
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
   readonly clock: () => Temporal.Instant;
+  /**
+   * Told the version of each push that changed an item, once the push has
+   * committed, so that every device pulls (SYNC-7).
+   */
+  readonly onChanged: (syncVersion: number) => void;
 }
 
 /** The grocery sync's rules (ARCH-5). */
@@ -71,8 +76,9 @@ export interface GroceryService {
   readonly pull: (since: number) => PullPage;
   /**
    * Applies a batch in order, in one transaction at one new version, and
-   * answers each mutation. The actor is the short name of whoever sent the
-   * batch, and null is an entry the intent schema couldn't read.
+   * answers each mutation, then tells onChanged the version if any item
+   * changed. The actor is the short name of whoever sent the batch, and null
+   * is an entry the intent schema couldn't read.
    */
   readonly push: (
     mutations: PushRequest['mutations'],
@@ -106,6 +112,7 @@ export function createGroceryService({
   db,
   repo,
   clock,
+  onChanged,
 }: GroceryServiceDependencies): GroceryService {
   return {
     pull: (since) => {
@@ -137,7 +144,7 @@ export function createGroceryService({
       // a throw rolls back the bump with every write and reaches the caller,
       // because a database error is never turned into a rejection (OBS-3).
       // The client retries the whole batch.
-      return db.transaction((): PushOutcome => {
+      const outcome = db.transaction((): PushOutcome => {
         // First, and in every push, even one that changes nothing, so every
         // row the batch stores carries the version that commits with it
         // (SYNC-5).
@@ -153,6 +160,12 @@ export function createGroceryService({
           changes: processed.filter(({ storedItem }) => storedItem).length,
         };
       })();
+      // Once the push has committed, so that a device that pulls at once
+      // finds its rows; once for the push, however many items it changed;
+      // and never for a push that changed none, such as a replay or a
+      // rejection, which leaves nothing to pull.
+      if (outcome.changes > 0) onChanged(outcome.syncVersion);
+      return outcome;
     },
   };
 }

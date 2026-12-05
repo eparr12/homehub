@@ -260,7 +260,7 @@ CI gates on every pull request; all must pass to merge:
 1. `npm ci`, then `npm run check` (typecheck, lint, format, unit tests with coverage).
 2. `npm run e2e`, with the Playwright report uploaded as an artifact when the run fails.
 3. `npm audit --audit-level=high`.
-4. The Docker image builds, starts as the host runs it, and answers (pushing to GHCR happens only on main).
+4. The Docker image builds, starts as the host runs it, answers, and stops cleanly with an event stream held (pushing to GHCR happens only on main).
 5. CodeQL default setup and secret scanning run alongside, from the repository's security settings.
 
 ## Code reviews

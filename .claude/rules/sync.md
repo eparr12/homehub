@@ -2,12 +2,13 @@
 paths:
   - "src/shared/grocery/**"
   - "src/server/features/grocery/**"
+  - "src/server/features/events/**"
   - "src/web/data/**"
 ---
 
 # Sync
 
-The sync rules, and what the sync code has taught us. Claude Code loads this file when it reads a file under one of the paths above: the grocery schemas and reducer, the server's grocery feature and the web app's data layer. The design lives in docs/project-overview.md, under Grocery sync design, and in ADR-0005 (docs/adr/0005-intent-outbox-sync-with-a-counter-version.md).
+The sync rules, and what the sync code has taught us. Claude Code loads this file when it reads a file under one of the paths above: the grocery schemas and reducer, the server's grocery feature and its event stream, and the web app's data layer. The design lives in docs/project-overview.md, under Grocery sync design, and in ADR-0005 (docs/adr/0005-intent-outbox-sync-with-a-counter-version.md).
 
 ## SYNC-1 to SYNC-11
 
