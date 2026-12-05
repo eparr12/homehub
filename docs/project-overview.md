@@ -115,7 +115,7 @@ The same server serves the web app: the production build that Vite writes to dis
 | Language | TypeScript 6.0, end to end | One language and one toolchain. Schemas and sync logic are shared, and erasable syntax lets Node run the server without a build step |
 | Front end | React 19.3, Vite 8, Tailwind CSS 4, Motion, React Router 8 | Smooth 120Hz animation on the wall; one app with a wall layout and a phone layout |
 | PWA | vite-plugin-pwa (Workbox) | Installs from the browser on iPhone and Android, loads offline and caches photos |
-| Offline storage | Dexie 4 (IndexedDB) | The single local source of truth on every client, including the wall |
+| Offline storage | Dexie 4 (IndexedDB), read through dexie-react-hooks' useLiveQuery | The single local source of truth on every client, including the wall |
 | Server | Node.js 26 LTS with Hono 4 | Node runs TypeScript directly and is supported until April 2029. Hono is small and built on web standards, with typed routes, validation, SSE and security middleware |
 | Contracts | Zod 4 schemas in src/shared and Hono's typed client | The client's types come from the server's routes, so the two can't drift, and there's no code generation |
 | Database | SQLite through better-sqlite3 13 | One file and no database server to run or upgrade. It's the fastest option for a single process, and its prebuilt binaries keep working across Node upgrades |
@@ -135,7 +135,7 @@ Version notes, checked November 23, 2026:
 - TypeScript 6.0 is the last JavaScript-based compiler. TypeScript 7.0, the native compiler released in July 2026, ships no API yet, so typescript-eslint can't run on it. Switch once typescript-eslint supports TypeScript 7.1, which is in beta.
 - node:sqlite is still a release candidate in Node 26, so better-sqlite3 stays until it's stable. Drizzle ORM 1.0 is also still a release candidate; plain SQL keeps the dependency list short.
 - Watchtower, the usual container auto-updater, was archived in December 2025, so the host pulls new images with a scheduled `docker compose pull`.
-- Current majors on npm: React 19.3, React Router 8 (react-router-dom is gone; import from react-router), Vite 8, Vitest 5, vite-plugin-pwa 2, Motion 14, react-error-boundary 6, Tailwind CSS 4, Hono 4, Zod 4, Dexie 4 and better-sqlite3 13. Dependabot keeps the minor versions current.
+- Current majors on npm: React 19.3, React Router 8 (react-router-dom is gone; import from react-router), Vite 8, Vitest 5, vite-plugin-pwa 2, Motion 14, react-error-boundary 6, Tailwind CSS 4, Hono 4, Zod 4, Dexie 4, dexie-react-hooks 4, uuid 14 and better-sqlite3 13. Dependabot keeps the minor versions current.
 
 ## Access: private by design
 
@@ -170,6 +170,7 @@ Every client writes to a local database first and syncs through an outbox, so th
 - Every ID and instant has one spelling, so equal strings mean the same thing: an ID is a UUIDv7 in lowercase, and an instant is UTC with exactly three fraction digits, such as 2026-11-28T16:10:00.000Z, as Date#toISOString writes it. At that fixed width, instants sort by time as plain strings.
 - Changes are recorded as intents, not overwrites: AddItem, MarkPurchased, NeedAgain, SetQuantity, EditNotes, DeleteItem. Each carries a mutationId, the itemId, occurredAt and the device it came from; AddItem adds the name, category, quantity and notes, SetQuantity the quantity and EditNotes the notes. No intent says who made it: the reducer takes that from its caller, and the server passes the short name from the request's identity (SEC-3).
 - One reducer in src/shared defines what each intent does. The client uses it to apply changes locally, and the server uses the same function, so the two can't disagree.
+- The data layer starts with the app, whichever screen is open. main.tsx calls startAppData, in src/web/data/app-data.ts, once for the page: it opens the database, makes the actions, starts the sync manager, which syncs at once, and asks the browser to keep the device's storage, where unsent changes wait. It doesn't wait for the browser's answer, or keep it: a browser that says no still keeps the storage until space runs short, and the next start asks again. So every device asks the server who its user is on its first sync and pulls every 30 s while the app is visible, and on a phone the offline badge follows the sync's requests.
 - The sync manager, src/web/data/sync-manager.ts, decides when a sync runs: one at a time, and only while the page is visible. A sync runs 250 ms after the first local change that asks for one, so a burst of taps goes out in one push; at once when the app starts, on the online event and when the page becomes visible; 30 s after each sync that went through, as a heartbeat; and, from step 2.5, when a "pull now" event arrives. Whatever asks while a sync runs gets one more, at once, after a sync that went through. A hidden page doesn't sync: it can't have new taps, and a phone stops a hidden page's timers anyway. iOS Safari has no Background Sync API, so syncing only happens with the app open.
 - Each sync request, in src/web/data/sync-api.ts, has 15 s to answer in full: three times the 5 s that the server can hold a push while its database is busy (DATA-5's busy_timeout), so the client never gives up on a push the server is still holding, and a request through a tailnet whose host is off fails in seconds instead of minutes. A 5xx, no answer and a request that ran out of time are retried with backoff for as long as it takes, after waits of 1, 2, 4, 8 and 16 s and then every 30 s, the heartbeat's interval, so a phone that walks out of a dead zone never waits longer for its changes to go out than it would with nothing wrong. A sync that went through, the online event and the page becoming visible start the waits over from 1 s, because Tailscale reconnects a few seconds after the network does. A local change doesn't jump a wait, so a server that's down gets one request for each wait, not one for each tap.
 - A 4xx stops the sync on that device (SYNC-9), and so does a 200 that this version can't read, which only a newer server sends. Every unsent change stays in the outbox, and nothing syncs until a restart or Try again, which step 2.6's screens show. Try again clears the stop, starts the waits over and syncs at once. Setting the batch aside instead could empty a whole outbox into the rejected list for a bug of the app's own, and for an answer the app can't read, what helps is a reload.
@@ -186,6 +187,7 @@ Every client writes to a local database first and syncs through an outbox, so th
 - A refusal is answered with the reducer's reason and writes nothing: on a device it's a preview of the server's answer, enough to turn a tap down.
 - A change the list already shows queues nothing and counts as done, as it does on the server, so two taps on one check-off, even at once, send one mutation. Any other change writes its entry and the screens' row in one transaction, and the sync is told only once it has committed.
 - Until the device has its short name, which its first sync brings, and its device name, which it asks for once on first use, every item action answers not-set-up and changes nothing.
+- The screens read the device's data only through four live-query hooks in src/web/data (WEB-4), each undefined until its first read, so a screen can tell loading from empty, and each updated whenever what it reads changes: useGroceryItems, the screens' rows in ID order; useRejectedChanges, the refused changes in the order they were made; useSyncStatus, how many changes wait and since when, when the last sync went through and why the sync has stopped, if it has; and useDevice, the short name and the device name, each undefined until it's known. They decide nothing about how the list is shown: sorting, grouping, and listing a category this version doesn't know under Other are the screens'.
 - A pulled row is read loosely and kept whole. A phone keeps its version of the app until Reload is tapped, so after every deploy it meets a newer server's rows, and the shared item schema would refuse a new category on every pull and drop a new field, which the phone could never get back once its cursor had moved on. So a device checks each field's type alone, with no limit, pattern, trim or coercion, keeps a field it doesn't know, and refuses only a row it can't use at all, such as one with a third status.
 - A rejected change, such as checking off an item someone deleted, leaves the outbox and shows in the UI.
 - The wall uses the same outbox, so items added while the server is unreachable aren't lost.
@@ -378,7 +380,7 @@ homehub/
 │   │   └── features/          # grocery, shopping, photos, themes, status
 │   └── web/                   # React PWA (Vite root, its own tsconfig.json)
 │       ├── app/               # router, wall and phone layouts, error boundaries, app updates
-│       ├── data/              # Dexie database, the actions, the outbox's replay, the sync with its requests and manager, the tests' stand-in server, API client, live-query hooks, now()
+│       ├── data/              # Dexie database, the actions, the outbox's replay, the sync with its requests and manager, startAppData, which starts them with the app, the tests' stand-in server, API client, live-query hooks, now()
 │       ├── features/          # grocery, photos, themes, shopping, status
 │       ├── components/
 │       ├── public/            # icon.svg and the PWA icons that npm run icons makes from it
@@ -415,7 +417,7 @@ Claude Code writes the code, tests and config, and takes each change from branch
 
 ## Decision records
 
-ADR-0001 to ADR-0006 are written, in docs/adr, and ADR-0007 and ADR-0008 are still to come. Each one records the alternatives considered:
+ADR-0001 to ADR-0007 are written, in docs/adr, and ADR-0008 and ADR-0009 are still to come. Each one records the alternatives considered:
 
 1. ADR-0001: Record architecture decisions.
 2. ADR-0002: One TypeScript stack on Node 26, replacing .NET, Aspire, PostgreSQL and Azure.
@@ -423,8 +425,9 @@ ADR-0001 to ADR-0006 are written, in docs/adr, and ADR-0007 and ADR-0008 are sti
 4. ADR-0004: Tailscale-only access with identity headers, over public hosting and OIDC sign-in.
 5. ADR-0005: Intent outbox sync with a counter version.
 6. ADR-0006: Pull-based deployment from GHCR, with no self-hosted runner.
-7. ADR-0007: Server-side theme engine with Temporal in HOME_TZ.
-8. ADR-0008: A polled photo inbox, over file-system watchers.
+7. ADR-0007: How a device keeps and syncs the list: the server's rows apart from the screens', settled with a finished pull.
+8. ADR-0008: Server-side theme engine with Temporal in HOME_TZ.
+9. ADR-0009: A polled photo inbox, over file-system watchers.
 
 ## Roadmap
 
