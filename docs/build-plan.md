@@ -651,20 +651,14 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 
 **Why:** the wall shows a phone's changes within seconds, while data still travels through the one tested path (SYNC-7).
 
-**Prompt:**
+**Built:** in two parts, one pull request each:
 
-```text
-Add GET /api/events with Hono's streamSSE: after any commit that changed
-rows, send every client a `changed` event carrying only the latest
-version, and send a comment heartbeat every 25 s. Clean up on abort and
-on shutdown (SRV-8). In the sync manager, open an EventSource and call
-syncSoon() on each event and after each reconnect. Test the notifier with
-app.request() and the client with a fake EventSource.
-```
+1. **The stream (#37):** GET /api/events, which holds each device's stream until the device leaves or the server shuts down, and writes a `changed` event carrying only the version once a push that changed an item has committed, and a comment heartbeat every 25 s.
+2. **The app's stream (#38):** sync-events.ts, beside the manager, which doesn't change: each sync that goes through opens a stream when none is open, at most once in 5 s, and nothing else opens one; the opening and each `changed` event ask for a sync, any error closes the stream for good, and a hidden page holds none. An end-to-end test pushes a change as another device and finds it on an open page.
 
 **Check:** events carry no row data, and the stream closes on shutdown so the container stops quickly.
 
-**Done when:** checking an item off on a phone updates the wall within a few seconds.
+**Done when:** an end-to-end test shows a change from another device on an open page within seconds.
 
 **Learn:**
 
@@ -700,7 +694,7 @@ docs/project-overview.md and WEB-1 to WEB-11:
 
 **Check:** touch targets meet WEB-7, no component calls fetch, and every state is handled (WEB-9).
 
-**Done when:** you can add an item on the wall and check it off on a phone.
+**Done when:** you can add an item on the wall and check it off on a phone, and each change shows on the other device within a few seconds, with no reload.
 
 **Learn:**
 
