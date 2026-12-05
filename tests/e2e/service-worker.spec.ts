@@ -20,6 +20,11 @@ const SYNC_URL = `${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}(?:me|grocery/sy
 const SYNC_UNREACHABLE = new RegExp(
   `^console error at ${SYNC_URL}: Failed to load resource: `,
 );
+const SYNC_REQUEST = new RegExp(`^${SYNC_URL}$`);
+const EVENTS_PATH = '/api/events';
+const PULL_PATH = '/api/grocery/sync/pull';
+// The first sync's pull, and the one that the event stream's opening asks for.
+const PULLS_AS_THE_PAGE_SETTLES = 2;
 // WebKit shows a JSON response in a <pre> of its own with a style attribute,
 // which the server's Content Security Policy blocks. Chromium's JSON view
 // has none. Neither problem comes from the app.
@@ -31,12 +36,30 @@ const WEBKIT_JSON_VIEW_PROBLEMS = [
 ];
 
 test.beforeEach(async ({ page }) => {
+  const streamAnswered = page.waitForResponse(
+    (response) => pathOf(response.url()) === EVENTS_PATH,
+  );
+  let finishedPulls = 0;
+  page.on('requestfinished', (request) => {
+    if (pathOf(request.url()) === PULL_PATH) finishedPulls += 1;
+  });
+
   // One visit installs the worker, which precaches the app shell. It doesn't
   // claim this first page, so the next navigation is the first it answers.
   await page.goto('/');
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
+  // Each test then navigates. WebKit logs a request that a navigation
+  // cancels before its answer as a JavaScript error, "… cannot load … due to
+  // access control checks.", which the guard reports as an uncaught error,
+  // and there the worker can be ready before the first sync is done. So the
+  // page settles first: the first sync's pull opens the event stream, whose
+  // opening asks for a second pull. An open stream ends quietly.
+  await streamAnswered;
+  await expect
+    .poll(() => finishedPulls)
+    .toBeGreaterThanOrEqual(PULLS_AS_THE_PAGE_SETTLES);
 });
 
 test('serves a reload from the worker, with the security policy', async ({
@@ -87,9 +110,16 @@ test('loads the app offline after one visit', async ({
     notFromWorker.push(response.url());
   });
 
+  // The reloaded page's sync fails at once. Going to /wall while its request
+  // still waits would cancel it, which WebKit logs as the beforeEach says.
+  const syncFailed = page.waitForEvent('requestfailed', (request) =>
+    SYNC_REQUEST.test(request.url()),
+  );
+
   await context.setOffline(true);
   await page.reload();
   await expect(views(page)).toBeVisible();
+  await syncFailed;
   await page.goto('/wall');
 
   await expect(
@@ -100,10 +130,15 @@ test('loads the app offline after one visit', async ({
 
 /** Whether only the server answers the URL's path, as it does /api/grocery/sync/pull. */
 function isServerPath(url: string): boolean {
-  const { pathname } = new URL(url);
+  const path = pathOf(url);
   return SERVER_PATH_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );
+}
+
+/** A URL's path, without its query. */
+function pathOf(url: string): string {
+  return new URL(url).pathname;
 }
 
 /** A navigation's response, which only about:blank or a hash change lacks. */

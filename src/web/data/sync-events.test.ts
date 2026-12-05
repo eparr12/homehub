@@ -69,8 +69,9 @@ function createTestEvents({ isStarted = true } = {}) {
     /** The stream that opened nth, counting from 1. */
     stream: (n: number): FakeEventStream => {
       const stream = streams[n - 1];
-      if (stream === undefined)
+      if (stream === undefined) {
         throw new Error(`Stream ${String(n)} never opened`);
+      }
       return stream;
     },
     /** How many syncs the events have asked for. */
