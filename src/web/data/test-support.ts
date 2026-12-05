@@ -4,6 +4,7 @@ import { createGroceryDb, type GroceryDb, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { Now } from './now.ts';
 import { replayOutbox } from './replay.ts';
+import type { EventStream } from './sync-events.ts';
 
 /** The short name that setUpDevice gives the device. */
 export const TEST_SHORT_NAME = 'alex';
@@ -80,6 +81,46 @@ export function createTestIds(): () => string {
     made += 1;
     return testId(made);
   };
+}
+
+/** A stand-in for a browser's EventSource, which its test drives by hand. */
+export interface FakeEventStream extends EventStream {
+  /**
+   * Dispatches 'open', 'error' or a named event, such as 'changed', to the
+   * stream's listeners, and nothing once it's closed, as a browser's does.
+   */
+  readonly emit: (type: string) => void;
+  readonly isClosed: () => boolean;
+}
+
+/** What a test passes as openStream, and every stream it opened, the newest last. */
+export interface FakeEventStreams {
+  readonly openStream: () => FakeEventStream;
+  readonly streams: readonly FakeEventStream[];
+}
+
+/** Creates a maker of fake event streams that keeps each one it makes. */
+export function createFakeEventStreams(): FakeEventStreams {
+  const streams: FakeEventStream[] = [];
+  const openStream = (): FakeEventStream => {
+    const listeners = new EventTarget();
+    let isClosed = false;
+    const stream: FakeEventStream = {
+      addEventListener: (type, listener) => {
+        listeners.addEventListener(type, listener);
+      },
+      close: () => {
+        isClosed = true;
+      },
+      emit: (type) => {
+        if (!isClosed) listeners.dispatchEvent(new Event(type));
+      },
+      isClosed: () => isClosed,
+    };
+    streams.push(stream);
+    return stream;
+  };
+  return { openStream, streams };
 }
 
 /**

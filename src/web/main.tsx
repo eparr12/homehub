@@ -15,6 +15,7 @@ import {
   createConnectivity,
 } from './data/connectivity.ts';
 import { now } from './data/now.ts';
+import { EVENTS_PATH } from './data/sync-events.ts';
 import './styles/index.css';
 
 const rootElement = document.getElementById('root');
@@ -30,6 +31,8 @@ const appData = startAppData({
   page: window,
   storage: navigator.storage,
   apiClient,
+  // The one request that doesn't go through the typed client (SRV-3).
+  openEventStream: () => new EventSource(EVENTS_PATH),
   now,
   newId: v7,
   logError: console.error,

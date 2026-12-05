@@ -1,4 +1,5 @@
 import type { Page, Response } from '@playwright/test';
+import { SERVER_PATH_PREFIXES } from '../../src/shared/server-paths.ts';
 import { expect, test } from './fixtures.ts';
 import { TEST_SERVER_ORIGIN } from './test-server.ts';
 
@@ -77,10 +78,13 @@ test('loads the app offline after one visit', async ({
   // that the precache holds the app shell (WEB-12). Checked in Chromium
   // only: WebKit answers the next page's script and stylesheet from its
   // memory cache without asking the worker, and says so, while a precache
-  // miss there fails the load, which the guard reports.
+  // miss there fails the load, which the guard reports. The server's own
+  // paths are left out: the worker never answers them, and a pull that
+  // another test's push asked for can be answered before the network goes.
   const notFromWorker: string[] = [];
   page.on('response', (response) => {
-    if (!response.fromServiceWorker()) notFromWorker.push(response.url());
+    if (response.fromServiceWorker() || isServerPath(response.url())) return;
+    notFromWorker.push(response.url());
   });
 
   await context.setOffline(true);
@@ -93,6 +97,14 @@ test('loads the app offline after one visit', async ({
   ).toContainText(["Can't reach the server", 'Offline']);
   if (browserName === 'chromium') expect(notFromWorker).toEqual([]);
 });
+
+/** Whether only the server answers the URL's path, as it does /api/grocery/sync/pull. */
+function isServerPath(url: string): boolean {
+  const { pathname } = new URL(url);
+  return SERVER_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
 
 /** A navigation's response, which only about:blank or a hash change lacks. */
 function answered(response: Response | null): Response {
