@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEALTH_PATH, healthResponseSchema } from '../shared/health.ts';
 import { createApp } from './app.ts';
+import { createChangeNotifier } from './features/events/notifier.ts';
 import {
   ALEX_HEADERS,
   ALLOWED_USERS,
@@ -24,6 +25,7 @@ describe('GET /api/health', () => {
       clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      notifier: createChangeNotifier(),
     });
 
     const response = await app.request('/api/health');
@@ -44,6 +46,7 @@ describe('GET /api/health', () => {
       clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      notifier: createChangeNotifier(),
     });
     db.close();
 
@@ -68,6 +71,7 @@ describe('GET /api/health', () => {
       clock: () => TEST_INSTANT,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      notifier: createChangeNotifier(),
     });
     db.close();
 
@@ -139,6 +143,7 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/me 401');
     expect(answers).toContain('POST /api/grocery/sync/push 401');
     expect(answers).toContain('GET /api/grocery/sync/pull 401');
+    expect(answers).toContain('GET /api/events 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );

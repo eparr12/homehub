@@ -8,6 +8,7 @@ import { type AppDependencies, createApp } from './app.ts';
 import type { AllowedUsers } from './config.ts';
 import { openDatabase } from './db/connection.ts';
 import { MIGRATIONS_DIR, migrate } from './db/migrator.ts';
+import { createChangeNotifier } from './features/events/notifier.ts';
 
 /** The users that route tests allow, as parseConfig builds them from ALLOWED_USERS. */
 export const ALLOWED_USERS: AllowedUsers = new Map([
@@ -73,12 +74,18 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
 
 /**
  * Builds the app on a migrated in-memory database, with a clock that reads
- * TEST_INSTANT, allowing ALLOWED_USERS and reporting TEST_VERSION, with
- * whatever dependencies the test overrides.
+ * TEST_INSTANT, allowing ALLOWED_USERS, reporting TEST_VERSION and with a
+ * notifier of its own, with whatever dependencies the test overrides. The
+ * notifier, the test's or its own, closes when the test finishes, so that no
+ * test leaves a stream held or a heartbeat running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
 ): Promise<ReturnType<typeof createApp>> {
+  const notifier = overrides.notifier ?? createChangeNotifier();
+  onTestFinished(() => {
+    notifier.close();
+  });
   return createApp({
     db: await openMigratedDatabase(),
     log: captureLogs().log,
@@ -86,6 +93,7 @@ export async function createTestApp(
     allowedUsers: ALLOWED_USERS,
     version: TEST_VERSION,
     ...overrides,
+    notifier,
   });
 }
 
@@ -102,8 +110,11 @@ export async function readProblem(response: Response): Promise<unknown> {
 export function captureLogs(level: Level = 'info'): {
   readonly log: Logger;
   readonly lines: readonly unknown[];
+  /** The same lines as pino wrote them, where a field written twice shows. */
+  readonly texts: readonly string[];
 } {
   const lines: unknown[] = [];
+  const texts: string[] = [];
   const log = pino(
     {
       level,
@@ -113,9 +124,10 @@ export function captureLogs(level: Level = 'info'): {
     },
     {
       write: (line: string) => {
+        texts.push(line);
         lines.push(JSON.parse(line));
       },
     },
   );
-  return { log, lines };
+  return { log, lines, texts };
 }

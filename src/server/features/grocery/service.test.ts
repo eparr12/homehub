@@ -324,6 +324,12 @@ interface PageSummary {
   readonly hasMore: boolean;
 }
 
+/** A version the service told onChanged, and whether a transaction was open. */
+interface Notice {
+  readonly syncVersion: number;
+  readonly inTransaction: boolean;
+}
+
 /** A UUIDv7 that sorts by `n`, so a test can spell out an order by ID. */
 function itemId(n: number): string {
   return `019ad3c2-5e10-7a3b-8c4d-${n.toString(16).padStart(12, '0')}`;
@@ -361,13 +367,24 @@ async function openService(): Promise<{
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
   readonly service: GroceryService;
+  readonly notices: readonly Notice[];
 }> {
   const db = await openMigratedDatabase();
   const repo = createGroceryRepo(db);
+  const notices: Notice[] = [];
+  const onChanged = (syncVersion: number): void => {
+    notices.push({ syncVersion, inTransaction: db.inTransaction });
+  };
   return {
     db,
     repo,
-    service: createGroceryService({ db, repo, clock: () => PUSHED_AT }),
+    service: createGroceryService({
+      db,
+      repo,
+      clock: () => PUSHED_AT,
+      onChanged,
+    }),
+    notices,
   };
 }
 
@@ -1007,7 +1024,12 @@ describe('push', () => {
         PUSHED_AT_MS + readings.length - 1,
       );
     };
-    const service = createGroceryService({ db, repo, clock });
+    const service = createGroceryService({
+      db,
+      repo,
+      clock,
+      onChanged: () => undefined,
+    });
 
     service.push([ADD_MILK, ADD_EGGS, MARK_EGGS], ACTOR);
 
@@ -1184,6 +1206,73 @@ describe('push, when SQLite refuses a write part-way', () => {
         { syncVersion: 2, item: BREAD },
       ],
     });
+  });
+});
+
+// The service, not the route, tells the devices: "after a commit that
+// changed rows" is a rule about the transaction (ARCH-5).
+describe('push, telling onChanged', () => {
+  // The earlier push takes version 1 and changes nothing, so the version told
+  // differs from the first one and from the count of changes.
+  it('tells it once, with no transaction open, for a batch of three changes, at the version their rows carry', async () => {
+    const { repo, service, notices } = await openService();
+    service.push([MARK_UNKNOWN], ACTOR);
+
+    service.push([ADD_MILK, ADD_EGGS, MARK_EGGS], ACTOR);
+
+    expect({
+      notices,
+      versions: storedItems(repo).map(({ syncVersion }) => syncVersion),
+    }).toEqual({
+      notices: [{ syncVersion: 2, inTransaction: false }],
+      versions: [2, 2],
+    });
+  });
+
+  it('tells it once for a change that comes with a replay, a rejection and an unreadable entry', async () => {
+    const { service, notices } = await openService();
+    service.push([ADD_MILK], ACTOR);
+
+    service.push([ADD_MILK, MARK_UNKNOWN, null, ADD_EGGS], ACTOR);
+
+    expect(notices).toEqual([
+      { syncVersion: 1, inTransaction: false },
+      { syncVersion: 2, inTransaction: false },
+    ]);
+  });
+
+  // Each takes a version and leaves nothing to pull (SYNC-7). The earlier
+  // push changes an item, so it's told, at version 1.
+  it.each([
+    {
+      what: 'a replayed batch',
+      earlier: [ADD_MILK, ADD_EGGS],
+      batch: [ADD_MILK, ADD_EGGS],
+    },
+    { what: 'a rejected mutation', earlier: [ADD_MILK], batch: [MARK_UNKNOWN] },
+    { what: 'an unreadable entry', earlier: [ADD_MILK], batch: [null] },
+    {
+      what: 'a change the list already shows',
+      earlier: [ADD_EGGS, MARK_EGGS],
+      batch: [MARK_EGGS_AGAIN],
+    },
+  ])('tells it nothing for $what', async ({ earlier, batch }) => {
+    const { service, notices } = await openService();
+    service.push(earlier, ACTOR);
+
+    service.push(batch, ACTOR);
+
+    expect(notices).toEqual([{ syncVersion: 1, inTransaction: false }]);
+  });
+
+  it('tells it nothing for a batch that SQLite refuses part-way', async () => {
+    const { db, service, notices } = await openService();
+    refuseToRecord(db, ADD_EGGS.mutationId);
+
+    expect(() => service.push([ADD_MILK, ADD_EGGS, ADD_BREAD], ACTOR)).toThrow(
+      REFUSAL,
+    );
+    expect(notices).toEqual([]);
   });
 });
 

@@ -16,10 +16,12 @@ import {
   readProblem,
   TEST_INSTANT,
 } from '../../test-support.ts';
+import { createChangeNotifier } from '../events/notifier.ts';
 import { createGroceryRepo } from './repo.ts';
 
 const PUSH_PATH = '/api/grocery/sync/push';
 const PULL_PATH = '/api/grocery/sync/pull';
+const EVENTS_PATH = '/api/events';
 
 // Each 400's one fixed sentence, which echoes nothing from the request.
 const NOT_A_BATCH =
@@ -651,6 +653,40 @@ describe('POST /api/grocery/sync/push, in the log', () => {
         batchText.filter((text) => JSON.stringify(line).includes(text)),
       ),
     }).toEqual({ lines: 3, logged: [] });
+  });
+});
+
+// The stream ends when the test closes the notifier, so its text is
+// everything it was written, after its opening comment.
+describe('POST /api/grocery/sync/push, with an event stream open', () => {
+  it('tells the stream of each push that changed the list, once, at its version', async () => {
+    const notifier = createChangeNotifier();
+    const app = await createTestApp({ notifier });
+    const stream = await app.request(EVENTS_PATH, { headers: ALEX_HEADERS });
+
+    await push(app, { mutations: [MARK_UNKNOWN] });
+    await push(app, { mutations: [ADD_MILK, ADD_EGGS, SET_EGGS_QUANTITY] });
+    await push(app, { mutations: [MARK_MILK] });
+    notifier.close();
+
+    expect(await stream.text()).toBe(
+      ': open\n\nevent: changed\ndata: 2\n\nevent: changed\ndata: 3\n\n',
+    );
+  });
+
+  it('tells the stream nothing of a replay between two changes', async () => {
+    const notifier = createChangeNotifier();
+    const app = await createTestApp({ notifier });
+    const stream = await app.request(EVENTS_PATH, { headers: ALEX_HEADERS });
+
+    await push(app, { mutations: [ADD_MILK] });
+    await push(app, { mutations: [ADD_MILK] });
+    await push(app, { mutations: [MARK_MILK] });
+    notifier.close();
+
+    expect(await stream.text()).toBe(
+      ': open\n\nevent: changed\ndata: 1\n\nevent: changed\ndata: 3\n\n',
+    );
   });
 });
 
