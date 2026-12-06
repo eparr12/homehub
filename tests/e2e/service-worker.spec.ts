@@ -12,11 +12,12 @@ const HEALTH_URL = RegExp.escape(`${TEST_SERVER_ORIGIN}/api/health`);
 const HEALTH_UNREACHABLE = new RegExp(
   `^console error at ${HEALTH_URL}: Failed to load resource: `,
 );
-// So does the sync that each page starts as it loads: its pull, or /api/me
-// when the first visit's sync hadn't learned who the user is before the
-// network went. The browser logs each failed request, so the test fails if
+// So does the sync that each page starts as it loads, at its pull. The
+// beforeEach waits for the first visit's sync, which keeps who the user is,
+// so a later sync never asks /api/me, and with nothing in the outbox it
+// pushes nothing. The browser logs each failed request, so the test fails if
 // the built app doesn't start the sync.
-const SYNC_URL = `${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}(?:me|grocery/sync/pull\\?since=\\d+)`;
+const SYNC_URL = `${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/grocery/sync/pull?since=`)}\\d+`;
 const SYNC_UNREACHABLE = new RegExp(
   `^console error at ${SYNC_URL}: Failed to load resource: `,
 );
