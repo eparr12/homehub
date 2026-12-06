@@ -48,6 +48,8 @@ export interface AppData {
   readonly db: GroceryDb;
   readonly actions: GroceryActions;
   readonly sync: SyncManager;
+  /** The clock startAppData was given, which the screens read through useNow (TS-8). */
+  readonly now: Now;
 }
 
 const SYNC_FAILED = 'sync failed';
@@ -102,7 +104,7 @@ export function startAppData({
   askToKeepStorage(storage, logWarning);
   events.start();
   sync.start();
-  return { db, actions, sync };
+  return { db, actions, sync, now };
 }
 
 /**
