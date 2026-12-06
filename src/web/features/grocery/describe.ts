@@ -1,0 +1,143 @@
+import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import { INVALID_MUTATION_REASON } from '../../../shared/grocery/sync.ts';
+import type { GroceryActionReason } from '../../data/grocery-actions.ts';
+import type { RejectedChange } from '../../data/grocery-db.ts';
+import type { SyncStopReason } from '../../data/sync-manager.ts';
+import type { SyncStatus } from '../../data/use-sync-status.ts';
+
+const A_MINUTE_MS = 60_000;
+const MINUTES_IN_AN_HOUR = 60;
+const HOURS_IN_A_DAY = 24;
+const HTTP_UNAUTHORIZED = 401;
+
+/** What describeSync reads of useSyncStatus's answer. */
+type SyncTimes = Pick<SyncStatus, 'waiting' | 'waitingSince' | 'lastSyncedAt'>;
+
+/**
+ * How long ago an instant was, in a quiet line read at a glance, so it's
+ * coarse: just now under a minute, then whole minutes, hours or days. An
+ * instant later than nowMs, as a clock set back can leave, is just now.
+ */
+export function describeAge(nowMs: number, instant: string): string {
+  const time = Date.parse(instant);
+  if (Number.isNaN(time)) return "at a time this version can't read";
+  const minutes = Math.floor((nowMs - time) / A_MINUTE_MS);
+  if (minutes < 1) return 'just now';
+  if (minutes < MINUTES_IN_AN_HOUR) return `${String(minutes)} min ago`;
+  const hours = Math.floor(minutes / MINUTES_IN_AN_HOUR);
+  if (hours < HOURS_IN_A_DAY) return `${String(hours)} h ago`;
+  const days = Math.floor(hours / HOURS_IN_A_DAY);
+  return days === 1 ? '1 day ago' : `${String(days)} days ago`;
+}
+
+/**
+ * Where the sync stands, in the quiet line beside the list: when it last went
+ * through, or that it never has, offline or not, and then how many changes
+ * wait to go out and how old the oldest is.
+ */
+export function describeSync(
+  status: SyncTimes,
+  isOffline: boolean,
+  nowMs: number,
+): string {
+  const lastSync = describeLastSync(status.lastSyncedAt, isOffline, nowMs);
+  // The oldest waiting change's time, there exactly when a change waits.
+  if (status.waitingSince === undefined) return lastSync;
+  const age = describeAge(nowMs, status.waitingSince);
+  const waiting =
+    status.waiting === 1
+      ? `1 change waiting to go out, made ${age}.`
+      : `${String(status.waiting)} changes waiting to go out, the oldest made ${age}.`;
+  return `${lastSync} ${waiting}`;
+}
+
+function describeLastSync(
+  lastSyncedAt: string | undefined,
+  isOffline: boolean,
+  nowMs: number,
+): string {
+  if (lastSyncedAt === undefined) {
+    return isOffline ? 'Offline, never synced.' : 'Not synced yet.';
+  }
+  const age = describeAge(nowMs, lastSyncedAt);
+  return isOffline ? `Offline, last synced ${age}.` : `Synced ${age}.`;
+}
+
+/** Why the sync has stopped, which the screens show beside Try again. */
+export function describeStop(stop: SyncStopReason): string {
+  if (stop.kind === 'unreadable') {
+    return "Sync has stopped: the server sent an answer this version can't read. Reload the app to get the new version.";
+  }
+  if (stop.status === HTTP_UNAUTHORIZED) {
+    return "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
+  }
+  return `Sync has stopped: the server refused a request (${String(stop.status)}).`;
+}
+
+/**
+ * What a change the server refused tried, and why it didn't go through.
+ * itemName is the item's name on the server's row, a deleted item's too, or
+ * undefined while the device has no such row; an AddItem carries its own.
+ */
+export function describeRejected(
+  change: Pick<RejectedChange, 'intent' | 'reason'>,
+  itemName: string | undefined,
+): string {
+  const tried = describeAttempt(change.intent, itemName ?? 'an item');
+  return `${tried} didn't go through: ${describeReason(change.reason)}.`;
+}
+
+function describeAttempt(intent: GroceryIntent, itemName: string): string {
+  switch (intent.intent) {
+    case 'AddItem':
+      return `Adding ${intent.name}`;
+    case 'MarkPurchased':
+      return `Checking off ${itemName}`;
+    case 'NeedAgain':
+      return `Putting ${itemName} back on the list`;
+    case 'SetQuantity':
+      return `Changing the quantity of ${itemName} to ${String(intent.quantity)}`;
+    case 'EditNotes':
+      return `Changing the notes of ${itemName}`;
+    case 'DeleteItem':
+      return `Removing ${itemName}`;
+    default:
+      // A newer app's intent, which a rollback can leave in the outbox: the
+      // outbox's type can't tell.
+      return 'A change';
+  }
+}
+
+// The reason is text, because a newer server may give one this version
+// doesn't know, which the sentence keeps as it came.
+function describeReason(reason: string): string {
+  switch (reason) {
+    case 'item-deleted':
+      return 'it had been removed on another device';
+    case 'item-not-found':
+      return 'the server has no such item';
+    case 'item-exists':
+      return "it's already on the list";
+    case INVALID_MUTATION_REASON:
+      return "the server couldn't read the change";
+    default:
+      return `the server refused it (${reason})`;
+  }
+}
+
+/** Why an action turned a change down, having written nothing. */
+export function describeRefusal(reason: GroceryActionReason): string {
+  // No default: a reason added to the union fails the typecheck until it has
+  // a sentence (TS2366).
+  switch (reason) {
+    case 'item-deleted':
+    case 'item-not-found':
+      return 'That item is no longer on the list.';
+    case 'item-exists':
+      return 'That item is already on the list.';
+    case 'not-set-up':
+      return "This device can't change the list until it has a name and has synced once.";
+    case 'invalid-input':
+      return "That value isn't allowed.";
+  }
+}

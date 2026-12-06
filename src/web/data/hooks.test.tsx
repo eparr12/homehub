@@ -1,32 +1,26 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import { type AppData, AppDataContext } from './app-data.ts';
-import { createFakeServer, type FakeServer } from './fake-server.ts';
-import { createGroceryActions, type NewItem } from './grocery-actions.ts';
-import type { RejectedChange } from './grocery-db.ts';
+import type { NewItem } from './grocery-actions.ts';
+import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
-import { runSyncCycle } from './sync-cycle.ts';
+import { createTestAppData } from './test-app-data.ts';
 import {
-  createSyncManager,
-  type SyncOutcome,
-  type SyncPage,
-} from './sync-manager.ts';
-import {
-  createTestClock,
-  createTestDb,
-  createTestIds,
   setUpDevice,
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
-  type TestClock,
   testId,
 } from './test-support.ts';
 import { useDevice } from './use-device.ts';
+import { useGroceryActions } from './use-grocery-actions.ts';
 import { useGroceryItems } from './use-grocery-items.ts';
+import { useItemName } from './use-item-name.ts';
+import { useNow } from './use-now.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useSyncStatus } from './use-sync-status.ts';
+import { useTryAgain } from './use-try-again.ts';
 
 // createTestClock's start, a whole second, at which an instant must keep its
 // .000 (sync.md, One spelling).
@@ -34,6 +28,18 @@ const CLOCK_START = '2026-11-28T16:10:00.000Z';
 const A_SECOND_MS = 1000;
 const A_MINUTE_MS = 60_000;
 const A_MINUTE_LATER = '2026-11-28T16:11:00.000Z';
+const TWO_MINUTES_LATER = '2026-11-28T16:12:00.000Z';
+
+// A refresh that no screen's would match by chance, and the times around it,
+// as literals (sync.md, A wait is measured on the fake clock against a
+// literal).
+const REFRESH_MS = 20_000;
+const JUST_BEFORE_THE_REFRESH_MS = 19_999;
+const THE_LAST_MS = 1;
+
+// fake-indexeddb answers in setImmediate, which fakeTimers() leaves real, so
+// Dexie moves on in real turns of the event loop while no timer can fire.
+const MAX_TURNS = 1_000;
 
 // What Hono's requestId middleware makes: a UUIDv4.
 const REQUEST_ID = '5e8a1c3b-2f4d-4b6a-9c8e-1d3f5a7b9c0e';
@@ -159,75 +165,47 @@ const APPLES_REFUSED: RejectedChange = {
   rejectedAt: A_MINUTE_LATER,
 };
 
-/** The data layer as startAppData puts it together, with what a test needs to drive it. */
-interface TestAppData extends AppData {
-  readonly server: FakeServer;
-  readonly clock: TestClock;
-  /** Runs one sync, as Try again does, and waits until the manager has its outcome. */
-  readonly syncOnce: () => Promise<void>;
-}
-
 /**
- * The data layer over a test's own database and the stand-in server, with a
- * manager that syncs only when the test asks: nothing starts it, and the
- * actions ask for no sync. Its page is visible until the test finishes, so a
- * heartbeat after that does nothing, and a sync that throws fails the test.
+ * Renders the hook with the test's data layer in AppDataContext, with the
+ * props a test passes, which rerender() changes.
  */
-function createTestAppData(): TestAppData {
-  const db = createTestDb();
-  const server = createFakeServer();
-  const clock = createTestClock();
-  const document = {
-    visibilityState: 'visible' as DocumentVisibilityState,
-    addEventListener: () => undefined,
-  };
-  const page: SyncPage = { document, addEventListener: () => undefined };
-  const outcomes: SyncOutcome[] = [];
-  const errors: unknown[] = [];
-  const sync = createSyncManager({
-    cycle: async () => {
-      const outcome = await runSyncCycle({
-        db,
-        api: server.api,
-        now: clock.now,
-      });
-      outcomes.push(outcome);
-      return outcome;
-    },
-    page,
-    logError: (error) => {
-      errors.push(error);
-    },
-  });
-  const actions = createGroceryActions({
-    db,
-    now: clock.now,
-    newId: createTestIds(),
-    onQueued: () => undefined,
-  });
-  onTestFinished(() => {
-    document.visibilityState = 'hidden';
-    expect(errors).toEqual([]);
-  });
-  const syncOnce = async () => {
-    const syncs = outcomes.length + 1;
-    act(() => {
-      sync.tryAgain();
-    });
-    await waitFor(() => {
-      expect(outcomes).toHaveLength(syncs);
-    });
-  };
-  return { db, actions, sync, server, clock, syncOnce };
-}
-
-/** Renders the hook with the test's data layer in AppDataContext. */
-function renderWithData<Result>(app: AppData, hook: () => Result) {
+function renderWithData<Result, Props>(
+  app: AppData,
+  hook: (props: Props) => Result,
+  initialProps?: Props,
+) {
   return renderHook(hook, {
+    initialProps,
     wrapper: ({ children }: { readonly children: ReactNode }) => (
       <AppDataContext value={app}>{children}</AppDataContext>
     ),
   });
+}
+
+/** Fakes the timers and Date, but not setImmediate, in which fake-indexeddb does its work (CLAUDE.md). */
+function fakeTimers(): void {
+  vi.useFakeTimers({
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'Date',
+    ],
+  });
+}
+
+/** Runs real turns of the event loop until the condition holds, and fails after MAX_TURNS. */
+async function until(
+  condition: () => boolean | Promise<boolean>,
+): Promise<void> {
+  for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    if (await condition()) return;
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+  throw new Error(`The condition didn't hold in ${String(MAX_TURNS)} turns`);
 }
 
 describe('useGroceryItems', () => {
@@ -443,14 +421,204 @@ describe('useDevice', () => {
   });
 });
 
+describe('useItemName', () => {
+  it.each([
+    { item: 'an item the server has not sent yet', itemId: EGGS.id },
+    { item: "an unsent item of the device's own", itemId: ADD_BREAD.itemId },
+  ])('is undefined for $item', async ({ itemId }) => {
+    const app = createTestAppData();
+    await setUpDevice(app.db);
+    app.server.putRow(MILK);
+    await app.syncOnce();
+    app.server.putRow(EGGS);
+    await app.actions.addItem(BREAD);
+    const { result, rerender } = renderWithData(
+      app,
+      (id: string) => useItemName(id),
+      MILK.id,
+    );
+    await waitFor(() => {
+      expect(result.current).toBe('Milk');
+    });
+
+    rerender(itemId);
+
+    // From Milk's name to none: the hook has read the other item's row.
+    await waitFor(() => {
+      expect(result.current).toBeUndefined();
+    });
+  });
+
+  it('names an item once a pull brings it', async () => {
+    const app = createTestAppData();
+    app.server.putRow(MILK);
+    const { result } = renderWithData(app, () => useItemName(MILK.id));
+    const first = result.current;
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toBe('Milk');
+    });
+    expect(first).toBeUndefined();
+  });
+
+  it('names an item that was deleted before a pull brought it, which the screens never show', async () => {
+    const app = createTestAppData();
+    app.server.putRow(EGGS);
+    app.server.pushAs(SAM, [DELETE_EGGS_ON_THE_WALL]);
+    const { result } = renderWithData(app, () => useItemName(EGGS.id));
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toBe('Eggs');
+    });
+  });
+
+  it('follows a new itemId', async () => {
+    const app = createTestAppData();
+    app.server.putRow(MILK);
+    app.server.putRow(WIPES_FROM_A_NEWER_SERVER);
+    await app.syncOnce();
+    const { result, rerender } = renderWithData(
+      app,
+      (id: string) => useItemName(id),
+      MILK.id,
+    );
+    await waitFor(() => {
+      expect(result.current).toBe('Milk');
+    });
+
+    rerender(WIPES_FROM_A_NEWER_SERVER.id);
+
+    await waitFor(() => {
+      expect(result.current).toBe('Wipes');
+    });
+  });
+});
+
+describe('useGroceryActions', () => {
+  it("hands back the data layer's own actions", () => {
+    const app = createTestAppData();
+
+    const { result } = renderWithData(app, useGroceryActions);
+
+    expect(result.current).toBe(app.actions);
+  });
+});
+
+describe('useTryAgain', () => {
+  beforeEach(() => {
+    fakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('clears the stop and syncs at once, with no timer to wait for', async () => {
+    const app = createTestAppData();
+    app.server.answerNext('me', NOT_ALLOWED);
+    app.sync.tryAgain();
+    await until(() => app.sync.getStopped() !== undefined);
+    const { result } = renderWithData(app, useTryAgain);
+
+    act(() => {
+      result.current();
+    });
+    const stopped = app.sync.getStopped();
+    // No fake timer runs, so only a sync that started at once gets here.
+    await until(
+      async () => (await readMeta(app.db, 'lastSyncedAt')) !== undefined,
+    );
+
+    expect({ stopped, requests: app.server.requests }).toEqual({
+      stopped: undefined,
+      requests: [{ kind: 'me' }, { kind: 'me' }, { kind: 'pull', since: 0 }],
+    });
+  });
+});
+
+describe('useNow', () => {
+  beforeEach(() => {
+    fakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the data layer's clock as it mounts", () => {
+    const app = createTestAppData();
+    app.clock.advance(A_MINUTE_MS);
+
+    const { result } = renderWithData(app, () => useNow(REFRESH_MS));
+
+    expect(result.current).toBe(Date.parse(A_MINUTE_LATER));
+  });
+
+  it('reads the clock again once refreshMs has passed, and not a millisecond before', () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, () => useNow(REFRESH_MS));
+    app.clock.advance(A_MINUTE_MS);
+
+    act(() => {
+      vi.advanceTimersByTime(JUST_BEFORE_THE_REFRESH_MS);
+    });
+    const before = result.current;
+    act(() => {
+      vi.advanceTimersByTime(THE_LAST_MS);
+    });
+
+    expect({ before, after: result.current }).toEqual({
+      before: Date.parse(CLOCK_START),
+      after: Date.parse(A_MINUTE_LATER),
+    });
+  });
+
+  it('reads the clock every refreshMs, not just once', () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, () => useNow(REFRESH_MS));
+    app.clock.advance(A_MINUTE_MS);
+    act(() => {
+      vi.advanceTimersByTime(REFRESH_MS);
+    });
+    app.clock.advance(A_MINUTE_MS);
+
+    act(() => {
+      vi.advanceTimersByTime(REFRESH_MS);
+    });
+
+    expect(result.current).toBe(Date.parse(TWO_MINUTES_LATER));
+  });
+
+  it('leaves no timer once it unmounts', () => {
+    const app = createTestAppData();
+    const { unmount } = renderWithData(app, () => useNow(REFRESH_MS));
+    const whileMounted = vi.getTimerCount();
+
+    unmount();
+
+    expect({ whileMounted, afterUnmount: vi.getTimerCount() }).toEqual({
+      whileMounted: 1,
+      afterUnmount: 0,
+    });
+  });
+});
+
 describe('a data hook outside an AppDataContext', () => {
-  it.each<{ readonly name: string; readonly hook: () => unknown }>([
-    { name: 'useGroceryItems', hook: useGroceryItems },
-    { name: 'useRejectedChanges', hook: useRejectedChanges },
-    { name: 'useSyncStatus', hook: useSyncStatus },
-    { name: 'useDevice', hook: useDevice },
-  ])('$name throws an error that names the context', ({ hook }) => {
-    expect(() => renderHook(hook)).toThrow(
+  it.each<{ readonly name: string; readonly useHook: () => unknown }>([
+    { name: 'useGroceryItems', useHook: useGroceryItems },
+    { name: 'useRejectedChanges', useHook: useRejectedChanges },
+    { name: 'useSyncStatus', useHook: useSyncStatus },
+    { name: 'useDevice', useHook: useDevice },
+    { name: 'useGroceryActions', useHook: useGroceryActions },
+    { name: 'useTryAgain', useHook: useTryAgain },
+    { name: 'useItemName', useHook: () => useItemName(MILK.id) },
+    { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
+  ])('$name throws an error that names the context', ({ useHook }) => {
+    expect(() => renderHook(useHook)).toThrow(
       'useAppData needs an AppDataContext above it',
     );
   });

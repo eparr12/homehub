@@ -380,6 +380,12 @@ describe('startAppData', () => {
     });
   });
 
+  it('hands back the clock it was given, which the screens read through useNow', () => {
+    const app = startTestApp();
+
+    expect(app.now).toBe(app.clock.now);
+  });
+
   it('logs a database that cannot open as sync failed, once, and sends nothing', async () => {
     const indexedDB = new IDBFactory();
     const diskFull = new DOMException('The disk is full', 'QuotaExceededError');
