@@ -143,6 +143,19 @@ describe('createSyncEvents, asking for a sync', () => {
 
     expect(test.asked()).toBe(0);
   });
+
+  it("asks for a sync again when the next stream reports 'open', after one that had opened broke", () => {
+    const test = createOpenEvents();
+    test.stream(1).emit('open');
+    test.clock.advance(A_MINUTE_MS);
+    test.stream(1).emit('error');
+    test.events.onSynced();
+    const askedBefore = test.asked();
+
+    test.stream(2).emit('open');
+
+    expect(test.asked() - askedBefore).toBe(1);
+  });
 });
 
 describe('createSyncEvents, a stream that breaks', () => {
@@ -203,6 +216,20 @@ describe('createSyncEvents, a stream that breaks', () => {
 describe('createSyncEvents, the wait between two openings', () => {
   it('opens a new stream on onSynced() 5,000 ms after the broken one opened, and not at 4,999', () => {
     const test = createOpenEvents();
+    test.stream(1).emit('error');
+
+    test.clock.advance(JUST_BEFORE_THE_WAIT_MS);
+    test.events.onSynced();
+    const openedBefore = test.opened();
+    test.clock.advance(THE_LAST_MS);
+    test.events.onSynced();
+
+    expect([openedBefore, test.opened()]).toEqual([1, 2]);
+  });
+
+  it("waits 5 s from the opening of a stream that reported 'open' before it broke, as from one that never did", () => {
+    const test = createOpenEvents();
+    test.stream(1).emit('open');
     test.stream(1).emit('error');
 
     test.clock.advance(JUST_BEFORE_THE_WAIT_MS);
