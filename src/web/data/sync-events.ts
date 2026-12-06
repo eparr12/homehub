@@ -1,3 +1,4 @@
+import { CHANGED_EVENT } from '../../shared/events.ts';
 import type { Now } from './now.ts';
 import type { SyncPage } from './sync-manager.ts';
 
@@ -17,7 +18,7 @@ const MIN_REOPEN_MS = 5_000;
 /** The part of a browser's EventSource that the events use. */
 export interface EventStream {
   addEventListener(
-    type: 'open' | 'error' | 'changed',
+    type: 'open' | 'error' | typeof CHANGED_EVENT,
     listener: () => void,
   ): void;
   close(): void;
@@ -75,7 +76,7 @@ export function createSyncEvents({
       hasOpened = true;
       onPullNow();
     });
-    stream.addEventListener('changed', () => {
+    stream.addEventListener(CHANGED_EVENT, () => {
       onPullNow();
     });
     stream.addEventListener('error', () => {

@@ -1,4 +1,5 @@
 import type { SSEStreamingApi } from 'hono/streaming';
+import { CHANGED_EVENT } from '../../../shared/events.ts';
 
 /**
  * How often every open stream gets a heartbeat, a comment that keeps the
@@ -15,8 +16,8 @@ const HEARTBEAT = ': heartbeat\n\n';
 /** Holds the open event streams and tells them when the list has changed. */
 export interface ChangeNotifier {
   /**
-   * Writes every open stream one `changed` event whose data is the version,
-   * as digits and nothing else (SYNC-7).
+   * Writes every open stream one CHANGED_EVENT, `changed`, whose data is the
+   * version, as digits and nothing else (SYNC-7).
    */
   readonly notifyChanged: (syncVersion: number) => void;
   /**
@@ -65,7 +66,7 @@ export function createChangeNotifier(): ChangeNotifier {
 
   return {
     notifyChanged: (syncVersion) => {
-      writeAll(`event: changed\ndata: ${String(syncVersion)}\n\n`);
+      writeAll(`event: ${CHANGED_EVENT}\ndata: ${String(syncVersion)}\n\n`);
     },
     hold: (stream) => {
       if (isClosed) return Promise.resolve();
