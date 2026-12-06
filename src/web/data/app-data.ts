@@ -9,6 +9,7 @@ import { createGroceryDb, type GroceryDb } from './grocery-db.ts';
 import type { Now } from './now.ts';
 import { createSyncApi } from './sync-api.ts';
 import { runSyncCycle } from './sync-cycle.ts';
+import { createSyncEvents, type EventStream } from './sync-events.ts';
 import {
   createSyncManager,
   type SyncManager,
@@ -20,12 +21,17 @@ export type Log = (message: string, error: unknown) => void;
 
 /** What the data layer needs from main.tsx (TS-11). */
 export interface AppDataDependencies {
-  /** window: the sync runs while it's visible and tries at once on its online event. */
+  /**
+   * window: the sync runs while it's visible and tries at once on its online
+   * event, and the event stream closes while it's hidden.
+   */
   readonly page: SyncPage;
   /** navigator.storage, which a page that isn't a secure context lacks. */
   readonly storage: Pick<StorageManager, 'persist'> | undefined;
   /** The typed client, on the connectivity store's tracked fetch. */
   readonly apiClient: ApiClient;
+  /** Opens the server's event stream: an EventSource at EVENTS_PATH. */
+  readonly openEventStream: () => EventStream;
   readonly now: Now;
   /** Makes a lowercase UUIDv7, as uuid's v7() does (TS-9). */
   readonly newId: () => string;
@@ -51,12 +57,15 @@ const KEEP_STORAGE_FAILED = 'persistent storage request failed';
  * Starts the device's data layer: opens its database, makes the actions, each
  * of which asks for a sync once its change is queued, asks the browser to keep
  * the storage without waiting for its answer, and starts the sync, which runs
- * at once.
+ * at once. The event stream follows the sync: each sync that goes through
+ * opens one when none is open, and the stream asks for a sync as it opens and
+ * whenever the list changes.
  */
 export function startAppData({
   page,
   storage,
   apiClient,
+  openEventStream,
   now,
   newId,
   logError,
@@ -65,8 +74,20 @@ export function startAppData({
 }: AppDataDependencies): AppData {
   const db = createGroceryDb(dexieOptions);
   const api = createSyncApi(apiClient);
+  const events = createSyncEvents({
+    openStream: openEventStream,
+    page,
+    now,
+    onPullNow: () => {
+      sync.syncSoon();
+    },
+  });
   const sync = createSyncManager({
-    cycle: () => runSyncCycle({ db, api, now }),
+    cycle: async () => {
+      const outcome = await runSyncCycle({ db, api, now });
+      if (outcome.kind === 'synced') events.onSynced();
+      return outcome;
+    },
     page,
     logError: (error) => {
       logError(SYNC_FAILED, error);
@@ -79,6 +100,7 @@ export function startAppData({
     onQueued: sync.syncSoon,
   });
   askToKeepStorage(storage, logWarning);
+  events.start();
   sync.start();
   return { db, actions, sync };
 }

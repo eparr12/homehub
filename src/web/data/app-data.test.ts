@@ -23,8 +23,10 @@ import type { NewItem } from './grocery-actions.ts';
 import { type GroceryDb, readMeta } from './grocery-db.ts';
 import type { SyncPage } from './sync-manager.ts';
 import {
+  createFakeEventStreams,
   createTestClock,
   createTestIds,
+  type FakeEventStream,
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
   testId,
@@ -48,6 +50,14 @@ const JUST_BEFORE_THE_HEARTBEAT_MS = 29_999;
 const JUST_BEFORE_THE_TIMEOUT_MS = 14_999;
 const THE_LAST_MS = 1;
 const THE_HEARTBEAT_MS = 30_000;
+// An event asks for a sync 250 ms ahead too, as a change does, and the first
+// retry waits 1 s.
+const JUST_BEFORE_THE_PULL_MS = 249;
+const THE_SOON_SYNC_MS = 250;
+const THE_FIRST_RETRY_MS = 1_000;
+// The least time between two streams' openings.
+const THE_STREAMS_WAIT_MS = 5_000;
+const THE_WAIT_LATER = '2026-11-28T16:10:05.000Z';
 
 // The two logs' messages, as the app writes them.
 const SYNC_FAILED = 'sync failed';
@@ -55,7 +65,9 @@ const KEEP_STORAGE_FAILED = 'persistent storage request failed';
 
 const ME: MeResponse = { shortName: TEST_SHORT_NAME, displayName: 'Alex' };
 const APPLIED = { status: 'applied' } as const;
+const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
+const HTTP_SERVICE_UNAVAILABLE = 503;
 // What a device's first sync asks: who its user is, then every row from 0.
 const FIRST_SYNC = ['GET /api/me', 'GET /api/grocery/sync/pull?since=0'];
 const PULL_FROM_0 = 'GET /api/grocery/sync/pull?since=0';
@@ -153,17 +165,33 @@ function hangingFetch(requests: string[]): typeof fetch {
   };
 }
 
-/** A stand-in for window, visible until its test ends, so that no sync starts after it. */
+/** A fetch that answers every request with this status and no body, and keeps each request it's sent. */
+function fetchAnswering(status: number, requests: string[]): typeof fetch {
+  return (input, init) => {
+    requests.push(describeRequest(new Request(input, init)));
+    return Promise.resolve(new Response(null, { status }));
+  };
+}
+
+/**
+ * A stand-in for window, visible until its test hides it or ends, so that no
+ * sync starts after it. It keeps its document's visibilitychange listeners,
+ * which hiding it calls, as a browser's does.
+ */
 function createTestPage() {
+  const documentEvents = new EventTarget();
   const document = {
     visibilityState: 'visible' as DocumentVisibilityState,
-    addEventListener: () => undefined,
+    addEventListener: (type: 'visibilitychange', listener: () => void) => {
+      documentEvents.addEventListener(type, listener);
+    },
   };
   const page: SyncPage = { document, addEventListener: () => undefined };
   return {
     page,
     hide: () => {
       document.visibilityState = 'hidden';
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
     },
   };
 }
@@ -185,9 +213,9 @@ interface TestAppOptions {
 
 /**
  * Starts the data layer on a stand-in page, with the test's server, a
- * connectivity store whose browser is online, the test clock and the counting
- * IDs, each unless a test passes its own. The page hides and the database
- * closes when the test finishes.
+ * connectivity store whose browser is online, fake event streams, the test
+ * clock and the counting IDs, each unless a test passes its own. The page
+ * hides and the database closes when the test finishes.
  */
 function startTestApp(options: TestAppOptions = {}) {
   const server = createTestServer();
@@ -196,6 +224,7 @@ function startTestApp(options: TestAppOptions = {}) {
     addEventListener: () => undefined,
   });
   const { page, hide } = createTestPage();
+  const { openStream, streams } = createFakeEventStreams();
   const clock = createTestClock();
   const logError = vi.fn<Log>();
   const logWarning = vi.fn<Log>();
@@ -210,6 +239,7 @@ function startTestApp(options: TestAppOptions = {}) {
       TEST_ORIGIN,
       connectivity.trackFetch(options.fetch ?? server.fetch),
     ),
+    openEventStream: openStream,
     now: clock.now,
     newId: options.newId ?? createTestIds(),
     logError,
@@ -223,8 +253,19 @@ function startTestApp(options: TestAppOptions = {}) {
     hide();
     appData.db.close();
   });
-  return { ...appData, server, connectivity, clock, logError, logWarning };
+  return {
+    ...appData,
+    server,
+    connectivity,
+    streams,
+    hide,
+    clock,
+    logError,
+    logWarning,
+  };
 }
+
+type TestApp = ReturnType<typeof startTestApp>;
 
 function nextTurn(): Promise<void> {
   return new Promise((resolve) => {
@@ -252,6 +293,19 @@ async function advance(ms: number): Promise<void> {
 /** Waits until a sync has gone through: lastSyncedAt is set. */
 async function synced(db: GroceryDb): Promise<void> {
   await until(async () => (await readMeta(db, 'lastSyncedAt')) !== undefined);
+}
+
+/** Waits until lastSyncedAt is this instant, which a sync sets as it goes through. */
+async function syncedAt(db: GroceryDb, instant: string): Promise<void> {
+  await until(async () => (await readMeta(db, 'lastSyncedAt')) === instant);
+}
+
+/** Waits until a stream has opened, and returns the first. */
+async function firstStream(app: TestApp): Promise<FakeEventStream> {
+  await until(() => app.streams.length > 0);
+  const [stream] = app.streams;
+  if (stream === undefined) throw new Error('No stream has opened');
+  return stream;
 }
 
 beforeEach(() => {
@@ -451,5 +505,121 @@ describe('startAppData and the connectivity store', () => {
       isOfflineBefore: false,
       isOffline: true,
     });
+  });
+});
+
+describe('startAppData and the event stream', () => {
+  it('opens the stream once the first sync has gone through, and not before', async () => {
+    const app = startTestApp();
+    const openedAtStart = app.streams.length;
+
+    await synced(app.db);
+    await firstStream(app);
+
+    expect({
+      openedAtStart,
+      opened: app.streams.length,
+      requests: app.server.requests,
+    }).toEqual({ openedAtStart: 0, opened: 1, requests: FIRST_SYNC });
+  });
+
+  it('opens no stream once the sync has stopped, as for a login that is not allowed', async () => {
+    const requests: string[] = [];
+    const app = startTestApp({
+      fetch: fetchAnswering(HTTP_UNAUTHORIZED, requests),
+    });
+
+    await until(() => app.sync.getStopped() !== undefined);
+
+    expect({ requests, opened: app.streams.length }).toEqual({
+      requests: ['GET /api/me'],
+      opened: 0,
+    });
+  });
+
+  it('opens no stream while every sync gets a 5xx, retry after retry', async () => {
+    const requests: string[] = [];
+    const app = startTestApp({
+      fetch: fetchAnswering(HTTP_SERVICE_UNAVAILABLE, requests),
+    });
+    await until(() => requests.length === 1);
+    // The first sync's outcome, a retry, lands with no time passing.
+    await advance(0);
+
+    await advance(THE_FIRST_RETRY_MS);
+
+    expect({ requests, opened: app.streams.length }).toEqual({
+      requests: ['GET /api/me', 'GET /api/me'],
+      opened: 0,
+    });
+  });
+
+  it("pulls 250 ms after a 'changed' event, and not at 249", async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+
+    stream.emit('changed');
+    await advance(JUST_BEFORE_THE_PULL_MS);
+    const requestsBefore = [...app.server.requests];
+    await advance(THE_LAST_MS);
+
+    expect({ requestsBefore, requests: app.server.requests }).toEqual({
+      requestsBefore: FIRST_SYNC,
+      requests: [...FIRST_SYNC, PULL_FROM_0],
+    });
+  });
+
+  it("pulls once more when the stream reports 'open', and keeps that stream", async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+    // Past the wait between two openings, so that only a stream that's open
+    // keeps another from opening.
+    app.clock.advance(A_MINUTE_MS);
+
+    stream.emit('open');
+    await advance(THE_SOON_SYNC_MS);
+    await syncedAt(app.db, A_MINUTE_LATER);
+
+    expect({
+      requests: app.server.requests,
+      opened: app.streams.length,
+      isClosed: stream.isClosed(),
+    }).toEqual({
+      requests: [...FIRST_SYNC, PULL_FROM_0],
+      opened: 1,
+      isClosed: false,
+    });
+  });
+
+  it('closes a stream that broke after it opened, and the sync that the break asks for opens the next, 5 s after the first on the clock it was given', async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+    app.clock.advance(THE_STREAMS_WAIT_MS);
+    stream.emit('open');
+    await advance(THE_SOON_SYNC_MS);
+    await syncedAt(app.db, THE_WAIT_LATER);
+
+    stream.emit('error');
+    await advance(THE_SOON_SYNC_MS);
+    await until(() => app.streams.length === 2);
+
+    expect({
+      isClosed: stream.isClosed(),
+      isNextClosed: app.streams[1]?.isClosed(),
+      requests: app.server.requests,
+    }).toEqual({
+      isClosed: true,
+      isNextClosed: false,
+      requests: [...FIRST_SYNC, PULL_FROM_0, PULL_FROM_0],
+    });
+  });
+
+  it('closes the stream when the page becomes hidden', async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+
+    app.hide();
+
+    expect(stream.isClosed()).toBe(true);
   });
 });
