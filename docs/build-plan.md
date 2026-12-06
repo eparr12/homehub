@@ -654,7 +654,7 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 **Built:** in two parts, one pull request each:
 
 1. **The stream (#37):** GET /api/events, which holds each device's stream until the device leaves or the server shuts down, and writes a `changed` event carrying only the version once a push that changed an item has committed, and a comment heartbeat every 25 s.
-2. **The app's stream (#38):** sync-events.ts, beside the manager, which doesn't change: each sync that goes through opens a stream when none is open, at most once in 5 s, and nothing else opens one; the opening and each `changed` event ask for a sync, any error closes the stream for good, and a hidden page holds none. An end-to-end test pushes a change as another device and finds it on an open page.
+2. **The app's stream (#38):** sync-events.ts, beside the manager, which doesn't change: each sync that goes through opens a stream when none is open, at most once in 5 s, and nothing else opens one; the opening and each `changed` event ask for a sync, any error closes the stream for good, and a hidden page holds none. ADR-0008 records why the app, not the browser, opens the stream again. An end-to-end test pushes a change as another device and finds it on an open page.
 
 **Check:** events carry no row data, and the stream closes on shutdown so the container stops quickly.
 
