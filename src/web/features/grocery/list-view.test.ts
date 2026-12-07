@@ -180,13 +180,21 @@ describe('listBought', () => {
     expect(listBought([YOGURT, ...BOUGHT, PEAS])).toEqual([COFFEE, TEA, RICE]);
   });
 
-  it('keeps two items checked off at one instant in the order given', () => {
-    // Two taps in one millisecond, given in neither their names' order nor
-    // their IDs'.
+  it('keeps items checked off at one instant in the order given', () => {
+    // Three taps in one millisecond, given in an order that neither their
+    // names nor their IDs put them in, either way round. Two items can only be
+    // in one order or its reverse, which a tie broken by the names from z to a
+    // or by the highest ID first matched.
     const milk = bought(11, 'Milk', COFFEE.purchasedAt, COFFEE.updatedAt);
     const eggs = bought(10, 'Eggs', COFFEE.purchasedAt, COFFEE.updatedAt);
+    const flour = bought(12, 'Flour', COFFEE.purchasedAt, COFFEE.updatedAt);
 
-    expect(listBought([TEA, milk, eggs])).toEqual([milk, eggs, TEA]);
+    expect(listBought([TEA, milk, eggs, flour])).toEqual([
+      milk,
+      eggs,
+      flour,
+      TEA,
+    ]);
   });
 
   it('lists an item with no purchase time last', () => {
