@@ -1,4 +1,5 @@
 import type { RouteObject } from 'react-router';
+import { PhoneGroceries } from '../features/grocery/PhoneGroceries.tsx';
 import { AppUpdates } from './AppUpdates.tsx';
 import { LayoutError } from './LayoutError.tsx';
 import { WALL_PATH } from './paths.ts';
@@ -31,11 +32,7 @@ export const routes: RouteObject[] = [
             children: [
               {
                 index: true,
-                element: (
-                  <PhonePlaceholder title="Groceries">
-                    The grocery list will appear here.
-                  </PhonePlaceholder>
-                ),
+                Component: PhoneGroceries,
                 ErrorBoundary: ViewError,
               },
               {

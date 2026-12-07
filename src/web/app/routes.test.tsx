@@ -13,10 +13,16 @@ import {
 } from 'vitest';
 import type { HealthResponse } from '../../shared/health.ts';
 import { ApiClientContext, createApiClient } from '../data/api-client.ts';
+import { AppDataContext } from '../data/app-data.ts';
 import {
   ConnectivityContext,
   createConnectivity,
 } from '../data/connectivity.ts';
+import { createTestAppData } from '../data/test-app-data.ts';
+import {
+  fakeTimersForDexie,
+  settleUntil,
+} from '../features/grocery/test-support.tsx';
 import {
   AppUpdates,
   type BrowserPage,
@@ -130,9 +136,13 @@ async function renderRoute(
     <BrowserPageContext value={page}>
       <ConnectivityContext value={connectivity}>
         <ApiClientContext value={client}>
-          <RouterProvider
-            router={createMemoryRouter(routeTree, { initialEntries: [path] })}
-          />
+          <AppDataContext value={createTestAppData()}>
+            <RouterProvider
+              router={createMemoryRouter(routeTree, {
+                initialEntries: [path],
+              })}
+            />
+          </AppDataContext>
         </ApiClientContext>
       </ConnectivityContext>
     </BrowserPageContext>,
@@ -202,7 +212,9 @@ function promptRegion(): HTMLElement | undefined {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  // Not every timer: "/" shows the grocery list, whose database answers in
+  // setImmediate.
+  fakeTimersForDexie();
   pwa.updateServiceWorker.mockClear();
 });
 
@@ -256,6 +268,19 @@ describe('the phone layout', () => {
     const link = screen.getByRole('link', { name: 'Wall' });
 
     expect(link.getAttribute('href')).toBe('/wall');
+  });
+
+  it('shows the grocery list at /, which asks a new device for its name first and offers phone', async () => {
+    await renderRoute('/');
+
+    await settleUntil(() => screen.queryByRole('textbox') !== null);
+
+    expect({
+      view: screen.getByRole('heading', { level: 1 }).textContent,
+      offered: screen.getByRole<HTMLInputElement>('textbox', {
+        name: 'Device name',
+      }).value,
+    }).toEqual({ view: 'Groceries', offered: 'phone' });
   });
 
   it('keeps the navigation when a view throws', async () => {
