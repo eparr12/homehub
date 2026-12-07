@@ -520,8 +520,8 @@ describe('useTryAgain', () => {
   it('clears the stop and syncs at once, with no timer to wait for', async () => {
     const app = createTestAppData();
     app.server.answerNext('me', NOT_ALLOWED);
-    app.sync.tryAgain();
-    await until(() => app.sync.getStopped() !== undefined);
+    await app.syncOnce();
+    const stoppedBefore = app.sync.getStopped();
     const { result } = renderWithData(app, useTryAgain);
 
     act(() => {
@@ -533,7 +533,8 @@ describe('useTryAgain', () => {
       async () => (await readMeta(app.db, 'lastSyncedAt')) !== undefined,
     );
 
-    expect({ stopped, requests: app.server.requests }).toEqual({
+    expect({ stoppedBefore, stopped, requests: app.server.requests }).toEqual({
+      stoppedBefore: NOT_ALLOWED,
       stopped: undefined,
       requests: [{ kind: 'me' }, { kind: 'me' }, { kind: 'pull', since: 0 }],
     });

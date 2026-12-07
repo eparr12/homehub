@@ -1,4 +1,4 @@
-import { act, waitFor } from '@testing-library/react';
+import { act } from '@testing-library/react';
 import { expect, onTestFinished } from 'vitest';
 import type { AppData } from './app-data.ts';
 import { createFakeServer, type FakeServer } from './fake-server.ts';
@@ -23,11 +23,15 @@ export interface TestAppData extends AppData {
   readonly clock: TestClock;
   /**
    * Runs one sync, as Try again does, and waits until the manager has its
-   * outcome. It waits with Testing Library's waitFor, which hangs under
-   * Vitest's fake timers (CLAUDE.md).
+   * outcome. It waits in real turns of the event loop, so it works under fake
+   * timers that leave setImmediate real.
    */
   readonly syncOnce: () => Promise<void>;
 }
+
+// The most real turns of the event loop that syncOnce waits for its sync, which
+// moves on in such turns because fake-indexeddb answers in setImmediate.
+const MAX_TURNS = 1_000;
 
 /**
  * The data layer over a test's own database and the stand-in server, for the
@@ -78,9 +82,28 @@ export function createTestAppData(): TestAppData {
     act(() => {
       sync.tryAgain();
     });
-    await waitFor(() => {
-      expect(outcomes).toHaveLength(syncs);
-    });
+    await untilOutcomes(outcomes, syncs);
   };
   return { db, actions, sync, now: clock.now, server, clock, syncOnce };
+}
+
+/**
+ * Runs real turns of the event loop, each inside act(), until outcomes has
+ * count entries, and fails after MAX_TURNS. Testing Library's waitFor waits on
+ * a setTimeout, which hangs under Vitest's fake timers (CLAUDE.md); this works
+ * under fake timers too, as long as they leave setImmediate real.
+ */
+async function untilOutcomes(
+  outcomes: readonly SyncOutcome[],
+  count: number,
+): Promise<void> {
+  for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    if (outcomes.length >= count) return;
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    });
+  }
+  throw new Error(`The sync didn't finish in ${String(MAX_TURNS)} turns`);
 }
