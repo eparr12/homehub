@@ -47,6 +47,10 @@ const THE_LAST_MS = 1;
 
 const LOADING = 'Loading the list…';
 const NAME_FORM = 'Name this device';
+// The phone's button above the list, and the form it opens, which the wall
+// shows above the list.
+const ADD_AN_ITEM = 'Add an item';
+const BACK_TO_THE_LIST = 'Back to the list';
 const NOT_REACHED =
   "This device hasn't reached HomeHub yet. The list appears, and can be changed, once it has synced.";
 const EMPTY = 'The list is empty.';
@@ -204,6 +208,20 @@ function tapRow(name: string): void {
   const row = screen.getByRole('checkbox', { name }).closest('label');
   if (row === null) throw new Error(`The row ${name} has no label`);
   fireEvent.click(row);
+}
+
+/** The view's own alert, the one outside any form. */
+function getViewAlert(): HTMLElement {
+  const viewAlert = screen
+    .getAllByRole('alert')
+    .find((alert) => alert.closest('form') === null);
+  if (viewAlert === undefined) throw new Error('The view has no alert');
+  return viewAlert;
+}
+
+/** Taps the phone's "Add an item", once the list shows. */
+async function openTheSheet(): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: ADD_AN_ITEM }));
 }
 
 /** The value the name form's field offers. */
@@ -410,7 +428,9 @@ describe('GroceryView with the list', () => {
     const { container } = renderInApp(<GroceryView layout="phone" />, app);
 
     await waitFor(() => {
-      expect(container.textContent).toBe(`Synced just now.${EMPTY}`);
+      expect(container.textContent).toBe(
+        `Synced just now.${ADD_AN_ITEM}${EMPTY}`,
+      );
     });
   });
 
@@ -433,8 +453,8 @@ describe('GroceryView with the list', () => {
     });
 
     expect({ before, after: container.textContent }).toEqual({
-      before: `Synced just now.${EMPTY}`,
-      after: `Synced 3 min ago.${EMPTY}`,
+      before: `Synced just now.${ADD_AN_ITEM}${EMPTY}`,
+      after: `Synced 3 min ago.${ADD_AN_ITEM}${EMPTY}`,
     });
   });
 
@@ -486,8 +506,9 @@ describe('GroceryView with the list', () => {
 
       await screen.findByRole('region', { name: 'Bought' });
 
+      // The list's own, because the wall's add form has a heading of its own.
       expect(
-        screen
+        within(getList())
           .getAllByRole('heading')
           .map((heading) => `${heading.tagName} ${heading.textContent}`),
       ).toEqual([`${tag} Produce`, `${tag} Bakery`, `${tag} Bought`]);
@@ -701,5 +722,117 @@ describe('GroceryView when something goes wrong', () => {
     expect(await app.db.outbox.toArray()).toEqual([
       { seq: 1, intent: firstChange('DeleteItem', ADD_YOGURT.itemId) },
     ]);
+  });
+});
+
+describe('GroceryView adding an item', () => {
+  it.each(['phone', 'wall'] as const)(
+    'gives nothing focus as the list first shows on the %s',
+    async (layout) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout={layout} />, app);
+
+      await screen.findByRole('region', { name: 'Dairy' });
+
+      expect(document.activeElement).toBe(document.body);
+    },
+  );
+
+  it("opens the form in the list's place on the phone, under the alert, with Back to the list under it", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    await openTheSheet();
+
+    const form = screen.getByRole('form', { name: ADD_AN_ITEM });
+    const back = screen.getByRole('button', { name: BACK_TO_THE_LIST });
+    expect({
+      sections: screen.queryAllByRole('region'),
+      rows: screen.queryAllByRole('checkbox'),
+      opener: screen.queryByRole('button', { name: ADD_AN_ITEM }),
+      isAlertAboveTheForm: comesBefore(getViewAlert(), form),
+      isBackUnderTheForm: comesBefore(form, back),
+    }).toEqual({
+      sections: [],
+      rows: [],
+      opener: null,
+      isAlertAboveTheForm: true,
+      isBackUnderTheForm: true,
+    });
+  });
+
+  it("says in the view's alert that an add couldn't be saved", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheSheet();
+    // As a full disk would refuse the add's outbox entry.
+    app.db.outbox.hook('creating', () => {
+      throw new Error('The disk is full');
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Bread' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await screen.findByText(NOT_SAVED);
+    expect(getViewAlert().textContent).toBe(NOT_SAVED);
+  });
+
+  it('focuses the name as the sheet opens', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    await openTheSheet();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole('textbox', { name: 'Name' }),
+    );
+  });
+
+  it('brings the list back under "Add an item", focused, on Back to the list', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheSheet();
+
+    fireEvent.click(screen.getByRole('button', { name: BACK_TO_THE_LIST }));
+
+    const opener = screen.getByRole('button', { name: ADD_AN_ITEM });
+    expect({
+      list: readList(),
+      form: screen.queryByRole('form'),
+      isOpenerAboveTheList: comesBefore(opener, getList()),
+      isOpenerFocused: document.activeElement === opener,
+    }).toEqual({
+      list: [PRODUCE, BAKERY, DAIRY],
+      form: null,
+      isOpenerAboveTheList: true,
+      isOpenerFocused: true,
+    });
+  });
+
+  it("shows the form under the alert and above the list on the wall, with its heading at the sections' level and no button to open or leave it", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="wall" />, app);
+
+    await screen.findByRole('region', { name: 'Dairy' });
+
+    const form = screen.getByRole('form', { name: ADD_AN_ITEM });
+    expect({
+      heading: within(form).getByRole('heading').tagName,
+      isAlertAboveTheForm: comesBefore(getViewAlert(), form),
+      isFormAboveTheList: comesBefore(form, getList()),
+      buttons: [ADD_AN_ITEM, BACK_TO_THE_LIST].map((name) =>
+        screen.queryByRole('button', { name }),
+      ),
+      list: readList(),
+    }).toEqual({
+      heading: 'H3',
+      isAlertAboveTheForm: true,
+      isFormAboveTheList: true,
+      buttons: [null, null],
+      list: [PRODUCE, BAKERY, DAIRY],
+    });
   });
 });

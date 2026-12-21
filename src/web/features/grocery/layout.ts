@@ -21,6 +21,8 @@ export interface LayoutStyles {
   readonly heading: string;
   /** What makes a control a touch target: 48 px tall on the phone, 64 on the wall (WEB-7). */
   readonly target: string;
+  /** A square touch target, for a button that shows a sign in place of words. */
+  readonly squareTarget: string;
   /** The space between a row's checkbox and its text, and above and below them. */
   readonly row: string;
   /** A row's checkbox. */
@@ -36,6 +38,7 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     quiet: 'text-sm',
     heading: 'text-xl font-semibold',
     target: 'min-h-12',
+    squareTarget: 'size-12',
     row: 'gap-3 py-2',
     checkbox: 'size-6',
   },
@@ -45,6 +48,7 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     quiet: 'text-xl',
     heading: 'text-3xl font-semibold',
     target: 'min-h-16',
+    squareTarget: 'size-16',
     row: 'gap-4 py-3',
     checkbox: 'size-10',
   },

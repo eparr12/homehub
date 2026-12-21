@@ -1,3 +1,5 @@
+import { type ReactNode, useState } from 'react';
+import { focusOnMount } from '../../components/focus-on-mount.ts';
 import type {
   GroceryActionResult,
   GroceryActions,
@@ -6,15 +8,24 @@ import type { LocalItem } from '../../data/local-item.ts';
 import { type Device, useDevice } from '../../data/use-device.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
 import { useGroceryItems } from '../../data/use-grocery-items.ts';
+import { AddItemForm } from './AddItemForm.tsx';
+import { BUTTON, QUIET_BUTTON } from './controls.ts';
 import { DeviceNameForm } from './DeviceNameForm.tsx';
 import { ItemList } from './ItemList.tsx';
 import {
   type GroceryLayout,
   GroceryLayoutContext,
+  useGroceryLayout,
   useLayoutStyles,
 } from './layout.ts';
 import { SyncLine } from './SyncStatus.tsx';
 import { type ActionRunner, useActionRunner } from './use-action-runner.ts';
+
+/**
+ * What the phone shows below the alert: the list as it first shows, the add
+ * form in the list's place, or the list again once the form is left.
+ */
+type PhoneShown = 'list' | 'sheet' | 'list-again';
 
 interface GroceryViewProps {
   readonly layout: GroceryLayout;
@@ -27,7 +38,7 @@ interface GroceryViewProps {
  * device, the first thing a device asks, even before its first sync; a note,
  * while the device has its name but not the short name its first sync brings;
  * or the list, once it has both, since an action before then would only
- * answer not-set-up.
+ * answer not-set-up, with the form that adds an item.
  */
 export function GroceryView({ layout }: GroceryViewProps) {
   return (
@@ -95,7 +106,19 @@ function DeviceContent({ items, device, run }: DeviceContentProps) {
       </p>
     );
   }
-  return (
+  return <ListAndForm items={items} run={run} />;
+}
+
+interface ListAndFormProps {
+  readonly items: readonly LocalItem[];
+  readonly run: ActionRunner['run'];
+}
+
+/** The list, with the add form above it on the wall, and behind a button on the phone. */
+function ListAndForm({ items, run }: ListAndFormProps) {
+  const layout = useGroceryLayout();
+  const actions = useGroceryActions();
+  const list = (
     <ItemList
       items={items}
       onToggle={(item) => {
@@ -104,6 +127,61 @@ function DeviceContent({ items, device, run }: DeviceContentProps) {
         void run(() => toggle(actions, item));
       }}
     />
+  );
+  if (layout === 'phone') return <PhoneSheet list={list} run={run} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <AddItemForm run={run} />
+      {list}
+    </div>
+  );
+}
+
+interface PhoneSheetProps {
+  readonly list: ReactNode;
+  readonly run: ActionRunner['run'];
+}
+
+/**
+ * The phone's list under "Add an item", which opens the add form in the
+ * list's place, as a sheet, not a layer over it: on the wall the view will sit
+ * in a card's dialog, which a second layer would trap focus inside twice.
+ * Back to the list shows the list again, with "Add an item" focused as it was
+ * when the sheet opened; as the list first shows, nothing takes focus.
+ */
+function PhoneSheet({ list, run }: PhoneSheetProps) {
+  const [shown, setShown] = useState<PhoneShown>('list');
+  const styles = useLayoutStyles();
+  if (shown === 'sheet') {
+    return (
+      <div className="flex flex-col gap-6">
+        <AddItemForm run={run} />
+        <button
+          type="button"
+          onClick={() => {
+            setShown('list-again');
+          }}
+          className={`${QUIET_BUTTON} self-start px-4 ${styles.target}`}
+        >
+          Back to the list
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-6">
+      <button
+        type="button"
+        ref={shown === 'list-again' ? focusOnMount : undefined}
+        onClick={() => {
+          setShown('sheet');
+        }}
+        className={`${BUTTON} self-start ${styles.target}`}
+      >
+        Add an item
+      </button>
+      {list}
+    </div>
   );
 }
 

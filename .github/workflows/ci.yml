@@ -52,10 +52,10 @@ jobs:
     # lines are the first thing to read.
     # A test that hits its 30 s timeout adds about 15 s on two workers, so
     # beside a 22-minute install the limit covers a run in which every test
-    # does while the suite has fewer than about 60 tests. Raise it before the
-    # suite reaches 60, or cap failures in Playwright once build-plan step 2.7
-    # has chosen how.
-    timeout-minutes: 40
+    # does while the suite has fewer than about 100 tests. Raise it before the
+    # suite reaches 100, or cap failures in Playwright once build-plan step
+    # 2.7 has chosen how.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
