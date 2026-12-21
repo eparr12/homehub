@@ -8,6 +8,7 @@ import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import { createTestAppData } from './test-app-data.ts';
 import {
+  fakeTimersForDexie,
   setUpDevice,
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
@@ -37,8 +38,9 @@ const REFRESH_MS = 20_000;
 const JUST_BEFORE_THE_REFRESH_MS = 19_999;
 const THE_LAST_MS = 1;
 
-// fake-indexeddb answers in setImmediate, which fakeTimers() leaves real, so
-// Dexie moves on in real turns of the event loop while no timer can fire.
+// fake-indexeddb answers in setImmediate, which fakeTimersForDexie() leaves
+// real, so Dexie moves on in real turns of the event loop while no timer can
+// fire.
 const MAX_TURNS = 1_000;
 
 // What Hono's requestId middleware makes: a UUIDv4.
@@ -179,19 +181,6 @@ function renderWithData<Result, Props>(
     wrapper: ({ children }: { readonly children: ReactNode }) => (
       <AppDataContext value={app}>{children}</AppDataContext>
     ),
-  });
-}
-
-/** Fakes the timers and Date, but not setImmediate, in which fake-indexeddb does its work (CLAUDE.md). */
-function fakeTimers(): void {
-  vi.useFakeTimers({
-    toFake: [
-      'setTimeout',
-      'clearTimeout',
-      'setInterval',
-      'clearInterval',
-      'Date',
-    ],
   });
 }
 
@@ -510,7 +499,7 @@ describe('useGroceryActions', () => {
 
 describe('useTryAgain', () => {
   beforeEach(() => {
-    fakeTimers();
+    fakeTimersForDexie();
   });
 
   afterEach(() => {
@@ -543,7 +532,7 @@ describe('useTryAgain', () => {
 
 describe('useNow', () => {
   beforeEach(() => {
-    fakeTimers();
+    fakeTimersForDexie();
   });
 
   afterEach(() => {

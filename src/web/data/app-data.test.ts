@@ -27,6 +27,7 @@ import {
   createTestClock,
   createTestIds,
   type FakeEventStream,
+  fakeTimersForDexie,
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
   testId,
@@ -309,16 +310,7 @@ async function firstStream(app: TestApp): Promise<FakeEventStream> {
 }
 
 beforeEach(() => {
-  // Not setImmediate, in which fake-indexeddb does its work (CLAUDE.md).
-  vi.useFakeTimers({
-    toFake: [
-      'setTimeout',
-      'clearTimeout',
-      'setInterval',
-      'clearInterval',
-      'Date',
-    ],
-  });
+  fakeTimersForDexie();
 });
 
 afterEach(() => {
