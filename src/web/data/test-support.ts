@@ -1,5 +1,5 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { expect, onTestFinished } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 import { createGroceryDb, type GroceryDb, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { Now } from './now.ts';
@@ -63,6 +63,22 @@ export function createTestClock(): TestClock {
       time += milliseconds;
     },
   };
+}
+
+/**
+ * Fakes the timers and Date, but not setImmediate, in which fake-indexeddb
+ * does its work, so that Dexie still answers under fake timers (CLAUDE.md).
+ */
+export function fakeTimersForDexie(): void {
+  vi.useFakeTimers({
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'Date',
+    ],
+  });
 }
 
 /** The nth ID that a maker from createTestIds makes, counting from 1. */

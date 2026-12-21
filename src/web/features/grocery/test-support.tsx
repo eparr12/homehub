@@ -130,28 +130,13 @@ export function renderInApp(
 }
 
 /**
- * Fakes the timers and Date, but not setImmediate, in which fake-indexeddb
- * does its work, so that Dexie still answers (CLAUDE.md).
- */
-export function fakeTimersForDexie(): void {
-  vi.useFakeTimers({
-    toFake: [
-      'setTimeout',
-      'clearTimeout',
-      'setInterval',
-      'clearInterval',
-      'Date',
-    ],
-  });
-}
-
-/**
- * Under fakeTimersForDexie(), runs the timers that are due and one real turn
- * of the event loop, inside act(), until the condition holds, and fails after
- * MAX_TURNS. Dexie's liveQuery starts each query in a setTimeout of 0, which
- * only the test runs, and fake-indexeddb answers in setImmediate, so a screen
- * under fake timers stays on what it showed before its first read until both
- * have run. Testing Library's waitFor hangs under fake timers (CLAUDE.md).
+ * Under fakeTimersForDexie(), from data/test-support.ts, runs the timers that
+ * are due and one real turn of the event loop, inside act(), until the
+ * condition holds, and fails after MAX_TURNS. Dexie's liveQuery starts each
+ * query in a setTimeout of 0, which only the test runs, and fake-indexeddb
+ * answers in setImmediate, so a screen under fake timers stays on what it
+ * showed before its first read until both have run. Testing Library's waitFor
+ * hangs under fake timers (CLAUDE.md).
  */
 export async function settleUntil(condition: () => boolean): Promise<void> {
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {

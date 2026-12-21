@@ -50,14 +50,18 @@ function GroceryContent() {
     );
   }
   return (
-    <div className={`flex flex-col gap-4 ${styles.text}`}>
-      <div>
-        <SyncLine />
-        <p role="alert" className="font-semibold">
-          {runner.problem}
-        </p>
+    <div className={`flex flex-col ${styles.text}`}>
+      <SyncLine />
+      {/* Pinned to the top of the screen, so that it shows wherever the list
+          was tapped. It stays pinned only inside its parent, so it's a child
+          of the whole view, not of a block with the line. */}
+      <p role="alert" className="sticky top-0 z-10 bg-surface font-semibold">
+        {runner.problem}
+      </p>
+      {/* A margin, not the column's gap, so that an empty alert adds no space. */}
+      <div className="mt-4">
+        <DeviceContent items={items} device={device} run={runner.run} />
       </div>
-      <DeviceContent items={items} device={device} run={runner.run} />
     </div>
   );
 }

@@ -12,7 +12,11 @@ import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import { type GroceryDb, readMeta } from '../../data/grocery-db.ts';
 import type { LocalItem } from '../../data/local-item.ts';
 import { createTestAppData } from '../../data/test-app-data.ts';
-import { TEST_DEVICE_NAME, testId } from '../../data/test-support.ts';
+import {
+  fakeTimersForDexie,
+  TEST_DEVICE_NAME,
+  testId,
+} from '../../data/test-support.ts';
 import { useDevice } from '../../data/use-device.ts';
 import { useGroceryItems } from '../../data/use-grocery-items.ts';
 import { GroceryView } from './GroceryView.tsx';
@@ -23,7 +27,6 @@ import {
   ADD_SPINACH,
   ADD_YOGURT,
   createSyncedTestApp,
-  fakeTimersForDexie,
   renderInApp,
   SAM,
   settleUntil,
@@ -146,18 +149,32 @@ interface ShownSection {
   readonly rows: readonly string[];
 }
 
+/** The element that holds the list's sections and anything beside them. */
+function getList(): HTMLElement {
+  const [firstSection] = screen.getAllByRole('region');
+  const list = firstSection?.parentElement ?? null;
+  if (list === null) throw new Error('The list has no section');
+  return list;
+}
+
 /**
  * The list as shown, in order: each section as readSection reads it, and the
  * text of anything beside them, so that a stray sentence shows too.
  */
 function readList(): (ShownSection | string)[] {
-  const [firstSection] = screen.getAllByRole('region');
-  const list = firstSection?.parentElement ?? null;
-  if (list === null) throw new Error('The list has no section');
-  return Array.from(list.children, (child) =>
+  return Array.from(getList().children, (child) =>
     child instanceof HTMLElement && child.tagName === 'SECTION'
       ? readSection(child)
       : child.textContent,
+  );
+}
+
+/** Whether the first node comes before the second in the page. */
+function comesBefore(first: Node, second: Node): boolean {
+  return (
+    (first.compareDocumentPosition(second) &
+      Node.DOCUMENT_POSITION_FOLLOWING) !==
+    0
   );
 }
 
@@ -621,7 +638,14 @@ describe('GroceryView when something goes wrong', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toBe('');
     });
-    expect({ logged: logError.mock.calls, list: readList() }).toEqual({
+    expect({
+      logged: logError.mock.calls,
+      list: readList(),
+      // The alert is pinned to the top of the screen, which it reaches only
+      // from above the list: under it, it would never follow a tap made
+      // higher up.
+      isAlertAboveTheList: comesBefore(screen.getByRole('alert'), getList()),
+    }).toEqual({
       logged: [
         [CHANGE_FAILED, expect.objectContaining({ message: sayingDiskFull })],
       ],
@@ -631,6 +655,7 @@ describe('GroceryView when something goes wrong', () => {
         DAIRY,
         { heading: 'Bought', rows: ['[x] ~Spinach~ Baby leaves'] },
       ],
+      isAlertAboveTheList: true,
     });
   });
 

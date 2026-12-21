@@ -19,10 +19,8 @@ import {
   createConnectivity,
 } from '../data/connectivity.ts';
 import { createTestAppData } from '../data/test-app-data.ts';
-import {
-  fakeTimersForDexie,
-  settleUntil,
-} from '../features/grocery/test-support.tsx';
+import { fakeTimersForDexie } from '../data/test-support.ts';
+import { settleUntil } from '../features/grocery/test-support.tsx';
 import {
   AppUpdates,
   type BrowserPage,
