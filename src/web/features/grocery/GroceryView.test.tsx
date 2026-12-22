@@ -475,6 +475,20 @@ function tapOnTheSheet(sheet: HTMLElement, name: string): void {
   fireEvent.click(within(sheet).getByRole('button', { name }));
 }
 
+/**
+ * Taps Remove from the list on the item's sheet and waits for the sheet to
+ * close, which it does by itself, as the list loses the item, while the
+ * removal's answer is held back.
+ */
+async function removeFromItsSheet(itemName: string): Promise<void> {
+  tapOnTheSheet(await openTheEditSheet(itemName), REMOVE);
+  await waitFor(() => {
+    expect(
+      screen.queryByRole('region', { name: `Edit ${itemName}` }),
+    ).toBeNull();
+  });
+}
+
 /** What the edit sheet shows: its heading, then each field, the category by its label. */
 function readSheet(sheet: HTMLElement) {
   const quantity = within(sheet).getByRole('group', { name: 'Quantity' });
@@ -530,6 +544,30 @@ function holdTable(db: GroceryDb, held: Table): () => Promise<void> {
   return async () => {
     isHeld = false;
     await holding;
+  };
+}
+
+/**
+ * Holds back each removal's answer, once its write is in, until the function
+ * it returns lets go and gives the answer a turn to reach the view: so the
+ * list loses the item, and its sheet closes by itself, before the removal
+ * has answered.
+ */
+function holdTheRemovalsAnswer(actions: GroceryActions): () => Promise<void> {
+  const removeNow = actions.deleteItem;
+  const answer = Promise.withResolvers<undefined>();
+  vi.spyOn(actions, 'deleteItem').mockImplementation(async (itemId) => {
+    const result = await removeNow(itemId);
+    await answer.promise;
+    return result;
+  });
+  return async () => {
+    await act(async () => {
+      answer.resolve(undefined);
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    });
   };
 }
 
@@ -2238,13 +2276,7 @@ describe('GroceryView editing an item', () => {
 
   it("says nothing after this device's own Remove, though the list loses the item and closes the sheet by itself before the removal has answered", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
-    const removeNow = app.actions.deleteItem;
-    const answer = Promise.withResolvers<undefined>();
-    vi.spyOn(app.actions, 'deleteItem').mockImplementation(async (itemId) => {
-      const result = await removeNow(itemId);
-      await answer.promise;
-      return result;
-    });
+    const letTheAnswerGo = holdTheRemovalsAnswer(app.actions);
     renderInApp(<GroceryView layout="phone" />, app);
     const sheet = await openTheEditSheet('Yogurt');
     const said = watchText(getViewAlert());
@@ -2260,12 +2292,7 @@ describe('GroceryView editing an item', () => {
       });
     });
 
-    await act(async () => {
-      answer.resolve(undefined);
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-    });
+    await letTheAnswerGo();
 
     expect({
       said: said.stop(),
@@ -2280,6 +2307,59 @@ describe('GroceryView editing an item', () => {
       ],
       isOpenerFocused: true,
     });
+  });
+
+  // A removal can answer after its sheet has closed by itself. Whatever was
+  // opened in between stays as it is.
+  it("keeps another item's sheet open, with its heading focused, when this device's removal answers after its own sheet closed by itself", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    const letTheAnswerGo = holdTheRemovalsAnswer(app.actions);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await removeFromItsSheet('Yogurt');
+    const sheet = await openTheEditSheet('Bagels');
+
+    await letTheAnswerGo();
+
+    expect({
+      isSheetOpen: sheet.isConnected,
+      isHeadingFocused:
+        document.activeElement === within(sheet).getByRole('heading'),
+    }).toEqual({ isSheetOpen: true, isHeadingFocused: true });
+  });
+
+  it("keeps the add sheet open, with its name focused, when this device's removal answers after its sheet closed by itself", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    const letTheAnswerGo = holdTheRemovalsAnswer(app.actions);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await removeFromItsSheet('Yogurt');
+    await openTheSheet();
+    const form = screen.getByRole('form', { name: ADD_AN_ITEM });
+
+    await letTheAnswerGo();
+
+    expect({
+      isFormOpen: form.isConnected,
+      isNameFocused:
+        document.activeElement ===
+        within(form).getByRole('textbox', { name: 'Name' }),
+    }).toEqual({ isFormOpen: true, isNameFocused: true });
+  });
+
+  it("leaves the focus on another row's Edit, once that row's sheet has been opened and cancelled, when this device's removal answers after its own sheet closed by itself", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    const letTheAnswerGo = holdTheRemovalsAnswer(app.actions);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await removeFromItsSheet('Yogurt');
+    tapOnTheSheet(await openTheEditSheet('Bagels'), CANCEL);
+    const editBagels = screen.getByRole('button', { name: 'Edit Bagels' });
+    const isEditFocusedFirst = document.activeElement === editBagels;
+
+    await letTheAnswerGo();
+
+    expect({
+      isEditFocusedFirst,
+      isEditFocused: document.activeElement === editBagels,
+    }).toEqual({ isEditFocusedFirst: true, isEditFocused: true });
   });
 
   it("says so when another device removes the item of the next sheet opened after this device's own Remove", async () => {

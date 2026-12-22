@@ -155,8 +155,8 @@ const ADD_MILK_AGAIN = {
 } as const satisfies GroceryIntent;
 
 // An intent the schema doesn't know, as a newer app could send one.
-const PIN_EGGS = {
-  intent: 'PinStaple',
+const FUTURE_INTENT = {
+  intent: 'FutureIntent',
   mutationId: mutationId(12),
   itemId: ADD_EGGS.itemId,
   occurredAt: '2026-11-28T16:09:41.905Z',
@@ -209,7 +209,7 @@ const DUPLICATE = { status: 'duplicate' } as const;
 
 // Each kind of answer once: applied, rejected as unreadable, rejected by
 // applyIntent, and duplicate.
-const BATCH_OF_EVERY_ANSWER = [ADD_MILK, PIN_EGGS, MARK_UNKNOWN, ADD_MILK];
+const BATCH_OF_EVERY_ANSWER = [ADD_MILK, FUTURE_INTENT, MARK_UNKNOWN, ADD_MILK];
 
 // What a later push in these tests builds on: three items, one deleted.
 const FIRST_BATCH = [ADD_MILK, ADD_EGGS, ADD_BREAD, DELETE_BREAD];
@@ -225,7 +225,7 @@ const MIXED_BATCH = [
   MARK_UNKNOWN, // item-not-found
   MARK_BREAD, // item-deleted
   ADD_MILK_AGAIN, // item-exists
-  PIN_EGGS, // invalid-mutation
+  FUTURE_INTENT, // invalid-mutation
   42, // invalid-mutation
 ];
 

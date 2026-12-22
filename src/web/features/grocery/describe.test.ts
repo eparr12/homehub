@@ -88,8 +88,8 @@ const MOVE_MILK_TO_A_NEWER_CATEGORY = {
 } as unknown as GroceryIntent;
 // A newer app's intent, which a rollback can leave in the outbox for an older
 // server to refuse. This version's type can't describe it, so it needs a cast.
-const PIN_MILK = {
-  intent: 'PinStaple',
+const FUTURE_INTENT = {
+  intent: 'FutureIntent',
   ...ON_THE_PHONE,
   itemId: MILK_ID,
 } as unknown as GroceryIntent;
@@ -376,7 +376,7 @@ describe('describeRejected', () => {
   it("calls an intent this version doesn't know a change", () => {
     expect(
       describeRejected(
-        { intent: PIN_MILK, reason: 'invalid-mutation' },
+        { intent: FUTURE_INTENT, reason: 'invalid-mutation' },
         'Milk',
       ),
     ).toBe("A change didn't go through: the server couldn't read the change.");

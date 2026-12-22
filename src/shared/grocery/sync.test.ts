@@ -87,9 +87,9 @@ const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
 // intents at all.
 const UNREADABLE = [
   {
-    what: "an intent the schema doesn't know, PinStaple,",
+    what: "an intent the schema doesn't know, FutureIntent,",
     entry: {
-      intent: 'PinStaple',
+      intent: 'FutureIntent',
       mutationId: '01a22410-7c2e-7b5a-9e3d-2c8f1a6b0d94',
       itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
       occurredAt: '2026-11-28T15:02:19.340Z',
@@ -358,7 +358,7 @@ describe('pushRequestSchema without compiled parsers', () => {
     {
       what: 'a batch with an unreadable entry',
       body: {
-        mutations: [ADD_ITEM, { ...MARK_PURCHASED, intent: 'PinStaple' }],
+        mutations: [ADD_ITEM, { ...MARK_PURCHASED, intent: 'FutureIntent' }],
       },
     },
     {

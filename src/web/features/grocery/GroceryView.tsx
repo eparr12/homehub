@@ -176,7 +176,9 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
           setShown((current) => withRemoving(current, edited.id, isRemoving));
         }}
         onDone={(outcome) => {
-          setShown(listAfterEdit(outcome, edited.id, layout));
+          setShown((current) =>
+            listAfterEdit(current, outcome, edited.id, layout),
+          );
         }}
       />
     );
@@ -324,13 +326,19 @@ function AddSheet({ run, onBack }: AddSheetProps) {
 
 /**
  * The list as an edit sheet leaves it: with that row's Edit focused once the
- * item is kept, and focused as a removal leaves it once it's removed.
+ * item is kept, and focused as a removal leaves it once it's removed. Only
+ * while what's shown is still that item's sheet, as withRemoving checks too:
+ * a removal can answer after its sheet has closed by itself, and by then
+ * another item's sheet, the add sheet or the list with its own focus may have
+ * taken the sheet's place, which the late answer leaves as it is.
  */
 function listAfterEdit(
+  shown: Shown,
   outcome: EditOutcome,
   itemId: string,
   layout: GroceryLayout,
 ): Shown {
+  if (shown.view !== 'edit-sheet' || shown.itemId !== itemId) return shown;
   if (outcome === 'kept') {
     return {
       view: 'list',

@@ -150,7 +150,7 @@ const MARK_OTHER_PURCHASED = {
 // outbox before a rollback. The outbox's type can't tell, so the first needs a
 // cast, and each would change the item if it were applied as it is.
 const UNKNOWN_INTENT = {
-  intent: 'PinStaple',
+  intent: 'FutureIntent',
   ...madeNow(ITEM_ID),
 } as unknown as GroceryIntent;
 const NOTES_PAST_THE_LIMIT = {
