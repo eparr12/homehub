@@ -14,10 +14,13 @@ const PHONE_TARGET_PX = 48;
 // that nameSchema takes, and the run alone is wider than a phone's screen.
 const UNBROKEN_RUN = 'W'.repeat(43);
 const NAME_MISSING = 'Give the item a name.';
+// Long enough to outlast an add many times over in either engine: one takes
+// about 10 ms in Chromium and 200 in Playwright's WebKit on Windows.
+const STORM_MS = 1_000;
 
 // Every test adds to the one list that the tests share on the server, so each
 // names its item with a UUID of its own, reads only that item, and never
-// counts rows.
+// counts the list's rows.
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -48,6 +51,23 @@ test('adds an item under Produce, then moves it under Bought once it is checked 
   await expect(
     produce.getByRole('checkbox', { name, exact: true }),
   ).toHaveCount(0);
+});
+
+test('adds an item once while Add is clicked in every task for a second', async ({
+  page,
+}) => {
+  const name = `Pears ${v7()}`;
+  await addAnItem(page).tap();
+  const form = sheet(page);
+  await form.getByRole('textbox', { name: 'Name' }).fill(name);
+
+  await clickInEveryTask(
+    form.getByRole('button', { name: 'Add', exact: true }),
+    STORM_MS,
+  );
+  await backToTheList(page).tap();
+
+  await expect(row(page, name)).toHaveCount(1);
 });
 
 test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets', async ({
@@ -146,6 +166,34 @@ async function addFromTheSheet(page: Page, name: string): Promise<void> {
   await form.getByRole('textbox', { name: 'Name' }).fill(name);
   await form.getByRole('button', { name: 'Add', exact: true }).tap();
   await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
+}
+
+/**
+ * Clicks the button once in every task for that long, each task a message on
+ * a MessageChannel. So a click lands between an add's end and React drawing
+ * the emptied form, where a guard held in a ref would already be let go. Each
+ * task clicks once: React draws only between tasks, so two clicks in one task
+ * add twice even with the guard, and no finger or key makes them.
+ */
+async function clickInEveryTask(button: Locator, forMs: number): Promise<void> {
+  await button.evaluate(
+    (element: HTMLElement, stormMs: number) =>
+      new Promise<void>((resolve) => {
+        const end = performance.now() + stormMs;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          if (performance.now() >= end) {
+            channel.port1.close();
+            resolve();
+            return;
+          }
+          element.click();
+          channel.port2.postMessage(null);
+        };
+        channel.port2.postMessage(null);
+      }),
+    forMs,
+  );
 }
 
 /** Adds an item from its name alone through the sheet, and goes back to the list. */
