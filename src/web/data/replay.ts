@@ -126,9 +126,11 @@ export type LocalItemOutcome =
  * item for no change. The reducer is typed for the shared item, and a
  * LocalItem may hold what only a newer server sends: a category off this
  * version's list, a longer name, a field it doesn't know (local-item.ts).
- * The cast holds because applyIntent reads only an item's id, status,
- * quantity, notes and isDeleted, whose types the two share, and copies every
- * other field as it is. It never parses the item.
+ * The cast holds because applyIntent reads only an item's id, status and
+ * isDeleted, whose types the two share, and its quantity, notes, name and
+ * category, each only to compare with an intent's value, which a value this
+ * version's schemas refuse never equals; and it copies every other field as
+ * it is. It never parses the item.
  */
 export function applyToLocalItem(
   item: LocalItem | undefined,

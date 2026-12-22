@@ -9,6 +9,7 @@ import type { Table } from 'dexie';
 import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import type { GroceryActions } from '../../data/grocery-actions.ts';
 import { type GroceryDb, readMeta } from '../../data/grocery-db.ts';
 import type { LocalItem } from '../../data/local-item.ts';
 import { createTestAppData } from '../../data/test-app-data.ts';
@@ -59,6 +60,22 @@ const NOTHING_LEFT = 'Nothing left to buy.';
 const NOT_SAVED = "That change couldn't be saved on this device. Try again.";
 const CHANGE_FAILED = 'grocery change failed';
 const NO_LONGER_ON_THE_LIST = 'That item is no longer on the list.';
+const NAME_MISSING = 'Give the item a name.';
+// Every category's label, in GROCERY_CATEGORIES' order.
+const CATEGORY_LABELS = [
+  'Produce',
+  'Bakery',
+  'Deli',
+  'Meat',
+  'Dairy',
+  'Frozen',
+  'Pantry',
+  'Snacks',
+  'Beverages',
+  'Household',
+  'Personal care',
+  'Other',
+];
 // The edit sheet's buttons.
 const SAVE = 'Save';
 const CANCEL = 'Cancel';
@@ -135,6 +152,12 @@ const WIPES_WITH_501_CHARACTERS_OF_NOTES: LocalItem = {
   ...WIPES_FROM_A_NEWER_SERVER,
   notes: `${'Unscented. '.repeat(45)}Gentle`,
 };
+// Wipes, then 6 runs of 11 characters and 10 more, make 81, one over the
+// limit.
+const WIPES_WITH_81_CHARACTERS_OF_NAME: LocalItem = {
+  ...WIPES_FROM_A_NEWER_SERVER,
+  name: `Wipes${', unscented'.repeat(6)}, big pack`,
+};
 
 // sam's removals on the wall.
 const REMOVE_YOGURT = removeOnTheWall(
@@ -162,6 +185,22 @@ const SET_YOGURT_NOTES: GroceryIntent = {
   itemId: ADD_YOGURT.itemId,
   notes: 'Greek, the small tub',
   occurredAt: '2026-11-28T15:55:17.693Z',
+  device: WALL_DEVICE,
+};
+const RENAME_YOGURT: GroceryIntent = {
+  intent: 'RenameItem',
+  mutationId: '01a222d5-9a3e-7c61-8b24-5e0f7d1a3c96',
+  itemId: ADD_YOGURT.itemId,
+  name: 'Greek yogurt',
+  occurredAt: '2026-11-28T15:56:02.381Z',
+  device: WALL_DEVICE,
+};
+const MOVE_YOGURT: GroceryIntent = {
+  intent: 'SetCategory',
+  mutationId: '01a222d6-3f8b-7d02-a9e5-2c6b4f8d0e13',
+  itemId: ADD_YOGURT.itemId,
+  category: 'frozen',
+  occurredAt: '2026-11-28T15:56:40.127Z',
   device: WALL_DEVICE,
 };
 
@@ -229,8 +268,18 @@ function removeOnTheWall(
   };
 }
 
-/** A new quantity or new notes, as the edit sheet's Save sends them. */
+/** A new name, category, quantity or notes, as the edit sheet's Save sends them. */
 type SavedChange =
+  | {
+      readonly intent: 'RenameItem';
+      readonly itemId: string;
+      readonly name: string;
+    }
+  | {
+      readonly intent: 'SetCategory';
+      readonly itemId: string;
+      readonly category: string;
+    }
   | {
       readonly intent: 'SetQuantity';
       readonly itemId: string;
@@ -256,6 +305,20 @@ function queued(seq: number, change: SavedChange) {
       device: TEST_DEVICE_NAME,
     },
   };
+}
+
+/**
+ * Spies on the four actions that the edit sheet's Save runs, each still doing
+ * its work, and answers a reader of every call made to them since.
+ */
+function spyOnTheSheetsActions(actions: GroceryActions): () => unknown[] {
+  const spies = [
+    vi.spyOn(actions, 'renameItem'),
+    vi.spyOn(actions, 'setCategory'),
+    vi.spyOn(actions, 'setQuantity'),
+    vi.spyOn(actions, 'editNotes'),
+  ];
+  return () => spies.flatMap((spy): unknown[] => spy.mock.calls);
 }
 
 /** The change this device queues first: its first ID, the clock's start and its name. */
@@ -339,14 +402,15 @@ function tapRow(name: string): void {
 }
 
 /**
- * The view's alert for a tap: the second of the alerts outside any form,
+ * The view's alert for a tap: the second of the alerts outside any form or
+ * section, such as the edit sheet, which hold the alerts of their fields,
  * since the sync's, which says why the sync has stopped, is above everything
  * else.
  */
 function getViewAlert(): HTMLElement {
   const [, viewAlert] = screen
     .getAllByRole('alert')
-    .filter((alert) => alert.closest('form') === null);
+    .filter((alert) => alert.closest('form, section') === null);
   if (viewAlert === undefined) throw new Error('The view has no alert');
   return viewAlert;
 }
@@ -365,6 +429,31 @@ async function openTheEditSheet(itemName: string): Promise<HTMLElement> {
     await screen.findByRole('button', { name: `Edit ${itemName}` }),
   );
   return screen.getByRole('region', { name: `Edit ${itemName}` });
+}
+
+function nameOf(sheet: HTMLElement): HTMLInputElement {
+  return within(sheet).getByRole<HTMLInputElement>('textbox', {
+    name: 'Name',
+  });
+}
+
+function typeName(sheet: HTMLElement, name: string): void {
+  fireEvent.change(nameOf(sheet), { target: { value: name } });
+}
+
+function categoryOf(sheet: HTMLElement): HTMLSelectElement {
+  return within(sheet).getByRole<HTMLSelectElement>('combobox', {
+    name: 'Category',
+  });
+}
+
+/** Picks a category by its label, as a finger picks it from the list. */
+function chooseCategory(sheet: HTMLElement, label: string): void {
+  const field = categoryOf(sheet);
+  within(field).getByRole<HTMLOptionElement>('option', {
+    name: label,
+  }).selected = true;
+  fireEvent.change(field);
 }
 
 function notesOf(sheet: HTMLElement): HTMLTextAreaElement {
@@ -386,12 +475,13 @@ function tapOnTheSheet(sheet: HTMLElement, name: string): void {
   fireEvent.click(within(sheet).getByRole('button', { name }));
 }
 
-/** What the edit sheet shows: its heading, the category, the quantity and the notes. */
+/** What the edit sheet shows: its heading, then each field, the category by its label. */
 function readSheet(sheet: HTMLElement) {
   const quantity = within(sheet).getByRole('group', { name: 'Quantity' });
   return {
     heading: within(sheet).getByRole('heading').textContent,
-    category: within(sheet).getByRole('definition').textContent,
+    name: nameOf(sheet).value,
+    category: categoryOf(sheet).selectedOptions[0]?.textContent,
     quantity: quantity.querySelector('[aria-live]')?.textContent,
     notes: notesOf(sheet).value,
   };
@@ -1261,14 +1351,19 @@ describe('GroceryView adding an item', () => {
 });
 
 describe('GroceryView editing an item', () => {
-  it("opens the item's sheet in the list's place on its Edit, under the alert, with its category, quantity and notes, and its heading focused", async () => {
+  it("opens the item's sheet in the list's place on its Edit, under the alert, with its name, category, quantity and notes in that order, and its heading focused", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     renderInApp(<GroceryView layout="phone" />, app);
 
     const sheet = await openTheEditSheet('Yogurt');
 
+    const quantity = within(sheet).getByRole('group', { name: 'Quantity' });
     expect({
       ...readSheet(sheet),
+      isInTheFieldsOrder:
+        comesBefore(nameOf(sheet), categoryOf(sheet)) &&
+        comesBefore(categoryOf(sheet), quantity) &&
+        comesBefore(quantity, notesOf(sheet)),
       isHeadingFocused:
         document.activeElement === within(sheet).getByRole('heading'),
       isAlertAboveTheSheet: comesBefore(getViewAlert(), sheet),
@@ -1276,14 +1371,25 @@ describe('GroceryView editing an item', () => {
       opener: screen.queryByRole('button', { name: ADD_AN_ITEM }),
     }).toEqual({
       heading: 'Edit Yogurt',
+      name: 'Yogurt',
       category: 'Dairy',
       quantity: '2',
       notes: 'Plain, the big tub',
+      isInTheFieldsOrder: true,
       isHeadingFocused: true,
       isAlertAboveTheSheet: true,
       rows: [],
       opener: null,
     });
+  });
+
+  it('limits the name to 80 characters, as the shared schema does', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const sheet = await openTheEditSheet('Yogurt');
+
+    expect(nameOf(sheet).maxLength).toBe(80);
   });
 
   it('limits the notes to 500 characters, as the shared schema does', async () => {
@@ -1295,7 +1401,50 @@ describe('GroceryView editing an item', () => {
     expect(notesOf(sheet).maxLength).toBe(500);
   });
 
+  it("offers every category by its label, in the list's order", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const sheet = await openTheEditSheet('Yogurt');
+
+    expect(
+      within(categoryOf(sheet))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(CATEGORY_LABELS);
+  });
+
   it.each([
+    {
+      field: 'name',
+      change: RENAME_YOGURT,
+      edit: (sheet: HTMLElement) => {
+        stepUp(sheet);
+      },
+      read: (sheet: HTMLElement) => readSheet(sheet).name,
+      shown: 'Greek yogurt',
+      entry: queued(1, {
+        intent: 'SetQuantity',
+        itemId: ADD_YOGURT.itemId,
+        quantity: 3,
+      }),
+      row: 'Greek yogurt × 3 Plain, the big tub',
+    },
+    {
+      field: 'category',
+      change: MOVE_YOGURT,
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, 'Greek');
+      },
+      read: (sheet: HTMLElement) => readSheet(sheet).category,
+      shown: 'Frozen',
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: ADD_YOGURT.itemId,
+        notes: 'Greek',
+      }),
+      row: 'Yogurt × 2 Greek',
+    },
     {
       field: 'quantity',
       change: SET_YOGURT_TO_5,
@@ -1387,6 +1536,206 @@ describe('GroceryView editing an item', () => {
     });
   });
 
+  it("queues one RenameItem, with the name trimmed, for a new name, and shows the list with the renamed row's Edit focused", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    typeName(sheet, '  Greek yogurt\t');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    await screen.findByRole('checkbox', {
+      name: 'Greek yogurt × 2 Plain, the big tub',
+    });
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      list: readList(),
+      isEditFocused:
+        document.activeElement ===
+        screen.getByRole('button', { name: 'Edit Greek yogurt' }),
+    }).toEqual({
+      outbox: [
+        queued(1, {
+          intent: 'RenameItem',
+          itemId: ADD_YOGURT.itemId,
+          name: 'Greek yogurt',
+        }),
+      ],
+      list: [
+        PRODUCE,
+        BAKERY,
+        { heading: 'Dairy', rows: ['[ ] Greek yogurt × 2 Plain, the big tub'] },
+      ],
+      isEditFocused: true,
+    });
+  });
+
+  it('queues one RenameItem for a name that differs only in a capital letter', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    typeName(sheet, 'yogurt');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    await screen.findByRole('checkbox', {
+      name: 'yogurt × 2 Plain, the big tub',
+    });
+    expect(await app.db.outbox.toArray()).toEqual([
+      queued(1, {
+        intent: 'RenameItem',
+        itemId: ADD_YOGURT.itemId,
+        name: 'yogurt',
+      }),
+    ]);
+  });
+
+  it("queues one SetCategory for a new category, and shows the row under its new heading with its Edit focused, though the row's element is a new one there", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    chooseCategory(sheet, 'Deli');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    const deli = await screen.findByRole('region', { name: 'Deli' });
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      list: readList(),
+      isEditFocused:
+        document.activeElement ===
+        within(deli).getByRole('button', { name: 'Edit Yogurt' }),
+    }).toEqual({
+      outbox: [
+        queued(1, {
+          intent: 'SetCategory',
+          itemId: ADD_YOGURT.itemId,
+          category: 'deli',
+        }),
+      ],
+      list: [PRODUCE, BAKERY, { heading: 'Deli', rows: [`[ ] ${YOGURT_ROW}`] }],
+      isEditFocused: true,
+    });
+  });
+
+  it('queues a RenameItem, a SetCategory, a SetQuantity and an EditNotes, in that order, once every field has changed', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    typeName(sheet, 'Greek yogurt');
+    chooseCategory(sheet, 'Deli');
+    stepUp(sheet);
+    typeNotes(sheet, 'The small tub');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    // The last change shows last, once the list's live query has them all.
+    await screen.findByRole('checkbox', {
+      name: 'Greek yogurt × 3 The small tub',
+    });
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      list: readList(),
+    }).toEqual({
+      outbox: [
+        queued(1, {
+          intent: 'RenameItem',
+          itemId: ADD_YOGURT.itemId,
+          name: 'Greek yogurt',
+        }),
+        queued(2, {
+          intent: 'SetCategory',
+          itemId: ADD_YOGURT.itemId,
+          category: 'deli',
+        }),
+        queued(3, {
+          intent: 'SetQuantity',
+          itemId: ADD_YOGURT.itemId,
+          quantity: 3,
+        }),
+        queued(4, {
+          intent: 'EditNotes',
+          itemId: ADD_YOGURT.itemId,
+          notes: 'The small tub',
+        }),
+      ],
+      list: [
+        PRODUCE,
+        BAKERY,
+        { heading: 'Deli', rows: ['[ ] Greek yogurt × 3 The small tub'] },
+      ],
+    });
+  });
+
+  it.each([
+    { change: 'emptied', name: '' },
+    { change: 'left with spaces alone', name: ' \t ' },
+  ])(
+    'asks for a name under its field, which is invalid, described by the question and focused, and sends nothing, on Save with the name $change',
+    async ({ name }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      const calls = spyOnTheSheetsActions(app.actions);
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      typeName(sheet, name);
+      chooseCategory(sheet, 'Deli');
+      stepUp(sheet);
+
+      tapOnTheSheet(sheet, SAVE);
+
+      const asked = within(sheet).getByRole('alert');
+      expect({
+        asked: asked.textContent,
+        isUnderTheName:
+          comesBefore(nameOf(sheet), asked) &&
+          comesBefore(asked, categoryOf(sheet)),
+        isNameInvalid: nameOf(sheet).getAttribute('aria-invalid'),
+        isNameDescribed:
+          within(sheet).queryByRole('textbox', {
+            name: 'Name',
+            description: NAME_MISSING,
+          }) === nameOf(sheet),
+        isNameFocused: document.activeElement === nameOf(sheet),
+        isSheetOpen: sheet.isConnected,
+        calls: calls(),
+        outbox: await app.db.outbox.toArray(),
+      }).toEqual({
+        asked: NAME_MISSING,
+        isUnderTheName: true,
+        isNameInvalid: 'true',
+        isNameDescribed: true,
+        isNameFocused: true,
+        isSheetOpen: true,
+        calls: [],
+        outbox: [],
+      });
+    },
+  );
+
+  it('takes the question away, and the name is valid again, on the next Save with a name', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    // Turned down, so that the sheet stays open to be read.
+    vi.spyOn(app.actions, 'renameItem').mockResolvedValue({
+      ok: false,
+      reason: 'item-deleted',
+    });
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    typeName(sheet, '');
+    tapOnTheSheet(sheet, SAVE);
+    const askedFirst = within(sheet).getByRole('alert').textContent;
+    typeName(sheet, 'Greek yogurt');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    await screen.findByText(NO_LONGER_ON_THE_LIST);
+    expect({
+      askedFirst,
+      asked: within(sheet).getByRole('alert').textContent,
+      isNameInvalid: nameOf(sheet).getAttribute('aria-invalid'),
+    }).toEqual({ askedFirst: NAME_MISSING, asked: '', isNameInvalid: 'false' });
+  });
+
   it.each([
     {
       change: 'the quantity alone has changed',
@@ -1438,6 +1787,32 @@ describe('GroceryView editing an item', () => {
 
   it.each([
     {
+      held: "a category this version doesn't know",
+      row: WIPES_FROM_A_NEWER_SERVER,
+      edit: (sheet: HTMLElement) => {
+        stepUp(sheet);
+      },
+      entry: queued(1, {
+        intent: 'SetQuantity',
+        itemId: WIPES_FROM_A_NEWER_SERVER.id,
+        quantity: 4,
+      }),
+      shown: 'Wipes × 4 Unscented',
+    },
+    {
+      held: 'a name of 81 characters',
+      row: WIPES_WITH_81_CHARACTERS_OF_NAME,
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, 'Unscented, the big pack');
+      },
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: WIPES_FROM_A_NEWER_SERVER.id,
+        notes: 'Unscented, the big pack',
+      }),
+      shown: `${WIPES_WITH_81_CHARACTERS_OF_NAME.name} × 3 Unscented, the big pack`,
+    },
+    {
       held: 'a quantity of 150',
       row: WIPES_BY_THE_150,
       edit: (sheet: HTMLElement) => {
@@ -1470,7 +1845,7 @@ describe('GroceryView editing an item', () => {
       app.server.putRow(row);
       await app.syncOnce();
       renderInApp(<GroceryView layout="phone" />, app);
-      const sheet = await openTheEditSheet('Wipes');
+      const sheet = await openTheEditSheet(row.name);
       edit(sheet);
 
       tapOnTheSheet(sheet, SAVE);
@@ -1479,6 +1854,35 @@ describe('GroceryView editing an item', () => {
       expect(await app.db.outbox.toArray()).toEqual([entry]);
     },
   );
+
+  it("shows a category this version doesn't know as Other, and queues one SetCategory once Other is picked", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    app.server.putRow(WIPES_FROM_A_NEWER_SERVER);
+    await app.syncOnce();
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Wipes');
+    const shownFirst = readSheet(sheet).category;
+    chooseCategory(sheet, 'Other');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    // The row stays under Other, so the list shows nothing new: its Edit
+    // shows that the sheet has closed, which it does once the change is in.
+    await screen.findByRole('button', { name: 'Edit Wipes' });
+    expect({
+      shownFirst,
+      outbox: await app.db.outbox.toArray(),
+    }).toEqual({
+      shownFirst: 'Other',
+      outbox: [
+        queued(1, {
+          intent: 'SetCategory',
+          itemId: WIPES_FROM_A_NEWER_SERVER.id,
+          category: 'other',
+        }),
+      ],
+    });
+  });
 
   it.each([
     { action: 'setQuantity', entries: [] },
@@ -1518,11 +1922,76 @@ describe('GroceryView editing an item', () => {
         isSheetOpen: true,
         sheet: {
           heading: 'Edit Yogurt',
+          name: 'Yogurt',
           category: 'Dairy',
           quantity: '3',
           notes: 'Greek',
         },
         outbox: entries,
+      });
+    },
+  );
+
+  // Each edits the field whose action is turned down and those after it, so
+  // that what comes after it shows, and none before it, so that the item, and
+  // with it the heading, stays as it was.
+  it.each([
+    {
+      action: 'renameItem',
+      edit: (sheet: HTMLElement) => {
+        typeName(sheet, 'Greek yogurt');
+        chooseCategory(sheet, 'Deli');
+        stepUp(sheet);
+        typeNotes(sheet, 'Greek');
+      },
+      sheet: {
+        heading: 'Edit Yogurt',
+        name: 'Greek yogurt',
+        category: 'Deli',
+        quantity: '3',
+        notes: 'Greek',
+      },
+    },
+    {
+      action: 'setCategory',
+      edit: (sheet: HTMLElement) => {
+        chooseCategory(sheet, 'Deli');
+        stepUp(sheet);
+        typeNotes(sheet, 'Greek');
+      },
+      sheet: {
+        heading: 'Edit Yogurt',
+        name: 'Yogurt',
+        category: 'Deli',
+        quantity: '3',
+        notes: 'Greek',
+      },
+    },
+  ] as const)(
+    'keeps the sheet open with what was typed and picked under its heading as it was, says why in the alert and sends nothing after it when $action is turned down',
+    async ({ action, edit, sheet: shown }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      vi.spyOn(app.actions, action).mockResolvedValue({
+        ok: false,
+        reason: 'item-deleted',
+      });
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      edit(sheet);
+
+      tapOnTheSheet(sheet, SAVE);
+
+      await screen.findByText(NO_LONGER_ON_THE_LIST);
+      expect({
+        alert: getViewAlert().textContent,
+        isSheetOpen: sheet.isConnected,
+        sheet: readSheet(sheet),
+        outbox: await app.db.outbox.toArray(),
+      }).toEqual({
+        alert: NO_LONGER_ON_THE_LIST,
+        isSheetOpen: true,
+        sheet: shown,
+        outbox: [],
       });
     },
   );
@@ -1541,6 +2010,21 @@ describe('GroceryView editing an item', () => {
       },
     },
     {
+      button: SAVE,
+      change: 'only space around the name',
+      edit: (sheet: HTMLElement) => {
+        typeName(sheet, ' Yogurt\n');
+      },
+    },
+    {
+      button: SAVE,
+      change: 'a category picked and picked back',
+      edit: (sheet: HTMLElement) => {
+        chooseCategory(sheet, 'Deli');
+        chooseCategory(sheet, 'Dairy');
+      },
+    },
+    {
       button: CANCEL,
       change: 'nothing changed',
       edit: () => undefined,
@@ -1556,8 +2040,7 @@ describe('GroceryView editing an item', () => {
     "sends nothing on $button with $change, and shows the list with that row's Edit focused",
     async ({ button, edit }) => {
       const app = await createSyncedTestApp(ADD_GROCERIES);
-      const setQuantity = vi.spyOn(app.actions, 'setQuantity');
-      const editNotes = vi.spyOn(app.actions, 'editNotes');
+      const calls = spyOnTheSheetsActions(app.actions);
       renderInApp(<GroceryView layout="phone" />, app);
       const sheet = await openTheEditSheet('Yogurt');
       edit(sheet);
@@ -1568,7 +2051,7 @@ describe('GroceryView editing an item', () => {
         name: 'Edit Yogurt',
       });
       expect({
-        calls: [...setQuantity.mock.calls, ...editNotes.mock.calls],
+        calls: calls(),
         outbox: await app.db.outbox.toArray(),
         list: readList(),
         isEditFocused: document.activeElement === editYogurt,
@@ -1585,6 +2068,8 @@ describe('GroceryView editing an item', () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     renderInApp(<GroceryView layout="phone" />, app);
     const sheet = await openTheEditSheet('Yogurt');
+    typeName(sheet, 'Greek yogurt');
+    chooseCategory(sheet, 'Deli');
     stepUp(sheet);
     typeNotes(sheet, 'Greek');
     tapOnTheSheet(sheet, CANCEL);
@@ -1598,6 +2083,7 @@ describe('GroceryView editing an item', () => {
       outbox: [],
       sheet: {
         heading: 'Edit Yogurt',
+        name: 'Yogurt',
         category: 'Dairy',
         quantity: '2',
         notes: 'Plain, the big tub',
@@ -1690,22 +2176,175 @@ describe('GroceryView editing an item', () => {
     });
   });
 
-  it("closes the sheet by itself once a sync brings another device's removal of its item", async () => {
+  it.each([
+    {
+      layout: 'phone',
+      focus: '"Add an item"',
+      getFocused: () => screen.getByRole('button', { name: ADD_AN_ITEM }),
+    },
+    {
+      layout: 'wall',
+      focus: 'nothing',
+      getFocused: () => document.body,
+    },
+  ] as const)(
+    "closes the sheet by itself once a sync brings another device's removal of its item, says the item is no longer on the list, and focuses $focus, on the $layout",
+    async ({ layout, getFocused }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout={layout} />, app);
+      await openTheEditSheet('Yogurt');
+      app.server.pushAs(SAM, [REMOVE_YOGURT]);
+
+      await app.syncOnce();
+
+      await screen.findByText(NO_LONGER_ON_THE_LIST);
+      expect({
+        sheet: screen.queryByRole('region', { name: 'Edit Yogurt' }),
+        list: readList(),
+        alert: getViewAlert().textContent,
+        isFocused: document.activeElement === getFocused(),
+      }).toEqual({
+        sheet: null,
+        list: [PRODUCE, BAKERY],
+        alert: NO_LONGER_ON_THE_LIST,
+        isFocused: true,
+      });
+    },
+  );
+
+  it("takes away the sentence that another device's removal left with the next change that goes through", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     renderInApp(<GroceryView layout="phone" />, app);
     await openTheEditSheet('Yogurt');
     app.server.pushAs(SAM, [REMOVE_YOGURT]);
+    await app.syncOnce();
+    await screen.findByText(NO_LONGER_ON_THE_LIST);
+
+    tapRow(SPINACH_ROW);
+
+    await screen.findByRole('region', { name: 'Bought' });
+    await waitFor(() => {
+      expect(getViewAlert().textContent).toBe('');
+    });
+    // One more turn, in which a sentence said again at every render would
+    // be back.
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    });
+    expect(getViewAlert().textContent).toBe('');
+  });
+
+  it("says nothing after this device's own Remove, though the list loses the item and closes the sheet by itself before the removal has answered", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    const removeNow = app.actions.deleteItem;
+    const answer = Promise.withResolvers<undefined>();
+    vi.spyOn(app.actions, 'deleteItem').mockImplementation(async (itemId) => {
+      const result = await removeNow(itemId);
+      await answer.promise;
+      return result;
+    });
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    const said = watchText(getViewAlert());
+    tapOnTheSheet(sheet, REMOVE);
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Edit Yogurt' })).toBeNull();
+    });
+    // One more turn, in which an effect of the sheet's closing would say
+    // something.
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    });
+
+    await act(async () => {
+      answer.resolve(undefined);
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    });
+
+    expect({
+      said: said.stop(),
+      outbox: await app.db.outbox.toArray(),
+      isOpenerFocused:
+        document.activeElement ===
+        screen.getByRole('button', { name: ADD_AN_ITEM }),
+    }).toEqual({
+      said: [''],
+      outbox: [
+        { seq: 1, intent: firstChange('DeleteItem', ADD_YOGURT.itemId) },
+      ],
+      isOpenerFocused: true,
+    });
+  });
+
+  it("says so when another device removes the item of the next sheet opened after this device's own Remove", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    tapOnTheSheet(await openTheEditSheet('Yogurt'), REMOVE);
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Dairy' })).toBeNull();
+    });
+    await openTheEditSheet('Bagels');
+    app.server.pushAs(SAM, [REMOVE_BAGELS]);
 
     await app.syncOnce();
 
-    await screen.findByRole('region', { name: 'Produce' });
+    await screen.findByText(NO_LONGER_ON_THE_LIST);
     expect({
-      sheet: screen.queryByRole('region', { name: 'Edit Yogurt' }),
-      list: readList(),
-    }).toEqual({ sheet: null, list: [PRODUCE, BAKERY] });
+      sheet: screen.queryByRole('region', { name: 'Edit Bagels' }),
+      alert: getViewAlert().textContent,
+    }).toEqual({ sheet: null, alert: NO_LONGER_ON_THE_LIST });
   });
 
-  it("gives the row's Edit the focus only as the list shows again, never when a check-off later moves the row", async () => {
+  it("says so when another device removes the item after this device's removal of it couldn't be saved", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    // As a full disk would refuse the removal's outbox entry.
+    const refuse = () => {
+      throw new Error('The disk is full');
+    };
+    app.db.outbox.hook('creating', refuse);
+    tapOnTheSheet(sheet, REMOVE);
+    await screen.findByText(NOT_SAVED);
+    app.db.outbox.hook('creating').unsubscribe(refuse);
+    app.server.pushAs(SAM, [REMOVE_YOGURT]);
+
+    await app.syncOnce();
+
+    await screen.findByText(NO_LONGER_ON_THE_LIST);
+    expect({
+      sheet: screen.queryByRole('region', { name: 'Edit Yogurt' }),
+      alert: getViewAlert().textContent,
+    }).toEqual({ sheet: null, alert: NO_LONGER_ON_THE_LIST });
+  });
+
+  it("moves the focus with the row when another device's check-off moves it while its Edit still has the focus", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    tapOnTheSheet(await openTheEditSheet('Yogurt'), CANCEL);
+    const before = document.activeElement;
+    app.server.pushAs(SAM, [CHECK_OFF_YOGURT]);
+
+    await app.syncOnce();
+
+    const bought = await screen.findByRole('region', { name: 'Bought' });
+    const editInBought = within(bought).getByRole('button', {
+      name: 'Edit Yogurt',
+    });
+    expect({
+      isNewElement: editInBought !== before,
+      isFocused: document.activeElement === editInBought,
+    }).toEqual({ isNewElement: true, isFocused: true });
+  });
+
+  it("gives the row's Edit the focus as the list shows again, and never once the focus has moved on, when a check-off later moves the row", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     renderInApp(<GroceryView layout="phone" />, app);
     const sheet = await openTheEditSheet('Yogurt');

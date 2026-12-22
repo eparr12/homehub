@@ -4,6 +4,7 @@ import type { GroceryActionReason } from '../../data/grocery-actions.ts';
 import type { RejectedChange } from '../../data/grocery-db.ts';
 import type { SyncStopReason } from '../../data/sync-manager.ts';
 import type { SyncStatus } from '../../data/use-sync-status.ts';
+import { CATEGORY_LABELS, listedCategory } from './categories.ts';
 
 const A_MINUTE_MS = 60_000;
 const MINUTES_IN_AN_HOUR = 60;
@@ -101,6 +102,12 @@ function describeAttempt(intent: GroceryIntent, itemName: string): string {
       return `Changing the notes of ${itemName}`;
     case 'DeleteItem':
       return `Removing ${itemName}`;
+    case 'RenameItem':
+      return `Renaming ${itemName} to ${intent.name}`;
+    case 'SetCategory':
+      // Through listedCategory, as the list names it: a rollback can leave a
+      // newer app's move to a category this version doesn't know.
+      return `Moving ${itemName} to ${CATEGORY_LABELS[listedCategory(intent.category)]}`;
     default:
       // A newer app's intent, which a rollback can leave in the outbox: the
       // outbox's type can't tell.

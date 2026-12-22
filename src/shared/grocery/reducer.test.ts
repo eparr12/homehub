@@ -95,6 +95,22 @@ const DELETE_ITEM = {
   occurredAt: CHANGED_AT,
   device: 'alex-phone',
 } as const satisfies GroceryIntent;
+const RENAME_ITEM = {
+  intent: 'RenameItem',
+  mutationId: '01a222b2-5c71-7f3e-a0d4-8e1b6c9f2a57',
+  itemId: ITEM_ID,
+  occurredAt: CHANGED_AT,
+  device: 'alex-phone',
+  name: 'Free-range eggs',
+} as const satisfies GroceryIntent;
+const SET_CATEGORY = {
+  intent: 'SetCategory',
+  mutationId: '01a222b3-0e28-7b94-8c6f-3d7a2e5b1c08',
+  itemId: ITEM_ID,
+  occurredAt: CHANGED_AT,
+  device: 'alex-phone',
+  category: 'pantry',
+} as const satisfies GroceryIntent;
 
 const INTENTS = [
   ADD_ITEM,
@@ -103,6 +119,8 @@ const INTENTS = [
   SET_QUANTITY,
   EDIT_NOTES,
   DELETE_ITEM,
+  RENAME_ITEM,
+  SET_CATEGORY,
 ];
 
 // What AddItem builds when there's no item: everything from the intent but
@@ -152,6 +170,8 @@ const REFUSED_WHEN_DELETED = [
   NEED_AGAIN,
   SET_QUANTITY,
   EDIT_NOTES,
+  RENAME_ITEM,
+  SET_CATEGORY,
 ];
 
 // The table's refusals. Its deleted column is here twice, for a deleted item
@@ -271,6 +291,48 @@ const APPLIED = [
     does: 'keeps an item with those notes as it was',
     item: NEEDED,
     intent: { ...EDIT_NOTES, notes: NEEDED.notes },
+    returns: NEEDED,
+  },
+  {
+    does: 'renames a needed item',
+    item: NEEDED,
+    intent: RENAME_ITEM,
+    returns: { ...NEEDED, name: 'Free-range eggs', updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'renames a checked-off item, which stays checked off',
+    item: CHECKED_OFF,
+    intent: RENAME_ITEM,
+    returns: { ...CHECKED_OFF, name: 'Free-range eggs', updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'renames an item whose name differs only in a capital letter',
+    item: NEEDED,
+    intent: { ...RENAME_ITEM, name: 'eggs' },
+    returns: { ...NEEDED, name: 'eggs', updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'keeps an item with that name as it was',
+    item: NEEDED,
+    intent: { ...RENAME_ITEM, name: NEEDED.name },
+    returns: NEEDED,
+  },
+  {
+    does: 'moves a needed item to another category',
+    item: NEEDED,
+    intent: SET_CATEGORY,
+    returns: { ...NEEDED, category: 'pantry', updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'moves a checked-off item to another category, where it stays checked off',
+    item: CHECKED_OFF,
+    intent: SET_CATEGORY,
+    returns: { ...CHECKED_OFF, category: 'pantry', updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'keeps an item in that category as it was',
+    item: NEEDED,
+    intent: { ...SET_CATEGORY, category: NEEDED.category },
     returns: NEEDED,
   },
   {

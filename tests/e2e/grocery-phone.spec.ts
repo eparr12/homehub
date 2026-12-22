@@ -115,6 +115,34 @@ test('makes an item 2 with the notes "Sliced" from its edit sheet, shows both on
   await expect(page.getByRole('checkbox', { name })).toHaveCount(0);
 });
 
+test('renames an item and moves it under Bakery from its edit sheet, and shows it there under its new name with its Edit focused', async ({
+  page,
+}) => {
+  // One UUID in both names, which share no word, so that the old name
+  // matches no row under the new one.
+  const id = v7();
+  const name = `Buns ${id}`;
+  const renamed = `Rolls ${id}`;
+  const bakery = page.getByRole('region', { name: 'Bakery' });
+  await addItem(page, name);
+  await editButton(page, name).tap();
+  const edit = editSheet(page, name);
+  await edit.getByRole('textbox', { name: 'Name' }).fill(renamed);
+  await edit
+    .getByRole('combobox', { name: 'Category' })
+    .selectOption({ label: 'Bakery' });
+
+  await edit.getByRole('button', { name: 'Save' }).tap();
+
+  // The list shows its old rows until its live query answers.
+  await expect(
+    bakery.getByRole('checkbox', { name: renamed, exact: true }),
+  ).toBeVisible();
+  await expect(editButton(page, renamed)).toBeFocused();
+  // Not exact, so that a row of the item's under its old name is counted.
+  await expect(page.getByRole('checkbox', { name })).toHaveCount(0);
+});
+
 test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
   page,
 }) => {
@@ -148,6 +176,8 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
 
   const onTheEditSheet = await findSmallTargets(
     {
+      Name: edit.getByRole('textbox', { name: 'Name' }),
+      Category: edit.getByRole('combobox', { name: 'Category' }),
       'One fewer': edit.getByRole('button', { name: 'One fewer' }),
       'One more': edit.getByRole('button', { name: 'One more' }),
       Notes: edit.getByRole('textbox', { name: 'Notes' }),
@@ -191,7 +221,7 @@ test('never scrolls sideways with a name of 80 characters, on either sheet or in
   expect(onTheEditSheet.x).toBe(0);
 });
 
-test('passes axe on the list, on the add sheet while it asks for a name, and on the edit sheet', async ({
+test('passes axe on the list, and on either sheet while it asks for a name', async ({
   page,
 }) => {
   const name = `Plums ${v7()}`;
@@ -204,7 +234,10 @@ test('passes axe on the list, on the add sheet while it asks for a name, and on 
   const onTheSheet = await findViolations(page);
   await backToTheList(page).tap();
   await editButton(page, name).tap();
-  await expect(editSheet(page, name).getByRole('heading')).toBeFocused();
+  const edit = editSheet(page, name);
+  await edit.getByRole('textbox', { name: 'Name' }).fill('');
+  await edit.getByRole('button', { name: 'Save' }).tap();
+  await expect(edit.getByRole('alert')).toHaveText(NAME_MISSING);
 
   const onTheEditSheet = await findViolations(page);
 

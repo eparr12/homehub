@@ -62,6 +62,22 @@ const DELETE_ITEM = {
   occurredAt: '2026-11-28T15:20:41.877Z',
   device: 'wall',
 } as const;
+const RENAME_ITEM = {
+  intent: 'RenameItem',
+  mutationId: '01a222b2-5c71-7f3e-a0d4-8e1b6c9f2a57',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T15:07:19.340Z',
+  device: 'sam-phone',
+  name: 'Free-range eggs',
+} as const;
+const SET_CATEGORY = {
+  intent: 'SetCategory',
+  mutationId: '01a222b3-0e28-7b94-8c6f-3d7a2e5b1c08',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T15:07:44.615Z',
+  device: 'sam-phone',
+  category: 'pantry',
+} as const;
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
 const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
@@ -71,14 +87,13 @@ const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
 // intents at all.
 const UNREADABLE = [
   {
-    what: "an intent the schema doesn't know, RenameItem,",
+    what: "an intent the schema doesn't know, PinStaple,",
     entry: {
-      intent: 'RenameItem',
+      intent: 'PinStaple',
       mutationId: '01a22410-7c2e-7b5a-9e3d-2c8f1a6b0d94',
       itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
       occurredAt: '2026-11-28T15:02:19.340Z',
       device: 'sam-phone',
-      name: 'Free-range eggs',
     },
   },
   {
@@ -169,6 +184,8 @@ describe('pushRequestSchema', () => {
         SET_QUANTITY,
         EDIT_NOTES,
         { ...DELETE_ITEM, fromNewerApp: true },
+        { ...RENAME_ITEM, name: 'Free-range eggs ' },
+        SET_CATEGORY,
       ],
     };
 
@@ -180,6 +197,8 @@ describe('pushRequestSchema', () => {
         SET_QUANTITY,
         EDIT_NOTES,
         DELETE_ITEM,
+        RENAME_ITEM,
+        SET_CATEGORY,
       ],
     });
   });
@@ -339,7 +358,7 @@ describe('pushRequestSchema without compiled parsers', () => {
     {
       what: 'a batch with an unreadable entry',
       body: {
-        mutations: [ADD_ITEM, { ...MARK_PURCHASED, intent: 'RenameItem' }],
+        mutations: [ADD_ITEM, { ...MARK_PURCHASED, intent: 'PinStaple' }],
       },
     },
     {
@@ -352,6 +371,8 @@ describe('pushRequestSchema without compiled parsers', () => {
           SET_QUANTITY,
           EDIT_NOTES,
           { ...DELETE_ITEM, fromNewerApp: true },
+          RENAME_ITEM,
+          SET_CATEGORY,
         ],
       },
     },

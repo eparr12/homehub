@@ -65,6 +65,13 @@ const EGGS_DELETED: LocalItem = {
   updatedAt: '2026-11-28T15:20:41.877Z',
   isDeleted: true,
 };
+// A newer server's row, with a name past this version's limit and a category
+// off its list, either of which the intent schema would refuse.
+const EGGS_FROM_A_NEWER_SERVER: LocalItem = {
+  ...EGGS,
+  name: 'n'.repeat(81),
+  category: 'baby',
+};
 
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
@@ -297,7 +304,7 @@ describe('a change to an item', () => {
 
   // The clock stands still, so every change after the first sets updatedAt to
   // the time the item already has: only a check by identity sees them.
-  it('applies five changes in a row, each on top of the ones before it, queues them in order and tells the sync of each', async () => {
+  it('applies seven changes in a row, each on top of the ones before it, queues them in order and tells the sync of each', async () => {
     const db = await createDevice(EGGS);
     const { actions, onQueued } = createActions(db);
 
@@ -307,12 +314,16 @@ describe('a change to an item', () => {
       await actions.markPurchased(EGGS_ID),
       await actions.setQuantity(EGGS_ID, 5),
       await actions.editNotes(EGGS_ID, 'Free range'),
+      await actions.renameItem(EGGS_ID, 'Duck eggs'),
+      await actions.setCategory(EGGS_ID, 'pantry'),
     ];
 
-    expect(results).toEqual(Array.from({ length: 5 }, () => ({ ok: true })));
+    expect(results).toEqual(Array.from({ length: 7 }, () => ({ ok: true })));
     expect(await db.items.toArray()).toEqual([
       {
         ...EGGS,
+        name: 'Duck eggs',
+        category: 'pantry',
         quantity: 5,
         notes: 'Free range',
         status: 'purchased',
@@ -336,8 +347,20 @@ describe('a change to an item', () => {
           notes: 'Free range',
         },
       },
+      {
+        seq: 6,
+        intent: { intent: 'RenameItem', ...changeToEggs(6), name: 'Duck eggs' },
+      },
+      {
+        seq: 7,
+        intent: {
+          intent: 'SetCategory',
+          ...changeToEggs(7),
+          category: 'pantry',
+        },
+      },
     ]);
-    expect(onQueued).toHaveBeenCalledTimes(5);
+    expect(onQueued).toHaveBeenCalledTimes(7);
   });
 
   // The lowest values the schema takes: code that put something else in
@@ -354,6 +377,12 @@ describe('a change to an item', () => {
       act: (actions: GroceryActions) => actions.editNotes(EGGS_ID, ''),
       item: { ...EGGS, notes: '', updatedAt: CLOCK_START },
       intent: { intent: 'EditNotes', ...changeToEggs(1), notes: '' },
+    },
+    {
+      case: 'renames an item to a name of one character',
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, 'E'),
+      item: { ...EGGS, name: 'E', updatedAt: CLOCK_START },
+      intent: { intent: 'RenameItem', ...changeToEggs(1), name: 'E' },
     },
   ])(
     '$case, on the screens and in the outbox',
@@ -409,6 +438,21 @@ describe('a change to an item', () => {
       serverItem: EGGS,
       act: (actions: GroceryActions) =>
         actions.editNotes(EGGS_ID, ' Brown, a dozen\n'),
+    },
+    {
+      case: 'the name it has',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, 'Eggs'),
+    },
+    {
+      case: 'the name it has, with space around it',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, '\tEggs '),
+    },
+    {
+      case: 'the category it has',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'dairy'),
     },
     {
       case: 'a delete of a deleted item',
@@ -522,6 +566,155 @@ describe('a change to an item', () => {
       const result = await actions.markPurchased(itemId);
 
       expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('a rename and a move', () => {
+  it.each([
+    {
+      case: 'renames an item, with the name as the schema trims it,',
+      act: (actions: GroceryActions) =>
+        actions.renameItem(EGGS_ID, '  Free-range eggs\n'),
+      item: { ...EGGS, name: 'Free-range eggs', updatedAt: CLOCK_START },
+      intent: {
+        intent: 'RenameItem',
+        ...changeToEggs(1),
+        name: 'Free-range eggs',
+      },
+    },
+    {
+      case: 'moves an item to another category',
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'pantry'),
+      item: { ...EGGS, category: 'pantry', updatedAt: CLOCK_START },
+      intent: { intent: 'SetCategory', ...changeToEggs(1), category: 'pantry' },
+    },
+  ])(
+    '$case on top of its server row, on the screens and in the outbox, and tells the sync',
+    async ({ act, item, intent }) => {
+      const db = await createDevice(EGGS);
+      const { actions, onQueued } = createActions(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([item]);
+      expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent }]);
+      expect(await db.serverItems.toArray()).toEqual([EGGS]);
+      expect(onQueued).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    {
+      case: 'renames',
+      act: (actions: GroceryActions) =>
+        actions.renameItem(EGGS_ID, 'Free-range eggs'),
+      changes: { name: 'Free-range eggs' },
+    },
+    {
+      case: 'moves',
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'pantry'),
+      changes: { category: 'pantry' },
+    },
+  ])(
+    '$case a checked-off item, which stays checked off',
+    async ({ act, changes }) => {
+      const db = await createDevice(EGGS_CHECKED_OFF);
+      const { actions } = createActions(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([
+        { ...EGGS_CHECKED_OFF, ...changes, updatedAt: CLOCK_START },
+      ]);
+    },
+  );
+
+  // Each changes its own field alone: sent back, the other value would make
+  // the schema refuse the intent.
+  it.each([
+    {
+      case: 'renames',
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, 'Eggs'),
+      changes: { name: 'Eggs' },
+      intent: { intent: 'RenameItem', ...changeToEggs(1), name: 'Eggs' },
+    },
+    {
+      case: 'moves',
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'dairy'),
+      changes: { category: 'dairy' },
+      intent: { intent: 'SetCategory', ...changeToEggs(1), category: 'dairy' },
+    },
+  ])(
+    "$case a newer server's item and keeps its other value, which this version's schemas refuse",
+    async ({ act, changes, intent }) => {
+      const db = await createDevice(EGGS_FROM_A_NEWER_SERVER);
+      const { actions } = createActions(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([
+        { ...EGGS_FROM_A_NEWER_SERVER, ...changes, updatedAt: CLOCK_START },
+      ]);
+      expect(await db.outbox.toArray()).toEqual([{ seq: 1, intent }]);
+    },
+  );
+
+  it.each([
+    {
+      case: 'an empty name',
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, ''),
+    },
+    {
+      case: 'a name of spaces alone',
+      act: (actions: GroceryActions) => actions.renameItem(EGGS_ID, '   '),
+    },
+    {
+      case: 'a name of 81 characters',
+      act: (actions: GroceryActions) =>
+        actions.renameItem(EGGS_ID, 'n'.repeat(81)),
+    },
+    {
+      case: 'a category off the list',
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'baby'),
+    },
+  ])('answers invalid-input for $case, and writes nothing', async ({ act }) => {
+    const db = await createDevice(EGGS);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const result = await act(actions);
+
+    expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+    expect(await readTables(db)).toEqual(before);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      case: 'a rename',
+      act: (actions: GroceryActions) =>
+        actions.renameItem(EGGS_ID, 'Free-range eggs'),
+    },
+    {
+      case: 'a move',
+      act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'pantry'),
+    },
+  ])(
+    'answers item-deleted for $case of an item the server deleted, and writes nothing',
+    async ({ act }) => {
+      const db = await createDevice(EGGS_DELETED);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: false, reason: 'item-deleted' });
       expect(await readTables(db)).toEqual(before);
       expect(onQueued).not.toHaveBeenCalled();
     },

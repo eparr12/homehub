@@ -5,16 +5,16 @@ import {
   notesSchema,
 } from '../../../shared/grocery/fields.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
-import { CATEGORY_LABELS } from './categories.ts';
+import { CategoryField } from './CategoryField.tsx';
 import { BUTTON, FIELD } from './controls.ts';
 import { useGroceryLayout, useLayoutStyles } from './layout.ts';
+import { NameField } from './NameField.tsx';
 import { QuantityStepper } from './QuantityStepper.tsx';
 import type { ActionRunner } from './use-action-runner.ts';
 
 const FIRST_CATEGORY = GROCERY_CATEGORIES[0];
 // One of each, unless the stepper says more.
 const FIRST_QUANTITY = 1;
-const NAME_MISSING = 'Give the item a name.';
 
 interface AddItemFormProps {
   /** The view's runner, so that why an add didn't go through shows in the view's alert. */
@@ -52,8 +52,6 @@ export function AddItemForm({ run }: AddItemFormProps) {
   const [isAdding, setIsAdding] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
-  const nameId = useId();
-  const problemId = useId();
   const notesId = useId();
   const { sectionHeading: Heading } = styles;
 
@@ -98,28 +96,12 @@ export function AddItemForm({ run }: AddItemFormProps) {
       <Heading id={headingId} className={styles.heading}>
         Add an item
       </Heading>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={nameId} className="font-semibold">
-          Name
-        </label>
-        <input
-          id={nameId}
-          ref={nameRef}
-          type="text"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-          maxLength={nameSchema.maxLength ?? undefined}
-          aria-invalid={isNameMissing}
-          aria-describedby={problemId}
-          autoComplete="off"
-          className={`${FIELD} ${styles.target}`}
-        />
-        <p id={problemId} role="alert">
-          {isNameMissing ? NAME_MISSING : ''}
-        </p>
-      </div>
+      <NameField
+        ref={nameRef}
+        value={name}
+        onChange={setName}
+        isMissing={isNameMissing}
+      />
       <CategoryField value={category} onChange={setCategory} />
       <QuantityStepper value={quantity} onChange={setQuantity} />
       <div className="flex flex-col gap-1">
@@ -147,38 +129,5 @@ export function AddItemForm({ run }: AddItemFormProps) {
         {added === undefined ? '' : `Added ${added}.`}
       </p>
     </form>
-  );
-}
-
-interface CategoryFieldProps {
-  /** A key of GROCERY_CATEGORIES. */
-  readonly value: string;
-  readonly onChange: (category: string) => void;
-}
-
-/** Every category, by its label, in the list's order. */
-function CategoryField({ value, onChange }: CategoryFieldProps) {
-  const styles = useLayoutStyles();
-  const fieldId = useId();
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={fieldId} className="font-semibold">
-        Category
-      </label>
-      <select
-        id={fieldId}
-        value={value}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-        className={`${FIELD} ${styles.target}`}
-      >
-        {GROCERY_CATEGORIES.map((key) => (
-          <option key={key} value={key}>
-            {CATEGORY_LABELS[key]}
-          </option>
-        ))}
-      </select>
-    </div>
   );
 }
