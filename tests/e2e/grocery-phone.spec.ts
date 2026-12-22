@@ -70,7 +70,34 @@ test('adds an item once while Add is clicked in every task for a second', async 
   await expect(row(page, name)).toHaveCount(1);
 });
 
-test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets', async ({
+test('makes an item 2 with the notes "Sliced" from its edit sheet, shows both on its row, and removes it', async ({
+  page,
+}) => {
+  const name = `Melon ${v7()}`;
+  const produce = page.getByRole('region', { name: 'Produce' });
+  await addItem(page, name);
+  await editButton(page, name).tap();
+  const edit = editSheet(page, name);
+  await edit.getByRole('button', { name: 'One more' }).tap();
+  await edit.getByRole('textbox', { name: 'Notes' }).fill('Sliced');
+  await edit.getByRole('button', { name: 'Save' }).tap();
+
+  // The list shows its old rows until its live query answers.
+  await expect(
+    produce.getByRole('checkbox', { name: `${name} × 2 Sliced`, exact: true }),
+  ).toBeVisible();
+  await expect(editButton(page, name)).toBeFocused();
+  await editButton(page, name).tap();
+  await editSheet(page, name)
+    .getByRole('button', { name: 'Remove from the list' })
+    .tap();
+
+  await expect(addAnItem(page)).toBeFocused();
+  // Not exact, so that a row of the item's under any name is counted.
+  await expect(page.getByRole('checkbox', { name })).toHaveCount(0);
+});
+
+test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
   page,
 }) => {
   const name = `Leeks ${v7()}`;
@@ -94,13 +121,30 @@ test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets',
   );
   await addFromTheSheet(page, name);
   await backToTheList(page).tap();
-
   const theRow = await findSmallTargets(
-    { [name]: row(page, name) },
+    { [name]: row(page, name), [`Edit ${name}`]: editButton(page, name) },
+    PHONE_TARGET_PX,
+  );
+  await editButton(page, name).tap();
+  const edit = editSheet(page, name);
+
+  const onTheEditSheet = await findSmallTargets(
+    {
+      'One fewer': edit.getByRole('button', { name: 'One fewer' }),
+      'One more': edit.getByRole('button', { name: 'One more' }),
+      Notes: edit.getByRole('textbox', { name: 'Notes' }),
+      Save: edit.getByRole('button', { name: 'Save' }),
+      Cancel: edit.getByRole('button', { name: 'Cancel' }),
+      'Remove from the list': edit.getByRole('button', {
+        name: 'Remove from the list',
+      }),
+    },
     PHONE_TARGET_PX,
   );
 
-  expect([...onTheList, ...onTheSheet, ...theRow]).toEqual([]);
+  expect([...onTheList, ...onTheSheet, ...theRow, ...onTheEditSheet]).toEqual(
+    [],
+  );
 });
 
 test('never scrolls sideways with a name of 80 characters, on the sheet or in the list', async ({
@@ -125,7 +169,7 @@ test('never scrolls sideways with a name of 80 characters, on the sheet or in th
   expect(onTheList.x).toBe(0);
 });
 
-test('passes axe on the list, and on the sheet while it asks for a name', async ({
+test('passes axe on the list, on the add sheet while it asks for a name, and on the edit sheet', async ({
   page,
 }) => {
   const name = `Plums ${v7()}`;
@@ -135,10 +179,18 @@ test('passes axe on the list, and on the sheet while it asks for a name', async 
   await addAnItem(page).tap();
   await sheet(page).getByRole('button', { name: 'Add', exact: true }).tap();
   await expect(sheet(page).getByRole('alert')).toHaveText(NAME_MISSING);
-
   const onTheSheet = await findViolations(page);
+  await backToTheList(page).tap();
+  await editButton(page, name).tap();
+  await expect(editSheet(page, name).getByRole('heading')).toBeFocused();
 
-  expect({ onTheList, onTheSheet }).toEqual({ onTheList: [], onTheSheet: [] });
+  const onTheEditSheet = await findViolations(page);
+
+  expect({ onTheList, onTheSheet, onTheEditSheet }).toEqual({
+    onTheList: [],
+    onTheSheet: [],
+    onTheEditSheet: [],
+  });
 });
 
 function addAnItem(page: Page): Locator {
@@ -147,6 +199,16 @@ function addAnItem(page: Page): Locator {
 
 function sheet(page: Page): Locator {
   return page.getByRole('form', { name: 'Add an item' });
+}
+
+/** The Edit beside the row of the item with that name. */
+function editButton(page: Page, name: string): Locator {
+  return page.getByRole('button', { name: `Edit ${name}`, exact: true });
+}
+
+/** The edit sheet of the item with that name. */
+function editSheet(page: Page, name: string): Locator {
+  return page.getByRole('region', { name: `Edit ${name}`, exact: true });
 }
 
 function backToTheList(page: Page): Locator {

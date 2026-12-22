@@ -19,6 +19,7 @@ import {
 } from '../../data/test-support.ts';
 import { useDevice } from '../../data/use-device.ts';
 import { useGroceryItems } from '../../data/use-grocery-items.ts';
+import { useRejectedChanges } from '../../data/use-rejected-changes.ts';
 import { GroceryView } from './GroceryView.tsx';
 import {
   ADD_APPLES,
@@ -57,6 +58,32 @@ const EMPTY = 'The list is empty.';
 const NOTHING_LEFT = 'Nothing left to buy.';
 const NOT_SAVED = "That change couldn't be saved on this device. Try again.";
 const CHANGE_FAILED = 'grocery change failed';
+const NO_LONGER_ON_THE_LIST = 'That item is no longer on the list.';
+// The edit sheet's buttons.
+const SAVE = 'Save';
+const CANCEL = 'Cancel';
+const REMOVE = 'Remove from the list';
+
+// What Hono's requestId middleware makes: a UUIDv4.
+const REQUEST_ID = '3f1c8a2e-6b4d-4e9a-8c7f-0d2b5a9e1c63';
+// A 400 with the request's ID, as our server answers one, and a 401 with
+// none, as a page from something in front of the server would carry none.
+const REFUSED_WITH_AN_ID = {
+  kind: 'refused',
+  status: 400,
+  requestId: REQUEST_ID,
+} as const;
+const NOT_ALLOWED_WITHOUT_AN_ID = {
+  kind: 'refused',
+  status: 401,
+  requestId: undefined,
+} as const;
+const STOPPED_BY_A_400 =
+  'Sync has stopped: the server refused a request (400).';
+const STOPPED_BY_A_401 =
+  "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
+const TRY_AGAIN = 'Try again';
+const REFUSED_CHANGES = "Changes that didn't go through";
 
 // What makes an element a live region, which a screen reader reads out again
 // each time what it holds changes.
@@ -93,6 +120,56 @@ const WIPES_FROM_A_NEWER_SERVER: LocalItem = {
   purchasedAt: null,
   isDeleted: false,
 };
+// The same row with a value this version's schemas refuse, which a newer
+// server could send, so that Save has to leave that value alone to save the
+// other. 45 runs of 11 characters and 6 more make 501, one over the limit.
+const WIPES_BY_THE_150: LocalItem = {
+  ...WIPES_FROM_A_NEWER_SERVER,
+  quantity: 150,
+};
+const WIPES_WITH_501_CHARACTERS_OF_NOTES: LocalItem = {
+  ...WIPES_FROM_A_NEWER_SERVER,
+  notes: `${'Unscented. '.repeat(45)}Gentle`,
+};
+
+// sam's removals on the wall.
+const REMOVE_YOGURT = removeOnTheWall(
+  ADD_YOGURT.itemId,
+  '01a222d1-5c3e-7a90-9f12-3b6d8e0a4c71',
+  '2026-11-28T15:52:36.417Z',
+);
+const REMOVE_BAGELS = removeOnTheWall(
+  ADD_BAGELS.itemId,
+  '01a222d2-8e4f-7b13-a6c9-1d5f7b3e9a02',
+  '2026-11-28T15:53:08.982Z',
+);
+// sam's changes to Yogurt on the wall, while its sheet is open here.
+const SET_YOGURT_TO_5: GroceryIntent = {
+  intent: 'SetQuantity',
+  mutationId: '01a222d3-2b7f-7c45-8d19-6e0a4f2c8b37',
+  itemId: ADD_YOGURT.itemId,
+  quantity: 5,
+  occurredAt: '2026-11-28T15:54:41.205Z',
+  device: WALL_DEVICE,
+};
+const SET_YOGURT_NOTES: GroceryIntent = {
+  intent: 'EditNotes',
+  mutationId: '01a222d4-6c1a-7e83-9b52-0f7d3a8c1e64',
+  itemId: ADD_YOGURT.itemId,
+  notes: 'Greek, the small tub',
+  occurredAt: '2026-11-28T15:55:17.693Z',
+  device: WALL_DEVICE,
+};
+
+// The sentences for three changes this device made, in that order, which the
+// server refused. No other order puts them so: not their sentences', their
+// reasons', their items' IDs', nor the reverse of any.
+const YOGURT_REFUSED =
+  "Changing the quantity of Yogurt to 3 didn't go through: the server refused it (item-on-hold).";
+const BAGELS_REFUSED =
+  "Checking off Bagels didn't go through: it had been removed on another device.";
+const APPLES_REFUSED =
+  "Changing the notes of Apples didn't go through: the server has no such item.";
 
 // sam's check-offs on the wall. The latest first puts Apples, Spinach,
 // Bagels, Yogurt, which is neither the order of the items' IDs, names,
@@ -130,6 +207,50 @@ function checkOff(
     itemId,
     occurredAt,
     device: WALL_DEVICE,
+  };
+}
+
+/** sam's removal of the item on the wall. */
+function removeOnTheWall(
+  itemId: string,
+  mutationId: string,
+  occurredAt: string,
+): GroceryIntent {
+  return {
+    intent: 'DeleteItem',
+    mutationId,
+    itemId,
+    occurredAt,
+    device: WALL_DEVICE,
+  };
+}
+
+/** A new quantity or new notes, as the edit sheet's Save sends them. */
+type SavedChange =
+  | {
+      readonly intent: 'SetQuantity';
+      readonly itemId: string;
+      readonly quantity: number;
+    }
+  | {
+      readonly intent: 'EditNotes';
+      readonly itemId: string;
+      readonly notes: string;
+    };
+
+/**
+ * The outbox entry of the change this device queues nth: its seq, its nth ID,
+ * the clock's start and its name.
+ */
+function queued(seq: number, change: SavedChange) {
+  return {
+    seq,
+    intent: {
+      ...change,
+      mutationId: testId(seq),
+      occurredAt: CLOCK_START,
+      device: TEST_DEVICE_NAME,
+    },
   };
 }
 
@@ -190,16 +311,19 @@ function readSection(section: HTMLElement): ShownSection {
 }
 
 /**
- * A row as [x] or [ ] for its checkbox, then its text with what's struck
- * through between tildes, such as "[x] ~Yogurt~ × 2 Plain, the big tub".
+ * A row as [x] or [ ] for its checkbox, then its label's text with what's
+ * struck through between tildes, such as "[x] ~Yogurt~ × 2 Plain, the big
+ * tub". The label's, because the row holds its Edit beside it.
  */
 function readRow(row: HTMLElement): string {
   const box = within(row).getByRole<HTMLInputElement>('checkbox');
-  const struck = row.querySelector('s')?.textContent;
+  const label = box.closest('label');
+  if (label === null) throw new Error('The row has no label');
+  const struck = label.querySelector('s')?.textContent;
   const text =
     struck === undefined
-      ? row.textContent
-      : row.textContent.replace(struck, `~${struck}~`);
+      ? label.textContent
+      : label.textContent.replace(struck, `~${struck}~`);
   return `${box.checked ? '[x]' : '[ ]'} ${text}`;
 }
 
@@ -210,13 +334,80 @@ function tapRow(name: string): void {
   fireEvent.click(row);
 }
 
-/** The view's own alert, the one outside any form. */
+/**
+ * The view's alert for a tap: the second of the alerts outside any form,
+ * since the sync's, which says why the sync has stopped, is above everything
+ * else.
+ */
 function getViewAlert(): HTMLElement {
-  const viewAlert = screen
+  const [, viewAlert] = screen
     .getAllByRole('alert')
-    .find((alert) => alert.closest('form') === null);
+    .filter((alert) => alert.closest('form') === null);
   if (viewAlert === undefined) throw new Error('The view has no alert');
   return viewAlert;
+}
+
+/** The sync's alert, found by the Try again that it holds while the sync has stopped. */
+async function findTheStop(): Promise<HTMLElement> {
+  const tryAgain = await screen.findByRole('button', { name: TRY_AGAIN });
+  const stop = tryAgain.closest<HTMLElement>('[role="alert"]');
+  if (stop === null) throw new Error('Try again is in no alert');
+  return stop;
+}
+
+/** Taps the row's Edit, once the list shows, and answers the sheet it opens. */
+async function openTheEditSheet(itemName: string): Promise<HTMLElement> {
+  fireEvent.click(
+    await screen.findByRole('button', { name: `Edit ${itemName}` }),
+  );
+  return screen.getByRole('region', { name: `Edit ${itemName}` });
+}
+
+function notesOf(sheet: HTMLElement): HTMLTextAreaElement {
+  return within(sheet).getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Notes',
+  });
+}
+
+function typeNotes(sheet: HTMLElement, notes: string): void {
+  fireEvent.change(notesOf(sheet), { target: { value: notes } });
+}
+
+function stepUp(sheet: HTMLElement): void {
+  fireEvent.click(within(sheet).getByRole('button', { name: 'One more' }));
+}
+
+/** Taps one of the sheet's buttons by its name. */
+function tapOnTheSheet(sheet: HTMLElement, name: string): void {
+  fireEvent.click(within(sheet).getByRole('button', { name }));
+}
+
+/** What the edit sheet shows: its heading, the category, the quantity and the notes. */
+function readSheet(sheet: HTMLElement) {
+  const quantity = within(sheet).getByRole('group', { name: 'Quantity' });
+  return {
+    heading: within(sheet).getByRole('heading').textContent,
+    category: within(sheet).getByRole('definition').textContent,
+    quantity: quantity.querySelector('[aria-live]')?.textContent,
+    notes: notesOf(sheet).value,
+  };
+}
+
+/**
+ * Each refused change's sentence, in the section's order. It fails unless the
+ * row's Dismiss is described by its sentence, as a screen reader tells it.
+ */
+function readRefused(section: HTMLElement): string[] {
+  return within(section)
+    .getAllByRole('listitem')
+    .map((row) => {
+      const sentence = within(row).getByText(/didn't go through/).textContent;
+      within(row).getByRole('button', {
+        name: 'Dismiss',
+        description: sentence,
+      });
+      return sentence;
+    });
 }
 
 /** Taps the phone's "Add an item", once the list shows. */
@@ -268,6 +459,15 @@ function DeviceRead({ onRead }: ReadProbeProps) {
 /** Reads the list as the view does, as DeviceRead reads the device's names. */
 function ListRead({ onRead }: ReadProbeProps) {
   const isRead = useGroceryItems() !== undefined;
+  useEffect(() => {
+    if (isRead) onRead();
+  }, [isRead, onRead]);
+  return null;
+}
+
+/** Reads the refused changes as the view does, as DeviceRead reads the device's names. */
+function RefusedRead({ onRead }: ReadProbeProps) {
+  const isRead = useRejectedChanges() !== undefined;
   useEffect(() => {
     if (isRead) onRead();
   }, [isRead, onRead]);
@@ -657,7 +857,7 @@ describe('GroceryView when something goes wrong', () => {
 
     await screen.findByRole('region', { name: 'Bought' });
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toBe('');
+      expect(getViewAlert().textContent).toBe('');
     });
     expect({
       logged: logError.mock.calls,
@@ -665,7 +865,7 @@ describe('GroceryView when something goes wrong', () => {
       // The alert is pinned to the top of the screen, which it reaches only
       // from above the list: under it, it would never follow a tap made
       // higher up.
-      isAlertAboveTheList: comesBefore(screen.getByRole('alert'), getList()),
+      isAlertAboveTheList: comesBefore(getViewAlert(), getList()),
     }).toEqual({
       logged: [
         [CHANGE_FAILED, expect.objectContaining({ message: sayingDiskFull })],
@@ -722,6 +922,178 @@ describe('GroceryView when something goes wrong', () => {
     expect(await app.db.outbox.toArray()).toEqual([
       { seq: 1, intent: firstChange('DeleteItem', ADD_YOGURT.itemId) },
     ]);
+  });
+
+  it('says why a 400 stopped the sync, with "Request " and its ID, and syncs again on Try again', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    app.server.answerNext('pull', REFUSED_WITH_AN_ID);
+    await app.syncOnce();
+    // So that the line says "just now" once Try again's sync has gone through.
+    app.clock.advance(TWO_MINUTES_MS);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const stop = await findTheStop();
+    const said = stop.textContent;
+    const sent = app.server.requests.length;
+
+    fireEvent.click(within(stop).getByRole('button', { name: TRY_AGAIN }));
+
+    // Try again clears the stop before its request leaves, so the test waits
+    // for the request, then for the sync to go through.
+    await waitFor(() => {
+      expect(app.server.requests.length).toBeGreaterThan(sent);
+    });
+    await screen.findByText('Synced just now.');
+    expect({
+      said,
+      afterTryAgain: stop.textContent,
+      requests: app.server.requests.slice(sent),
+    }).toEqual({
+      said: `${STOPPED_BY_A_400}Request ${REQUEST_ID}${TRY_AGAIN}`,
+      afterTryAgain: '',
+      requests: [{ kind: 'pull', since: 1 }],
+    });
+  });
+
+  it("shows the 401 that stops a new device's first sync above the line, the alert and the name form, with no Request line without an ID", async () => {
+    const app = createTestAppData();
+    app.server.answerNext('me', NOT_ALLOWED_WITHOUT_AN_ID);
+    await app.syncOnce();
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const stop = await findTheStop();
+
+    const form = screen.getByRole('form', { name: NAME_FORM });
+    expect({
+      said: stop.textContent,
+      isAboveTheLine: comesBefore(stop, screen.getByText('Not synced yet.')),
+      isAboveTheAlert: comesBefore(stop, getViewAlert()),
+      isAboveTheForm: comesBefore(stop, form),
+    }).toEqual({
+      said: `${STOPPED_BY_A_401}${TRY_AGAIN}`,
+      isAboveTheLine: true,
+      isAboveTheAlert: true,
+      isAboveTheForm: true,
+    });
+  });
+
+  it('lists the changes the server refused in the order they were made, each naming its item, a removed one too, and Dismiss takes away that one alone', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    // sam removes Bagels on the wall before this device's check-off of it
+    // reaches the server.
+    app.server.pushAs(SAM, [REMOVE_BAGELS]);
+    await app.actions.setQuantity(ADD_YOGURT.itemId, 3);
+    await app.actions.markPurchased(ADD_BAGELS.itemId);
+    await app.actions.editNotes(ADD_APPLES.itemId, 'Honeycrisp');
+    app.server.refuse(testId(1), 'item-on-hold');
+    app.server.refuse(testId(3), 'item-not-found');
+    await app.syncOnce();
+    renderInApp(<GroceryView layout="phone" />, app);
+    const section = await screen.findByRole('region', {
+      name: REFUSED_CHANGES,
+    });
+    // Each sentence names its item once that row's read is in.
+    await waitFor(() => {
+      expect(readRefused(section)).toEqual([
+        YOGURT_REFUSED,
+        BAGELS_REFUSED,
+        APPLES_REFUSED,
+      ]);
+    });
+    const [, bagels] = within(section).getAllByRole('button', {
+      name: 'Dismiss',
+    });
+    if (bagels === undefined) throw new Error('Bagels has no Dismiss');
+
+    fireEvent.click(bagels);
+
+    await waitFor(() => {
+      expect(readRefused(section)).toEqual([YOGURT_REFUSED, APPLES_REFUSED]);
+    });
+  });
+
+  it('shows the refused changes under the sync line, and above the alert and the list', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    await app.actions.setQuantity(ADD_YOGURT.itemId, 3);
+    app.server.refuse(testId(1), 'item-on-hold');
+    await app.syncOnce();
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const section = await screen.findByRole('region', {
+      name: REFUSED_CHANGES,
+    });
+
+    expect({
+      isUnderTheLine: comesBefore(
+        screen.getByText('Synced just now.'),
+        section,
+      ),
+      isAboveTheAlert: comesBefore(section, getViewAlert()),
+      isAboveTheList: comesBefore(
+        section,
+        screen.getByRole('region', { name: 'Produce' }),
+      ),
+    }).toEqual({
+      isUnderTheLine: true,
+      isAboveTheAlert: true,
+      isAboveTheList: true,
+    });
+  });
+
+  it('shows no section of refused changes while there are none', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    let isProbeRead = false;
+    renderInApp(
+      <>
+        <GroceryView layout="phone" />
+        <RefusedRead
+          onRead={() => {
+            isProbeRead = true;
+          }}
+        />
+      </>,
+      app,
+    );
+    await screen.findByRole('region', { name: 'Dairy' });
+
+    await waitFor(() => {
+      expect(isProbeRead).toBe(true);
+    });
+
+    expect(screen.queryByText(REFUSED_CHANGES)).toBeNull();
+  });
+
+  it("says in the view's alert that a dismissal couldn't be saved on the device, logs it once, and keeps the change", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    await app.actions.setQuantity(ADD_YOGURT.itemId, 3);
+    app.server.refuse(testId(1), 'item-on-hold');
+    await app.syncOnce();
+    const logError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const sayingDiskFull: unknown = expect.stringContaining('The disk is full');
+    renderInApp(<GroceryView layout="phone" />, app);
+    const section = await screen.findByRole('region', {
+      name: REFUSED_CHANGES,
+    });
+    // As a full disk would refuse the removal.
+    app.db.rejected.hook('deleting', () => {
+      throw new Error('The disk is full');
+    });
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Dismiss' }));
+
+    await screen.findByText(NOT_SAVED);
+    expect({
+      logged: logError.mock.calls,
+      alert: getViewAlert().textContent,
+      kept: await app.db.rejected.count(),
+    }).toEqual({
+      logged: [
+        [CHANGE_FAILED, expect.objectContaining({ message: sayingDiskFull })],
+      ],
+      alert: NOT_SAVED,
+      kept: 1,
+    });
   });
 });
 
@@ -867,6 +1239,432 @@ describe('GroceryView adding an item', () => {
       isFormAboveTheList: true,
       buttons: [null, null],
       list: [PRODUCE, BAKERY, DAIRY],
+    });
+  });
+});
+
+describe('GroceryView editing an item', () => {
+  it("opens the item's sheet in the list's place on its Edit, under the alert, with its category, quantity and notes, and its heading focused", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const sheet = await openTheEditSheet('Yogurt');
+
+    expect({
+      ...readSheet(sheet),
+      isHeadingFocused:
+        document.activeElement === within(sheet).getByRole('heading'),
+      isAlertAboveTheSheet: comesBefore(getViewAlert(), sheet),
+      rows: screen.queryAllByRole('checkbox'),
+      opener: screen.queryByRole('button', { name: ADD_AN_ITEM }),
+    }).toEqual({
+      heading: 'Edit Yogurt',
+      category: 'Dairy',
+      quantity: '2',
+      notes: 'Plain, the big tub',
+      isHeadingFocused: true,
+      isAlertAboveTheSheet: true,
+      rows: [],
+      opener: null,
+    });
+  });
+
+  it('limits the notes to 500 characters, as the shared schema does', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const sheet = await openTheEditSheet('Yogurt');
+
+    expect(notesOf(sheet).maxLength).toBe(500);
+  });
+
+  it.each([
+    {
+      field: 'quantity',
+      change: SET_YOGURT_TO_5,
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, 'Greek');
+      },
+      read: (sheet: HTMLElement) => readSheet(sheet).quantity,
+      shown: '5',
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: ADD_YOGURT.itemId,
+        notes: 'Greek',
+      }),
+      row: 'Yogurt × 5 Greek',
+    },
+    {
+      field: 'notes',
+      change: SET_YOGURT_NOTES,
+      edit: (sheet: HTMLElement) => {
+        stepUp(sheet);
+      },
+      read: (sheet: HTMLElement) => readSheet(sheet).notes,
+      shown: 'Greek, the small tub',
+      entry: queued(1, {
+        intent: 'SetQuantity',
+        itemId: ADD_YOGURT.itemId,
+        quantity: 3,
+      }),
+      row: 'Yogurt × 3 Greek, the small tub',
+    },
+  ])(
+    "shows another device's change to the $field while it's left alone, and keeps it on Save, sending only what was changed here",
+    async ({ change, edit, read, shown, entry, row }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      edit(sheet);
+      app.server.pushAs(SAM, [change]);
+      await app.syncOnce();
+      await waitFor(() => {
+        expect(read(sheet)).toBe(shown);
+      });
+
+      tapOnTheSheet(sheet, SAVE);
+
+      await screen.findByRole('checkbox', { name: row });
+      expect(await app.db.outbox.toArray()).toEqual([entry]);
+    },
+  );
+
+  it("queues one SetQuantity, then one EditNotes, for a new quantity and new notes, and shows the list with that row's Edit focused", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    stepUp(sheet);
+    typeNotes(sheet, 'Greek, the big tub');
+
+    tapOnTheSheet(sheet, SAVE);
+
+    // The list shows its old rows until its live query answers.
+    await screen.findByRole('checkbox', {
+      name: 'Yogurt × 3 Greek, the big tub',
+    });
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      list: readList(),
+      isEditFocused:
+        document.activeElement ===
+        screen.getByRole('button', { name: 'Edit Yogurt' }),
+    }).toEqual({
+      outbox: [
+        queued(1, {
+          intent: 'SetQuantity',
+          itemId: ADD_YOGURT.itemId,
+          quantity: 3,
+        }),
+        queued(2, {
+          intent: 'EditNotes',
+          itemId: ADD_YOGURT.itemId,
+          notes: 'Greek, the big tub',
+        }),
+      ],
+      list: [
+        PRODUCE,
+        BAKERY,
+        { heading: 'Dairy', rows: ['[ ] Yogurt × 3 Greek, the big tub'] },
+      ],
+      isEditFocused: true,
+    });
+  });
+
+  it.each([
+    {
+      change: 'the quantity alone',
+      edit: (sheet: HTMLElement) => {
+        stepUp(sheet);
+      },
+      entry: queued(1, {
+        intent: 'SetQuantity',
+        itemId: ADD_YOGURT.itemId,
+        quantity: 3,
+      }),
+      row: 'Yogurt × 3 Plain, the big tub',
+    },
+    {
+      change: 'the notes alone',
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, 'Greek');
+      },
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: ADD_YOGURT.itemId,
+        notes: 'Greek',
+      }),
+      row: 'Yogurt × 2 Greek',
+    },
+  ])(
+    'queues one intent on Save once $change has changed',
+    async ({ edit, entry, row }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      edit(sheet);
+
+      tapOnTheSheet(sheet, SAVE);
+
+      await screen.findByRole('checkbox', { name: row });
+      expect(await app.db.outbox.toArray()).toEqual([entry]);
+    },
+  );
+
+  it.each([
+    {
+      held: 'a quantity of 150',
+      row: WIPES_BY_THE_150,
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, 'Unscented, the big pack');
+      },
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: WIPES_FROM_A_NEWER_SERVER.id,
+        notes: 'Unscented, the big pack',
+      }),
+      shown: 'Wipes × 150 Unscented, the big pack',
+    },
+    {
+      held: 'notes of 501 characters',
+      row: WIPES_WITH_501_CHARACTERS_OF_NOTES,
+      edit: (sheet: HTMLElement) => {
+        stepUp(sheet);
+      },
+      entry: queued(1, {
+        intent: 'SetQuantity',
+        itemId: WIPES_FROM_A_NEWER_SERVER.id,
+        quantity: 4,
+      }),
+      shown: `Wipes × 4 ${WIPES_WITH_501_CHARACTERS_OF_NOTES.notes}`,
+    },
+  ])(
+    "saves the other value alone for a newer server's item with $held, which this version's schemas refuse",
+    async ({ row, edit, entry, shown }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      app.server.putRow(row);
+      await app.syncOnce();
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Wipes');
+      edit(sheet);
+
+      tapOnTheSheet(sheet, SAVE);
+
+      await screen.findByRole('checkbox', { name: shown });
+      expect(await app.db.outbox.toArray()).toEqual([entry]);
+    },
+  );
+
+  it.each([
+    { action: 'setQuantity', entries: [] },
+    {
+      action: 'editNotes',
+      entries: [
+        queued(1, {
+          intent: 'SetQuantity',
+          itemId: ADD_YOGURT.itemId,
+          quantity: 3,
+        }),
+      ],
+    },
+  ] as const)(
+    'keeps the sheet open with what was typed, says why in the alert and sends nothing after it when $action is turned down',
+    async ({ action, entries }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      vi.spyOn(app.actions, action).mockResolvedValue({
+        ok: false,
+        reason: 'item-deleted',
+      });
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      stepUp(sheet);
+      typeNotes(sheet, 'Greek');
+
+      tapOnTheSheet(sheet, SAVE);
+
+      await screen.findByText(NO_LONGER_ON_THE_LIST);
+      expect({
+        alert: getViewAlert().textContent,
+        isSheetOpen: sheet.isConnected,
+        sheet: readSheet(sheet),
+        outbox: await app.db.outbox.toArray(),
+      }).toEqual({
+        alert: NO_LONGER_ON_THE_LIST,
+        isSheetOpen: true,
+        sheet: {
+          heading: 'Edit Yogurt',
+          category: 'Dairy',
+          quantity: '3',
+          notes: 'Greek',
+        },
+        outbox: entries,
+      });
+    },
+  );
+
+  it.each([
+    {
+      button: SAVE,
+      change: 'nothing changed',
+      edit: () => undefined,
+    },
+    {
+      button: SAVE,
+      change: 'only space around the notes',
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, '  Plain, the big tub  ');
+      },
+    },
+    {
+      button: CANCEL,
+      change: 'nothing changed',
+      edit: () => undefined,
+    },
+    {
+      button: CANCEL,
+      change: 'only space around the notes',
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, '  Plain, the big tub  ');
+      },
+    },
+  ])(
+    "sends nothing on $button with $change, and shows the list with that row's Edit focused",
+    async ({ button, edit }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      const setQuantity = vi.spyOn(app.actions, 'setQuantity');
+      const editNotes = vi.spyOn(app.actions, 'editNotes');
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      edit(sheet);
+
+      tapOnTheSheet(sheet, button);
+
+      const editYogurt = await screen.findByRole('button', {
+        name: 'Edit Yogurt',
+      });
+      expect({
+        calls: [...setQuantity.mock.calls, ...editNotes.mock.calls],
+        outbox: await app.db.outbox.toArray(),
+        list: readList(),
+        isEditFocused: document.activeElement === editYogurt,
+      }).toEqual({
+        calls: [],
+        outbox: [],
+        list: [PRODUCE, BAKERY, DAIRY],
+        isEditFocused: true,
+      });
+    },
+  );
+
+  it('drops what was changed on Cancel, so that the sheet opens again on the item as it is', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    stepUp(sheet);
+    typeNotes(sheet, 'Greek');
+    tapOnTheSheet(sheet, CANCEL);
+
+    const reopened = await openTheEditSheet('Yogurt');
+
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      sheet: readSheet(reopened),
+    }).toEqual({
+      outbox: [],
+      sheet: {
+        heading: 'Edit Yogurt',
+        category: 'Dairy',
+        quantity: '2',
+        notes: 'Plain, the big tub',
+      },
+    });
+  });
+
+  it.each([
+    {
+      layout: 'phone',
+      focus: '"Add an item"',
+      getFocused: () => screen.getByRole('button', { name: ADD_AN_ITEM }),
+    },
+    {
+      layout: 'wall',
+      focus: 'nothing',
+      getFocused: () => document.body,
+    },
+  ] as const)(
+    'queues one DeleteItem on Remove from the list, and shows the list without the item, with $focus focused, on the $layout',
+    async ({ layout, getFocused }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout={layout} />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+
+      tapOnTheSheet(sheet, REMOVE);
+
+      await screen.findByRole('region', { name: 'Produce' });
+      await waitFor(() => {
+        expect(screen.queryByRole('region', { name: 'Dairy' })).toBeNull();
+      });
+      expect({
+        outbox: await app.db.outbox.toArray(),
+        list: readList(),
+        isFocused: document.activeElement === getFocused(),
+      }).toEqual({
+        outbox: [
+          { seq: 1, intent: firstChange('DeleteItem', ADD_YOGURT.itemId) },
+        ],
+        list: [PRODUCE, BAKERY],
+        isFocused: true,
+      });
+    },
+  );
+
+  it("closes the sheet by itself once a sync brings another device's removal of its item", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheEditSheet('Yogurt');
+    app.server.pushAs(SAM, [REMOVE_YOGURT]);
+
+    await app.syncOnce();
+
+    await screen.findByRole('region', { name: 'Produce' });
+    expect({
+      sheet: screen.queryByRole('region', { name: 'Edit Yogurt' }),
+      list: readList(),
+    }).toEqual({ sheet: null, list: [PRODUCE, BAKERY] });
+  });
+
+  it("gives the row's Edit the focus only as the list shows again, never when a check-off later moves the row", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    tapOnTheSheet(sheet, CANCEL);
+    // The focus moves on, as the next tap would move it.
+    const opener = screen.getByRole('button', { name: ADD_AN_ITEM });
+    opener.focus();
+    app.server.pushAs(SAM, [CHECK_OFF_YOGURT]);
+
+    await app.syncOnce();
+
+    await screen.findByRole('region', { name: 'Bought' });
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("opens the sheet on the wall in the place of the add form and the list, with its heading at the sections' level, focused", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="wall" />, app);
+
+    const sheet = await openTheEditSheet('Yogurt');
+
+    const heading = within(sheet).getByRole('heading');
+    expect({
+      heading: heading.tagName,
+      isHeadingFocused: document.activeElement === heading,
+      form: screen.queryByRole('form'),
+      rows: screen.queryAllByRole('checkbox'),
+    }).toEqual({
+      heading: 'H3',
+      isHeadingFocused: true,
+      form: null,
+      rows: [],
     });
   });
 });
