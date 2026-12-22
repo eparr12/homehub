@@ -128,10 +128,7 @@ function DeviceContent({ items, device, run }: DeviceContentProps) {
   }
   if (device.shortName === undefined) {
     return (
-      <p>
-        This device hasn't reached HomeHub yet. The list appears, and can be
-        changed, once it has synced.
-      </p>
+      <p>The list appears, and can be changed, once this device has synced.</p>
     );
   }
   return <ListAndSheets items={items} run={run} />;

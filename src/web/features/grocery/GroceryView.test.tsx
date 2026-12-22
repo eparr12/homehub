@@ -52,8 +52,8 @@ const NAME_FORM = 'Name this device';
 // shows above the list.
 const ADD_AN_ITEM = 'Add an item';
 const BACK_TO_THE_LIST = 'Back to the list';
-const NOT_REACHED =
-  "This device hasn't reached HomeHub yet. The list appears, and can be changed, once it has synced.";
+const LIST_ONCE_SYNCED =
+  'The list appears, and can be changed, once this device has synced.';
 const EMPTY = 'The list is empty.';
 const NOTHING_LEFT = 'Nothing left to buy.';
 const NOT_SAVED = "That change couldn't be saved on this device. Try again.";
@@ -82,6 +82,10 @@ const STOPPED_BY_A_400 =
   'Sync has stopped: the server refused a request (400).';
 const STOPPED_BY_A_401 =
   "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
+// A 200 that this version can't read, which only a newer server sends.
+const UNREADABLE = { kind: 'unreadable' } as const;
+const STOPPED_BY_AN_UNREADABLE_ANSWER =
+  "Sync has stopped: the server sent an answer this version can't read. Reload the app to get the new version.";
 const TRY_AGAIN = 'Try again';
 const REFUSED_CHANGES = "Changes that didn't go through";
 
@@ -563,7 +567,7 @@ describe('GroceryView before the list', () => {
       expect({
         heading: within(form).getByRole('heading', { level }).textContent,
         offered: offeredName(),
-        note: screen.queryByText(NOT_REACHED),
+        note: screen.queryByText(LIST_ONCE_SYNCED),
         list: screen.queryByText(EMPTY),
       }).toEqual({ heading: NAME_FORM, offered: name, note: null, list: null });
     },
@@ -617,7 +621,7 @@ describe('GroceryView before the list', () => {
     const { container } = renderInApp(<GroceryView layout="phone" />, app);
 
     await waitFor(() => {
-      expect(container.textContent).toBe(`Not synced yet.${NOT_REACHED}`);
+      expect(container.textContent).toBe(`Not synced yet.${LIST_ONCE_SYNCED}`);
     });
   });
 });
@@ -974,6 +978,19 @@ describe('GroceryView when something goes wrong', () => {
       isAboveTheAlert: true,
       isAboveTheForm: true,
     });
+  });
+
+  it("says why an answer this version can't read stopped the sync, with Try again and no Request line", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    app.server.answerNext('pull', UNREADABLE);
+    await app.syncOnce();
+    renderInApp(<GroceryView layout="phone" />, app);
+
+    const stop = await findTheStop();
+
+    expect(stop.textContent).toBe(
+      `${STOPPED_BY_AN_UNREADABLE_ANSWER}${TRY_AGAIN}`,
+    );
   });
 
   it('lists the changes the server refused in the order they were made, each naming its item, a removed one too, and Dismiss takes away that one alone', async () => {
@@ -1372,7 +1389,7 @@ describe('GroceryView editing an item', () => {
 
   it.each([
     {
-      change: 'the quantity alone',
+      change: 'the quantity alone has changed',
       edit: (sheet: HTMLElement) => {
         stepUp(sheet);
       },
@@ -1384,7 +1401,7 @@ describe('GroceryView editing an item', () => {
       row: 'Yogurt × 3 Plain, the big tub',
     },
     {
-      change: 'the notes alone',
+      change: 'the notes alone have changed',
       edit: (sheet: HTMLElement) => {
         typeNotes(sheet, 'Greek');
       },
@@ -1395,20 +1412,29 @@ describe('GroceryView editing an item', () => {
       }),
       row: 'Yogurt × 2 Greek',
     },
-  ])(
-    'queues one intent on Save once $change has changed',
-    async ({ edit, entry, row }) => {
-      const app = await createSyncedTestApp(ADD_GROCERIES);
-      renderInApp(<GroceryView layout="phone" />, app);
-      const sheet = await openTheEditSheet('Yogurt');
-      edit(sheet);
-
-      tapOnTheSheet(sheet, SAVE);
-
-      await screen.findByRole('checkbox', { name: row });
-      expect(await app.db.outbox.toArray()).toEqual([entry]);
+    {
+      change: 'the notes alone are emptied',
+      edit: (sheet: HTMLElement) => {
+        typeNotes(sheet, '');
+      },
+      entry: queued(1, {
+        intent: 'EditNotes',
+        itemId: ADD_YOGURT.itemId,
+        notes: '',
+      }),
+      row: 'Yogurt × 2',
     },
-  );
+  ])('queues one intent on Save once $change', async ({ edit, entry, row }) => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    edit(sheet);
+
+    tapOnTheSheet(sheet, SAVE);
+
+    await screen.findByRole('checkbox', { name: row });
+    expect(await app.db.outbox.toArray()).toEqual([entry]);
+  });
 
   it.each([
     {
@@ -1616,6 +1642,53 @@ describe('GroceryView editing an item', () => {
       });
     },
   );
+
+  it("keeps the sheet open when the removal couldn't be saved on the device, and says so in the view's alert", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+    // As a full disk would refuse the removal's outbox entry.
+    app.db.outbox.hook('creating', () => {
+      throw new Error('The disk is full');
+    });
+
+    tapOnTheSheet(sheet, REMOVE);
+
+    await screen.findByText(NOT_SAVED);
+    expect({
+      alert: getViewAlert().textContent,
+      isSheetOpen: sheet.isConnected,
+      outbox: await app.db.outbox.toArray(),
+    }).toEqual({ alert: NOT_SAVED, isSheetOpen: true, outbox: [] });
+  });
+
+  it("opens a checked-off item's sheet from its Edit under Bought, where Remove from the list takes the item off", async () => {
+    const app = await createSyncedTestApp([...ADD_GROCERIES, CHECK_OFF_YOGURT]);
+    renderInApp(<GroceryView layout="phone" />, app);
+    const bought = await screen.findByRole('region', { name: 'Bought' });
+    fireEvent.click(
+      within(bought).getByRole('button', { name: 'Edit Yogurt' }),
+    );
+    const sheet = screen.getByRole('region', { name: 'Edit Yogurt' });
+
+    tapOnTheSheet(sheet, REMOVE);
+
+    // The list shows its old rows until its live query answers.
+    await screen.findByRole('region', { name: 'Produce' });
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Bought' })).toBeNull();
+    });
+    expect({
+      outbox: await app.db.outbox.toArray(),
+      list: readList(),
+    }).toEqual({
+      outbox: [
+        { seq: 1, intent: firstChange('DeleteItem', ADD_YOGURT.itemId) },
+      ],
+      list: [PRODUCE, BAKERY],
+    });
+  });
 
   it("closes the sheet by itself once a sync brings another device's removal of its item", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);

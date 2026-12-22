@@ -26,9 +26,8 @@ interface EditItemPanelProps {
 
 /**
  * Edits one item, in a sheet whose heading names it and takes focus as it
- * opens. The name and the category are fixed once the item is added
- * (ADR-0009), so the category shows as text. Until a field is touched it
- * shows the item's own value, which another device can change meanwhile.
+ * opens. The category shows as text. Until a field is touched it shows the
+ * item's own value, which another device can change meanwhile.
  * Save sends only what differs from the item, the quantity first, then the
  * notes, trimmed as the schema would trim them: so a value this version
  * can't send back, such as a newer server's quantity of 150, never stops the
