@@ -2344,21 +2344,45 @@ describe('GroceryView editing an item', () => {
     }).toEqual({ isNewElement: true, isFocused: true });
   });
 
-  it("gives the row's Edit the focus as the list shows again, and never once the focus has moved on, when a check-off later moves the row", async () => {
-    const app = await createSyncedTestApp(ADD_GROCERIES);
-    renderInApp(<GroceryView layout="phone" />, app);
-    const sheet = await openTheEditSheet('Yogurt');
-    tapOnTheSheet(sheet, CANCEL);
-    // The focus moves on, as the next tap would move it.
-    const opener = screen.getByRole('button', { name: ADD_AN_ITEM });
-    opener.focus();
-    app.server.pushAs(SAM, [CHECK_OFF_YOGURT]);
+  // The focus moves on as the next tap would move it: to a button, or, on a
+  // tap where nothing takes the focus, to the page's body.
+  it.each([
+    {
+      where: '"Add an item"',
+      moveOn: () => {
+        screen.getByRole('button', { name: ADD_AN_ITEM }).focus();
+      },
+      getFocused: () => screen.getByRole('button', { name: ADD_AN_ITEM }),
+    },
+    {
+      where: "the page's body",
+      moveOn: () => {
+        screen.getByRole('button', { name: 'Edit Yogurt' }).blur();
+      },
+      getFocused: () => document.body,
+    },
+  ])(
+    "gives the row's Edit the focus as the list shows again, and never once the focus has moved on to $where, when a check-off later moves the row",
+    async ({ moveOn, getFocused }) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES);
+      renderInApp(<GroceryView layout="phone" />, app);
+      const sheet = await openTheEditSheet('Yogurt');
+      tapOnTheSheet(sheet, CANCEL);
+      const isEditFocusedFirst =
+        document.activeElement ===
+        screen.getByRole('button', { name: 'Edit Yogurt' });
+      moveOn();
+      app.server.pushAs(SAM, [CHECK_OFF_YOGURT]);
 
-    await app.syncOnce();
+      await app.syncOnce();
 
-    await screen.findByRole('region', { name: 'Bought' });
-    expect(document.activeElement).toBe(opener);
-  });
+      await screen.findByRole('region', { name: 'Bought' });
+      expect({
+        isEditFocusedFirst,
+        isFocusWhereItMoved: document.activeElement === getFocused(),
+      }).toEqual({ isEditFocusedFirst: true, isFocusWhereItMoved: true });
+    },
+  );
 
   it("opens the sheet on the wall in the place of the add form and the list, with its heading at the sections' level, focused", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
