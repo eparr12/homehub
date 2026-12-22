@@ -232,7 +232,7 @@ describe('AddItemForm', () => {
     { case: 'an empty name', typed: '' },
     { case: 'a name of spaces alone', typed: '   ' },
   ])(
-    'asks for a name, adds nothing and focuses the name, for $case',
+    'asks for a name in an alert that describes the field, adds nothing and focuses the name, for $case',
     async ({ typed }) => {
       const app = await createSyncedTestApp([]);
       const addItem = vi.spyOn(app.actions, 'addItem');
@@ -241,19 +241,41 @@ describe('AddItemForm', () => {
 
       tapAdd();
 
+      const alert = screen.getByRole('alert');
       expect({
         calls: addItem.mock.calls,
         isNameInvalid: nameField().getAttribute('aria-invalid'),
-        alert: screen.getByRole('alert').textContent,
+        describedBy: nameField().getAttribute('aria-describedby'),
+        alert: alert.textContent,
         isNameFocused: document.activeElement === nameField(),
       }).toEqual({
         calls: [],
         isNameInvalid: 'true',
+        describedBy: alert.id,
         alert: NAME_MISSING,
         isNameFocused: true,
       });
     },
   );
+
+  it('queues one AddItem for two taps on Add before the first add is saved, and leaves the name focused', async () => {
+    const app = await createSyncedTestApp([]);
+    renderInApp(<FormInView />, app);
+    type(nameField(), 'Bread');
+
+    // fake-indexeddb answers in setImmediate, which neither tap waits for, so
+    // the first add is still out as the second tap comes.
+    tapAdd();
+    tapAdd();
+    const isNameFocused = document.activeElement === nameField();
+
+    await screen.findByText('Added Bread.');
+    const queued = await app.db.outbox.toArray();
+    expect({
+      queued: queued.map(({ intent }) => intent.intent),
+      isNameFocused,
+    }).toEqual({ queued: ['AddItem'], isNameFocused: true });
+  });
 
   it('stops asking for a name once an item is added', async () => {
     const app = await createSyncedTestApp([]);

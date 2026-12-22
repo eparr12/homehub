@@ -15,12 +15,14 @@ interface QuantityStepperProps {
 
 /**
  * How many to buy, stepped and never typed: a phone needs no keyboard for it,
- * and no step gives a value an action would turn down. A button is disabled
- * when quantitySchema refuses the value it would give, so the stepper stops at
- * the schema's ends; a value above the largest, which a newer server's row
- * can hold, steps down to the largest and never up. The number is a polite
- * live region in a span, because an <output> has the role status, which the
- * view's status has.
+ * and no step gives a value an action would turn down. A button whose step
+ * quantitySchema refuses says it's disabled with aria-disabled and ignores a
+ * tap, so the stepper stops at the schema's ends. It's never disabled: a
+ * focused button that becomes disabled drops the focus to the page's body, as
+ * One fewer would as it reaches 1. A value above the largest, which a newer
+ * server's row can hold, steps down to the largest and never up. The number is
+ * a polite live region in a span, because an <output> has the role status,
+ * which the view's status has.
  */
 export function QuantityStepper({ value, onChange }: QuantityStepperProps) {
   // With no largest in the schema, one fewer is simply one less.
@@ -64,16 +66,17 @@ interface StepButtonProps {
 
 function StepButton({ name, sign, next, onChange }: StepButtonProps) {
   const styles = useLayoutStyles();
+  const canStep = quantitySchema.safeParse(next).success;
   return (
     <button
       type="button"
       aria-label={name}
-      disabled={!quantitySchema.safeParse(next).success}
+      aria-disabled={!canStep}
       onClick={() => {
-        onChange(next);
+        if (canStep) onChange(next);
       }}
-      // A disabled control needs no contrast (WCAG 1.4.11), so it fades.
-      className={`${QUIET_BUTTON} ${styles.squareTarget} text-[1.5em] disabled:opacity-40`}
+      // An inactive control needs no contrast (WCAG 1.4.11), so it fades.
+      className={`${QUIET_BUTTON} ${styles.squareTarget} text-[1.5em] aria-disabled:opacity-40`}
     >
       {sign}
     </button>

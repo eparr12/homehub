@@ -26,20 +26,24 @@ function stepperButton(name: StepperButton): HTMLButtonElement {
 }
 
 /**
- * Taps One fewer, then One more, as a finger would whether or not either is
- * disabled: React runs no click handler of a disabled button.
+ * Taps One fewer, then One more, as a finger would whether or not either says
+ * it's disabled: a tap on one that does is the stepper's to ignore.
  */
 function tapBoth(): void {
   fireEvent.click(stepperButton('One fewer'));
   fireEvent.click(stepperButton('One more'));
 }
 
-/** Whether each button is disabled. */
+/** Whether each button says it's disabled, as aria-disabled says it. */
 function readDisabled() {
   return {
-    fewer: stepperButton('One fewer').disabled,
-    more: stepperButton('One more').disabled,
+    fewer: isAriaDisabled('One fewer'),
+    more: isAriaDisabled('One more'),
   };
+}
+
+function isAriaDisabled(name: StepperButton): boolean {
+  return stepperButton(name).getAttribute('aria-disabled') === 'true';
 }
 
 describe('QuantityStepper', () => {
@@ -102,6 +106,20 @@ describe('QuantityStepper', () => {
         changes,
         disabled,
       });
+    },
+  );
+
+  it.each([1, 99])(
+    'disables neither button at %i, so that one focused as it reaches an end keeps the focus',
+    (value) => {
+      renderStepper(value);
+
+      const disabled = {
+        fewer: stepperButton('One fewer').disabled,
+        more: stepperButton('One more').disabled,
+      };
+
+      expect(disabled).toEqual({ fewer: false, more: false });
     },
   );
 

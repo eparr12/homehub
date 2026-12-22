@@ -733,6 +733,14 @@ describe('GroceryView adding an item', () => {
       renderInApp(<GroceryView layout={layout} />, app);
 
       await screen.findByRole('region', { name: 'Dairy' });
+      // One more turn: when the render that drew the list runs long, React
+      // runs its effects in a turn of their own, which can come after findBy's
+      // own wait, and a form that focused its name there would pass.
+      await act(async () => {
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+      });
 
       expect(document.activeElement).toBe(document.body);
     },
@@ -778,6 +786,32 @@ describe('GroceryView adding an item', () => {
 
     await screen.findByText(NOT_SAVED);
     expect(getViewAlert().textContent).toBe(NOT_SAVED);
+  });
+
+  it("adds the item on the next tap on Add after an add that couldn't be saved, and empties the view's alert", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheSheet();
+    // As a full disk would refuse the add's outbox entry, until room is made.
+    let isDiskFull = true;
+    app.db.outbox.hook('creating', () => {
+      if (isDiskFull) throw new Error('The disk is full');
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Bread' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByText(NOT_SAVED);
+    isDiskFull = false;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await screen.findByText('Added Bread.');
+    expect({
+      alert: getViewAlert().textContent,
+      queued: await app.db.outbox.count(),
+    }).toEqual({ alert: '', queued: 1 });
   });
 
   it('focuses the name as the sheet opens', async () => {

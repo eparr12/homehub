@@ -26,11 +26,13 @@ interface AddItemFormProps {
  * first, how many, and notes, each limited as the shared schemas limit it.
  * Submitting focuses the name. A name that nameSchema refuses, empty or
  * spaces alone, adds nothing and asks for one; any other runs addItem with
- * the name as the schema trimmed it. After an add that went through, the form
- * says what it added and starts again, but keeps the category, since the next
- * item is often from the same aisle; after one that didn't, everything typed
- * stays. On the phone it's a sheet that a tap opens, so the name takes focus
- * as it mounts; on the wall it's there from the start, and takes none.
+ * the name as the schema trimmed it. While that add is out, a submit does
+ * nothing more, so a second tap or a held Enter adds the item once. After an
+ * add that went through, the form says what it added and starts again, but
+ * keeps the category, since the next item is often from the same aisle; after
+ * one that didn't, everything typed stays. On the phone it's a sheet that a
+ * tap opens, so the name takes focus as it mounts; on the wall it's there
+ * from the start, and takes none.
  */
 export function AddItemForm({ run }: AddItemFormProps) {
   const actions = useGroceryActions();
@@ -43,6 +45,11 @@ export function AddItemForm({ run }: AddItemFormProps) {
   const [isNameMissing, setIsNameMissing] = useState(false);
   // The name of the item last added, while the form says so.
   const [added, setAdded] = useState<string>();
+  // Whether an add is out. A state, not a ref, so that it's let go in the
+  // render that empties the form: a ref let go as the add ends leaves the old
+  // name in the field until that render, and a key-down in between adds the
+  // item again.
+  const [isAdding, setIsAdding] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const nameId = useId();
@@ -55,14 +62,21 @@ export function AddItemForm({ run }: AddItemFormProps) {
   }, [layout]);
 
   const add = async (): Promise<void> => {
+    // Before the guard, so that a tap made while an add is out moves the focus
+    // to the name, as every submit does.
     nameRef.current?.focus();
+    if (isAdding) return;
     const itemName = nameSchema.safeParse(name);
     setIsNameMissing(!itemName.success);
     setAdded(undefined);
     if (!itemName.success) return;
+    setIsAdding(true);
     const isAdded = await run(() =>
       actions.addItem({ name: itemName.data, category, quantity, notes }),
     );
+    // In one batch with the reset below after an add that went through; after
+    // one that didn't, alone, so that a tap can try again.
+    setIsAdding(false);
     if (!isAdded) return;
     setAdded(itemName.data);
     setName('');
