@@ -6,10 +6,28 @@ import {
   findViolations,
   readOverflow,
 } from './page-checks.ts';
-import { TEST_SHORT_NAME } from './test-server.ts';
+import {
+  TEST_LOGIN_HEADERS,
+  TEST_SERVER_ORIGIN,
+  TEST_SHORT_NAME,
+} from './test-server.ts';
 
 // The phone's touch target (WEB-7).
 const PHONE_TARGET_PX = 48;
+// A made-up login that isn't on the test server's ALLOWED_USERS (GIT-7).
+const REFUSED_LOGIN_HEADERS = {
+  'Tailscale-User-Login': 'mallory@example.com',
+};
+// The browser logs each request that the server refuses with a 401, at the
+// request's URL, in the same words in Chromium and WebKit.
+const REFUSED_BY_THE_SERVER = new RegExp(
+  `^console error at ${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}\\S+: Failed to load resource: the server responded with a status of 401 `,
+);
+const LOGIN_REFUSED =
+  "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
+// The ID that Hono's requestId middleware gives the refused request, a UUID.
+const REQUEST_LINE = /^Request [\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const SYNCED_JUST_NOW = 'Synced just now.';
 // With a space and a UUID's 36 characters, it makes a name of 80, the longest
 // that nameSchema takes, and the run alone is wider than a phone's screen.
 const UNBROKEN_RUN = 'W'.repeat(43);
@@ -70,7 +88,34 @@ test('adds an item once while Add is clicked in every task for a second', async 
   await expect(row(page, name)).toHaveCount(1);
 });
 
-test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets', async ({
+test('makes an item 2 with the notes "Sliced" from its edit sheet, shows both on its row, and removes it', async ({
+  page,
+}) => {
+  const name = `Melon ${v7()}`;
+  const produce = page.getByRole('region', { name: 'Produce' });
+  await addItem(page, name);
+  await editButton(page, name).tap();
+  const edit = editSheet(page, name);
+  await edit.getByRole('button', { name: 'One more' }).tap();
+  await edit.getByRole('textbox', { name: 'Notes' }).fill('Sliced');
+  await edit.getByRole('button', { name: 'Save' }).tap();
+
+  // The list shows its old rows until its live query answers.
+  await expect(
+    produce.getByRole('checkbox', { name: `${name} × 2 Sliced`, exact: true }),
+  ).toBeVisible();
+  await expect(editButton(page, name)).toBeFocused();
+  await editButton(page, name).tap();
+  await editSheet(page, name)
+    .getByRole('button', { name: 'Remove from the list' })
+    .tap();
+
+  await expect(addAnItem(page)).toBeFocused();
+  // Not exact, so that a row of the item's under any name is counted.
+  await expect(page.getByRole('checkbox', { name })).toHaveCount(0);
+});
+
+test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
   page,
 }) => {
   const name = `Leeks ${v7()}`;
@@ -94,16 +139,33 @@ test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets',
   );
   await addFromTheSheet(page, name);
   await backToTheList(page).tap();
-
   const theRow = await findSmallTargets(
-    { [name]: row(page, name) },
+    { [name]: row(page, name), [`Edit ${name}`]: editButton(page, name) },
+    PHONE_TARGET_PX,
+  );
+  await editButton(page, name).tap();
+  const edit = editSheet(page, name);
+
+  const onTheEditSheet = await findSmallTargets(
+    {
+      'One fewer': edit.getByRole('button', { name: 'One fewer' }),
+      'One more': edit.getByRole('button', { name: 'One more' }),
+      Notes: edit.getByRole('textbox', { name: 'Notes' }),
+      Save: edit.getByRole('button', { name: 'Save' }),
+      Cancel: edit.getByRole('button', { name: 'Cancel' }),
+      'Remove from the list': edit.getByRole('button', {
+        name: 'Remove from the list',
+      }),
+    },
     PHONE_TARGET_PX,
   );
 
-  expect([...onTheList, ...onTheSheet, ...theRow]).toEqual([]);
+  expect([...onTheList, ...onTheSheet, ...theRow, ...onTheEditSheet]).toEqual(
+    [],
+  );
 });
 
-test('never scrolls sideways with a name of 80 characters, on the sheet or in the list', async ({
+test('never scrolls sideways with a name of 80 characters, on either sheet or in the list', async ({
   page,
 }) => {
   const name = `${UNBROKEN_RUN} ${v7()}`;
@@ -112,9 +174,9 @@ test('never scrolls sideways with a name of 80 characters, on the sheet or in th
 
   const onTheSheet = await readOverflow(page);
 
-  // Checked before the tap on Back to the list: in Chromium, while the page
-  // scrolls sideways, Playwright's tap lands on the sheet around the button,
-  // and the test would time out there instead of saying how far it scrolls.
+  // Each checked before the next tap: in Chromium, while the page scrolls
+  // sideways, Playwright's tap lands on the sheet around the button, and the
+  // test would time out there instead of saying how far it scrolls.
   expect({ length: name.length, onTheSheet: onTheSheet.x }).toEqual({
     length: 80,
     onTheSheet: 0,
@@ -123,9 +185,13 @@ test('never scrolls sideways with a name of 80 characters, on the sheet or in th
   await expect(row(page, name)).toBeVisible();
   const onTheList = await readOverflow(page);
   expect(onTheList.x).toBe(0);
+  await editButton(page, name).tap();
+  await expect(editSheet(page, name).getByRole('heading')).toBeFocused();
+  const onTheEditSheet = await readOverflow(page);
+  expect(onTheEditSheet.x).toBe(0);
 });
 
-test('passes axe on the list, and on the sheet while it asks for a name', async ({
+test('passes axe on the list, on the add sheet while it asks for a name, and on the edit sheet', async ({
   page,
 }) => {
   const name = `Plums ${v7()}`;
@@ -135,10 +201,57 @@ test('passes axe on the list, and on the sheet while it asks for a name', async 
   await addAnItem(page).tap();
   await sheet(page).getByRole('button', { name: 'Add', exact: true }).tap();
   await expect(sheet(page).getByRole('alert')).toHaveText(NAME_MISSING);
-
   const onTheSheet = await findViolations(page);
+  await backToTheList(page).tap();
+  await editButton(page, name).tap();
+  await expect(editSheet(page, name).getByRole('heading')).toBeFocused();
 
-  expect({ onTheList, onTheSheet }).toEqual({ onTheList: [], onTheSheet: [] });
+  const onTheEditSheet = await findViolations(page);
+
+  expect({ onTheList, onTheSheet, onTheEditSheet }).toEqual({
+    onTheList: [],
+    onTheSheet: [],
+    onTheEditSheet: [],
+  });
+});
+
+test("stops the sync for a login the server refuses, says why with the request's ID and a 48 px Try again, and syncs on Try again once the login is allowed", async ({
+  page,
+  context,
+  expectProblem,
+}) => {
+  expectProblem(REFUSED_BY_THE_SERVER);
+  const name = `Figs ${v7()}`;
+  // The first sync opens the event stream as it ends, before the line can say
+  // that it synced, so the stream is asked for with the test login, and only
+  // the sync's own requests meet the refused one.
+  await expect(syncedJustNow(page)).toBeVisible();
+  // In place of the config's headers, not beside them.
+  await context.setExtraHTTPHeaders(REFUSED_LOGIN_HEADERS);
+  await addItem(page, name);
+  const stop = page.getByRole('alert').filter({ hasText: LOGIN_REFUSED });
+  await expect(stop.getByRole('paragraph')).toHaveText([
+    LOGIN_REFUSED,
+    REQUEST_LINE,
+  ]);
+  const tryAgain = stop.getByRole('button', { name: 'Try again' });
+  const smallTargets = await findSmallTargets(
+    { 'Try again': tryAgain },
+    PHONE_TARGET_PX,
+  );
+  const violations = await findViolations(page);
+  await context.setExtraHTTPHeaders(TEST_LOGIN_HEADERS);
+
+  await tryAgain.tap();
+
+  // Only once the added item has gone out: until then, the line says that a
+  // change is waiting.
+  await expect(syncedJustNow(page)).toBeVisible();
+  await expect(page.getByText(LOGIN_REFUSED)).toHaveCount(0);
+  expect({ smallTargets, violations }).toEqual({
+    smallTargets: [],
+    violations: [],
+  });
 });
 
 function addAnItem(page: Page): Locator {
@@ -149,8 +262,23 @@ function sheet(page: Page): Locator {
   return page.getByRole('form', { name: 'Add an item' });
 }
 
+/** The Edit beside the row of the item with that name. */
+function editButton(page: Page, name: string): Locator {
+  return page.getByRole('button', { name: `Edit ${name}`, exact: true });
+}
+
+/** The edit sheet of the item with that name. */
+function editSheet(page: Page, name: string): Locator {
+  return page.getByRole('region', { name: `Edit ${name}`, exact: true });
+}
+
 function backToTheList(page: Page): Locator {
   return page.getByRole('button', { name: 'Back to the list' });
+}
+
+/** The sync line while it says that the last sync went through just now, with no change waiting. */
+function syncedJustNow(page: Page): Locator {
+  return page.getByText(SYNCED_JUST_NOW, { exact: true });
 }
 
 /** The row of the item with that name, a label around its checkbox. */

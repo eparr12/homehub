@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { focusOnMount } from '../../components/focus-on-mount.ts';
 import type {
   GroceryActionResult,
@@ -11,21 +11,44 @@ import { useGroceryItems } from '../../data/use-grocery-items.ts';
 import { AddItemForm } from './AddItemForm.tsx';
 import { BUTTON, QUIET_BUTTON } from './controls.ts';
 import { DeviceNameForm } from './DeviceNameForm.tsx';
-import { ItemList } from './ItemList.tsx';
+import { type EditOutcome, EditItemPanel } from './EditItemPanel.tsx';
+import { type FocusedEdit, ItemList } from './ItemList.tsx';
 import {
   type GroceryLayout,
   GroceryLayoutContext,
   useGroceryLayout,
   useLayoutStyles,
 } from './layout.ts';
-import { SyncLine } from './SyncStatus.tsx';
+import { RejectedChanges } from './RejectedChanges.tsx';
+import { SyncStatus } from './SyncStatus.tsx';
 import { type ActionRunner, useActionRunner } from './use-action-runner.ts';
 
 /**
- * What the phone shows below the alert: the list as it first shows, the add
- * form in the list's place, or the list again once the form is left.
+ * What takes focus as the list shows: nothing, as it first shows and after a
+ * removal on the wall; the phone's "Add an item", after the add sheet or a
+ * removal; or a row's Edit, after its edit sheet.
  */
-type PhoneShown = 'list' | 'sheet' | 'list-again';
+type ListFocus =
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'add-an-item' }
+  | ({ readonly kind: 'edit' } & FocusedEdit);
+
+/**
+ * What shows below the alert once the device is set up: the list, the
+ * phone's add sheet in the list's place, or an item's edit sheet in the place
+ * of the list and of the wall's add form.
+ */
+type Shown =
+  | { readonly view: 'list'; readonly focus: ListFocus }
+  | { readonly view: 'add-sheet' }
+  | { readonly view: 'edit-sheet'; readonly itemId: string };
+
+const FOCUS_NOTHING: ListFocus = { kind: 'nothing' };
+const LIST_FOCUSING_NOTHING: Shown = { view: 'list', focus: FOCUS_NOTHING };
+const LIST_FOCUSING_ADD_AN_ITEM: Shown = {
+  view: 'list',
+  focus: { kind: 'add-an-item' },
+};
 
 interface GroceryViewProps {
   readonly layout: GroceryLayout;
@@ -33,12 +56,14 @@ interface GroceryViewProps {
 
 /**
  * The grocery list on one screen. Until the list and the device have both
- * been read, it says it's loading. Then it shows the sync line, an alert for
- * a change that didn't go through, and one of three: the form that names the
- * device, the first thing a device asks, even before its first sync; a note,
- * while the device has its name but not the short name its first sync brings;
- * or the list, once it has both, since an action before then would only
- * answer not-set-up, with the form that adds an item.
+ * been read, it says it's loading. Then it shows where the sync stands, with
+ * why it has stopped and Try again while it has, the changes the server
+ * refused, an alert for a change that didn't go through, and one of three:
+ * the form that names the device, the first thing a device asks, even before
+ * its first sync; a note, while the device has its name but not the short
+ * name its first sync brings; or the list, once it has both, since an action
+ * before then would only answer not-set-up, with the form that adds an item
+ * and each item's edit sheet.
  */
 export function GroceryView({ layout }: GroceryViewProps) {
   return (
@@ -62,7 +87,10 @@ function GroceryContent() {
   }
   return (
     <div className={`flex flex-col ${styles.text}`}>
-      <SyncLine />
+      {/* Above the name form too: a login that isn't allowed stops a new
+          device's first sync, before it has a short name. */}
+      <SyncStatus />
+      <RejectedChanges run={runner.run} />
       {/* Pinned to the top of the screen, so that it shows wherever the list
           was tapped. It stays pinned only inside its parent, so it's a child
           of the whole view, not of a block with the line. */}
@@ -100,24 +128,77 @@ function DeviceContent({ items, device, run }: DeviceContentProps) {
   }
   if (device.shortName === undefined) {
     return (
-      <p>
-        This device hasn't reached HomeHub yet. The list appears, and can be
-        changed, once it has synced.
-      </p>
+      <p>The list appears, and can be changed, once this device has synced.</p>
     );
   }
-  return <ListAndForm items={items} run={run} />;
+  return <ListAndSheets items={items} run={run} />;
 }
 
-interface ListAndFormProps {
+interface ListAndSheetsProps {
   readonly items: readonly LocalItem[];
   readonly run: ActionRunner['run'];
 }
 
-/** The list, with the add form above it on the wall, and behind a button on the phone. */
-function ListAndForm({ items, run }: ListAndFormProps) {
+/**
+ * The list, or a sheet in its place: the phone's add form, or an item's edit
+ * sheet. A sheet takes the list's place, rather than a layer over it, because
+ * on the wall the view will sit in a card's dialog, which a second layer
+ * would trap focus inside twice. The edited item is found in the live list
+ * at every render, so the sheet closes by itself once another device's
+ * removal of it arrives.
+ */
+function ListAndSheets({ items, run }: ListAndSheetsProps) {
+  const layout = useGroceryLayout();
+  const [shown, setShown] = useState<Shown>(LIST_FOCUSING_NOTHING);
+  const edited =
+    shown.view === 'edit-sheet'
+      ? items.find((item) => item.id === shown.itemId)
+      : undefined;
+  if (edited !== undefined) {
+    return (
+      <EditItemPanel
+        key={edited.id}
+        item={edited}
+        run={run}
+        onDone={(outcome) => {
+          setShown(listAfterEdit(outcome, edited.id, layout));
+        }}
+      />
+    );
+  }
+  if (shown.view === 'add-sheet') {
+    return (
+      <AddSheet
+        run={run}
+        onBack={() => {
+          setShown(LIST_FOCUSING_ADD_AN_ITEM);
+        }}
+      />
+    );
+  }
+  return (
+    <ListView
+      items={items}
+      run={run}
+      focus={shown.view === 'list' ? shown.focus : FOCUS_NOTHING}
+      onShow={setShown}
+    />
+  );
+}
+
+interface ListViewProps {
+  readonly items: readonly LocalItem[];
+  readonly run: ActionRunner['run'];
+  readonly focus: ListFocus;
+  /** Shows a sheet in the list's place. */
+  readonly onShow: (shown: Shown) => void;
+}
+
+/** The list, under "Add an item" on the phone, and under the add form on the wall. */
+function ListView({ items, run, focus, onShow }: ListViewProps) {
   const layout = useGroceryLayout();
   const actions = useGroceryActions();
+  const styles = useLayoutStyles();
   const list = (
     <ItemList
       items={items}
@@ -126,45 +207,17 @@ function ListAndForm({ items, run }: ListAndFormProps) {
         // alert.
         void run(() => toggle(actions, item));
       }}
+      onEdit={(item) => {
+        onShow({ view: 'edit-sheet', itemId: item.id });
+      }}
+      focusedEdit={focus.kind === 'edit' ? focus : undefined}
     />
   );
-  if (layout === 'phone') return <PhoneSheet list={list} run={run} />;
-  return (
-    <div className="flex flex-col gap-6">
-      <AddItemForm run={run} />
-      {list}
-    </div>
-  );
-}
-
-interface PhoneSheetProps {
-  readonly list: ReactNode;
-  readonly run: ActionRunner['run'];
-}
-
-/**
- * The phone's list under "Add an item", which opens the add form in the
- * list's place, as a sheet, not a layer over it: on the wall the view will sit
- * in a card's dialog, which a second layer would trap focus inside twice.
- * Back to the list shows the list again, with "Add an item" focused as it was
- * when the sheet opened; as the list first shows, nothing takes focus.
- */
-function PhoneSheet({ list, run }: PhoneSheetProps) {
-  const [shown, setShown] = useState<PhoneShown>('list');
-  const styles = useLayoutStyles();
-  if (shown === 'sheet') {
+  if (layout === 'wall') {
     return (
       <div className="flex flex-col gap-6">
         <AddItemForm run={run} />
-        <button
-          type="button"
-          onClick={() => {
-            setShown('list-again');
-          }}
-          className={`${QUIET_BUTTON} self-start px-4 ${styles.target}`}
-        >
-          Back to the list
-        </button>
+        {list}
       </div>
     );
   }
@@ -172,9 +225,9 @@ function PhoneSheet({ list, run }: PhoneSheetProps) {
     <div className="flex flex-col gap-6">
       <button
         type="button"
-        ref={shown === 'list-again' ? focusOnMount : undefined}
+        ref={focus.kind === 'add-an-item' ? focusOnMount : undefined}
         onClick={() => {
-          setShown('sheet');
+          onShow({ view: 'add-sheet' });
         }}
         className={`${BUTTON} self-start ${styles.target}`}
       >
@@ -183,6 +236,64 @@ function PhoneSheet({ list, run }: PhoneSheetProps) {
       {list}
     </div>
   );
+}
+
+interface AddSheetProps {
+  readonly run: ActionRunner['run'];
+  /** Shows the list again. */
+  readonly onBack: () => void;
+}
+
+/** The phone's add form, in the list's place, with Back to the list under it. */
+function AddSheet({ run, onBack }: AddSheetProps) {
+  const styles = useLayoutStyles();
+  return (
+    <div className="flex flex-col gap-6">
+      <AddItemForm run={run} />
+      <button
+        type="button"
+        onClick={onBack}
+        className={`${QUIET_BUTTON} self-start px-4 ${styles.target}`}
+      >
+        Back to the list
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The list as an edit sheet leaves it: with that row's Edit focused once the
+ * item is kept; with "Add an item" focused once it's removed on the phone;
+ * and with nothing focused once it's removed on the wall, whose add form's
+ * name would bring up the touch keyboard.
+ */
+function listAfterEdit(
+  outcome: EditOutcome,
+  itemId: string,
+  layout: GroceryLayout,
+): Shown {
+  if (outcome === 'kept') {
+    return {
+      view: 'list',
+      focus: { kind: 'edit', itemId, ref: createFocusOnce() },
+    };
+  }
+  return layout === 'phone' ? LIST_FOCUSING_ADD_AN_ITEM : LIST_FOCUSING_NOTHING;
+}
+
+/**
+ * A ref callback that focuses the first element it's given and no other. A
+ * row's element mounts again whenever the row moves to another section, as a
+ * check-off on any device moves it, and focusOnMount would take the focus to
+ * it each time.
+ */
+function createFocusOnce(): (element: HTMLElement | null) => void {
+  let isUsed = false;
+  return (element) => {
+    if (isUsed || element === null) return;
+    isUsed = true;
+    element.focus();
+  };
 }
 
 /** Checks a needed item off, or puts a checked-off one back on the list. */
