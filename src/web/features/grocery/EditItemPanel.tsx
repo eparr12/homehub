@@ -1,12 +1,14 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { notesSchema } from '../../../shared/grocery/fields.ts';
 import { focusOnMount } from '../../components/focus-on-mount.ts';
 import { FOCUS_RING } from '../../components/focus-ring.ts';
 import type { LocalItem } from '../../data/local-item.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
-import { CATEGORY_LABELS, listedCategory } from './categories.ts';
+import { listedCategory } from './categories.ts';
+import { CategoryField } from './CategoryField.tsx';
 import { BUTTON, FIELD, QUIET_BUTTON } from './controls.ts';
 import { useLayoutStyles } from './layout.ts';
+import { NameField } from './NameField.tsx';
 import { QuantityStepper } from './QuantityStepper.tsx';
 import type { ActionRunner } from './use-action-runner.ts';
 
@@ -20,50 +22,81 @@ interface EditItemPanelProps {
   readonly item: LocalItem;
   /** The view's runner, so that why a change didn't go through shows in the view's alert. */
   readonly run: ActionRunner['run'];
+  /** Called with true as Remove from the list is tapped, and with false once that removal hasn't gone through. */
+  readonly onRemoving: (isRemoving: boolean) => void;
   /** Called as the sheet is done: kept after Save or Cancel, removed after a removal that went through. */
   readonly onDone: (outcome: EditOutcome) => void;
 }
 
 /**
- * Edits one item, in a sheet whose heading names it and takes focus as it
- * opens. The category shows as text. Until a field is touched it shows the
- * item's own value, which another device can change meanwhile.
- * Save sends only what differs from the item, the quantity first, then the
- * notes, trimmed as the schema would trim them: so a value this version
- * can't send back, such as a newer server's quantity of 150, never stops the
- * other, and a value left alone is never sent over another device's change.
- * It stops at the first change that's turned down, and the sheet stays open
- * with what was typed, while the view's alert says why. Cancel sends nothing.
- * Remove from the list removes the item.
+ * Edits one item, in a sheet whose heading names the item as it is and takes
+ * focus as it opens. Until a field is touched it shows the item's own value,
+ * which another device can change meanwhile, and a category this version
+ * doesn't know shows as Other.
+ * While the name is empty or spaces alone, Save sends nothing, and asks for a
+ * name under it. Otherwise it sends only what differs from the item, in the
+ * fields' order, the name and the notes trimmed as the schemas would trim
+ * them, and the category only once one is picked: so a value this version
+ * can't send back, such as a newer server's quantity of 150 or its category,
+ * never stops another, and a value left alone is never sent over another
+ * device's change. It stops at the first change that's turned down, and the
+ * sheet stays open with what was typed, while the view's alert says why.
+ * Cancel sends nothing. Remove from the list removes the item.
  */
-export function EditItemPanel({ item, run, onDone }: EditItemPanelProps) {
+export function EditItemPanel({
+  item,
+  run,
+  onRemoving,
+  onDone,
+}: EditItemPanelProps) {
   const actions = useGroceryActions();
   const styles = useLayoutStyles();
   // Each undefined until its field is touched.
+  const [typedName, setTypedName] = useState<string>();
+  const [pickedCategory, setPickedCategory] = useState<string>();
   const [steppedQuantity, setSteppedQuantity] = useState<number>();
   const [typedNotes, setTypedNotes] = useState<string>();
+  const [isNameMissing, setIsNameMissing] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const name = typedName ?? item.name;
   const quantity = steppedQuantity ?? item.quantity;
   const notes = typedNotes ?? item.notes;
   const headingId = useId();
   const { sectionHeading: Heading } = styles;
 
   const save = async (): Promise<void> => {
-    if (quantity !== item.quantity) {
-      const isSet = await run(() => actions.setQuantity(item.id, quantity));
-      if (!isSet) return;
+    const trimmedName = name.trim();
+    setIsNameMissing(trimmedName === '');
+    if (trimmedName === '') {
+      nameRef.current?.focus();
+      return;
     }
     const trimmedNotes = notes.trim();
-    if (trimmedNotes !== item.notes) {
-      const isEdited = await run(() =>
-        actions.editNotes(item.id, trimmedNotes),
-      );
-      if (!isEdited) return;
+    // In the fields' order, each only when it differs from the item.
+    const changes = [
+      trimmedName === item.name
+        ? undefined
+        : () => actions.renameItem(item.id, trimmedName),
+      pickedCategory === undefined || pickedCategory === item.category
+        ? undefined
+        : () => actions.setCategory(item.id, pickedCategory),
+      quantity === item.quantity
+        ? undefined
+        : () => actions.setQuantity(item.id, quantity),
+      trimmedNotes === item.notes
+        ? undefined
+        : () => actions.editNotes(item.id, trimmedNotes),
+    ];
+    for (const change of changes) {
+      if (change !== undefined && !(await run(change))) return;
     }
     onDone('kept');
   };
 
   const remove = async (): Promise<void> => {
+    onRemoving(true);
     if (await run(() => actions.deleteItem(item.id))) onDone('removed');
+    else onRemoving(false);
   };
 
   return (
@@ -76,10 +109,17 @@ export function EditItemPanel({ item, run, onDone }: EditItemPanelProps) {
       >
         Edit {item.name}
       </Heading>
-      <dl className="flex flex-col gap-1">
-        <dt className="font-semibold">Category</dt>
-        <dd>{CATEGORY_LABELS[listedCategory(item.category)]}</dd>
-      </dl>
+      {/* Not a form, so that Enter in the name saves nothing: Save is a tap. */}
+      <NameField
+        ref={nameRef}
+        value={name}
+        onChange={setTypedName}
+        isMissing={isNameMissing}
+      />
+      <CategoryField
+        value={pickedCategory ?? listedCategory(item.category)}
+        onChange={setPickedCategory}
+      />
       <QuantityStepper value={quantity} onChange={setSteppedQuantity} />
       <NotesField value={notes} onChange={setTypedNotes} />
       <div className="flex flex-wrap gap-4">

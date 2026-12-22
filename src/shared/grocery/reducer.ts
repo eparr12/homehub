@@ -83,9 +83,10 @@ function addedItem(intent: AddItem, actor: string): GroceryItem {
 }
 
 // No default branch: with the explicit return type, an intent that has no
-// case, such as a seventh one added to the union, fails the typecheck
-// (TS2366). A change the list already shows is no change, and nobody gets a
-// notice for it.
+// case, such as a ninth one added to the union, fails the typecheck (TS2366).
+// A change the list already shows is no change, and nobody gets a notice for
+// it. Values are compared exactly, so a name that differs only in a capital
+// letter is a change.
 function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
   switch (intent.intent) {
     case 'MarkPurchased':
@@ -118,5 +119,13 @@ function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
     case 'DeleteItem':
       // A tombstone keeps every other field (SYNC-6).
       return { ...item, isDeleted: true, updatedAt: intent.occurredAt };
+    case 'RenameItem':
+      return item.name === intent.name
+        ? item
+        : { ...item, name: intent.name, updatedAt: intent.occurredAt };
+    case 'SetCategory':
+      return item.category === intent.category
+        ? item
+        : { ...item, category: intent.category, updatedAt: intent.occurredAt };
   }
 }

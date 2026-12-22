@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { groceryIntentSchema } from './intents.ts';
 
-// The six intents as an outbox holds them. Add an entry when an intent gains a
-// field, and never edit one: a phone may hold an entry like it, unsent, from an
-// older version of the app, and the server must still take it (SYNC-10).
+// The eight intents as an outbox holds them. Add an entry when an intent gains
+// a field, and never edit one: a phone may hold an entry like it, unsent, from
+// an older version of the app, and the server must still take it (SYNC-10).
 const ADD_ITEM = {
   mutationId: '01a222a4-4f0c-7b1e-8f3a-6c2d9e0b4a71',
   itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
@@ -52,6 +52,22 @@ const DELETE_ITEM = {
   occurredAt: '2026-11-28T15:20:41.877Z',
   device: 'wall',
 } as const;
+const RENAME_ITEM = {
+  mutationId: '01a222b2-5c71-7f3e-a0d4-8e1b6c9f2a57',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  intent: 'RenameItem',
+  occurredAt: '2026-11-28T15:07:19.340Z',
+  device: 'sam-phone',
+  name: 'Free-range eggs',
+} as const;
+const SET_CATEGORY = {
+  mutationId: '01a222b3-0e28-7b94-8c6f-3d7a2e5b1c08',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  intent: 'SetCategory',
+  occurredAt: '2026-11-28T15:07:44.615Z',
+  device: 'sam-phone',
+  category: 'pantry',
+} as const;
 
 const OUTBOX = [
   ADD_ITEM,
@@ -60,6 +76,8 @@ const OUTBOX = [
   SET_QUANTITY,
   EDIT_NOTES,
   DELETE_ITEM,
+  RENAME_ITEM,
+  SET_CATEGORY,
 ];
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
@@ -97,6 +115,11 @@ const ADJUSTED = [
     intent: { ...EDIT_NOTES, notes: '  Brown, a dozen ' },
     parsed: EDIT_NOTES,
   },
+  {
+    case: 'a RenameItem name, trimmed',
+    intent: { ...RENAME_ITEM, name: '\tFree-range eggs ' },
+    parsed: RENAME_ITEM,
+  },
   // Trimmed before the limit applies: a phone's keyboard leaves a space behind.
   {
     case: 'a name of 80 characters and a space, trimmed',
@@ -117,6 +140,14 @@ const AT_THE_LIMITS = [
   {
     case: 'a name of 80 characters',
     intent: { ...ADD_ITEM, name: 'n'.repeat(80) },
+  },
+  {
+    case: 'a RenameItem name of 1 character',
+    intent: { ...RENAME_ITEM, name: 'n' },
+  },
+  {
+    case: 'a RenameItem name of 80 characters',
+    intent: { ...RENAME_ITEM, name: 'n'.repeat(80) },
   },
   {
     case: 'AddItem notes of 500 characters',
@@ -142,8 +173,8 @@ const AT_THE_LIMITS = [
 ];
 
 // One wrong thing in an otherwise good intent. Every intent's own fields come
-// from one shape, so MarkPurchased stands for all six; an intent's extra fields
-// are checked in each intent that has them.
+// from one shape, so MarkPurchased stands for all eight; an intent's extra
+// fields are checked in each intent that has them.
 const REFUSED = [
   {
     case: "an intent name it doesn't know",
@@ -224,6 +255,20 @@ const REFUSED = [
     intent: without(SET_QUANTITY, 'quantity'),
   },
   { case: 'EditNotes without notes', intent: without(EDIT_NOTES, 'notes') },
+  { case: 'a blank RenameItem name', intent: { ...RENAME_ITEM, name: ' \n ' } },
+  {
+    case: 'a RenameItem name of 81 characters',
+    intent: { ...RENAME_ITEM, name: 'n'.repeat(81) },
+  },
+  { case: 'RenameItem without a name', intent: without(RENAME_ITEM, 'name') },
+  {
+    case: 'a SetCategory category off the list',
+    intent: { ...SET_CATEGORY, category: 'Pantry' },
+  },
+  {
+    case: 'SetCategory without a category',
+    intent: without(SET_CATEGORY, 'category'),
+  },
   ...[ADD_ITEM, SET_QUANTITY].flatMap((entry) =>
     [0, -1, 1.5, 100, '2'].map((quantity) => ({
       case: `${entry.intent} with a quantity of ${JSON.stringify(quantity)}`,

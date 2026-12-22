@@ -241,6 +241,22 @@ const DELETE_EGGS_AS_ADDED = {
   mutationId: mutationId(20),
   occurredAt: ADD_EGGS.occurredAt,
 } as const satisfies GroceryIntent;
+const RENAME_EGGS_AS_ADDED = {
+  intent: 'RenameItem',
+  mutationId: mutationId(21),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: ADD_EGGS.occurredAt,
+  device: 'wall',
+  name: 'Free-range eggs',
+} as const satisfies GroceryIntent;
+const MOVE_EGGS_AS_ADDED = {
+  intent: 'SetCategory',
+  mutationId: mutationId(22),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: ADD_EGGS.occurredAt,
+  device: 'wall',
+  category: 'pantry',
+} as const satisfies GroceryIntent;
 
 // Another change under ADD_MILK's mutation ID.
 const DELETE_MILK_UNDER_ADD_MILKS_ID = {
@@ -276,6 +292,8 @@ const PUSHED_INTENTS: readonly GroceryIntent[] = [
   SET_EGGS_QUANTITY_AS_ADDED,
   EDIT_EGGS_NOTES_AS_ADDED,
   DELETE_EGGS_AS_ADDED,
+  RENAME_EGGS_AS_ADDED,
+  MOVE_EGGS_AS_ADDED,
   DELETE_MILK_UNDER_ADD_MILKS_ID,
   MARK_FROM_A_NEWER_IMAGE,
 ];
@@ -915,6 +933,16 @@ describe('push', () => {
       what: 'a delete',
       change: DELETE_EGGS_AS_ADDED,
       item: { ...EGGS, isDeleted: true },
+    },
+    {
+      what: 'a new name',
+      change: RENAME_EGGS_AS_ADDED,
+      item: { ...EGGS, name: RENAME_EGGS_AS_ADDED.name },
+    },
+    {
+      what: 'a new category',
+      change: MOVE_EGGS_AS_ADDED,
+      item: { ...EGGS, category: MOVE_EGGS_AS_ADDED.category },
     },
   ])(
     "stores $what made at the very instant of the item's last change",

@@ -68,10 +68,28 @@ const REMOVE_MILK = {
   ...ON_THE_PHONE,
   itemId: MILK_ID,
 } as const satisfies GroceryIntent;
+const RENAME_MILK = {
+  intent: 'RenameItem',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+  name: 'Oat milk',
+} as const satisfies GroceryIntent;
+const MOVE_MILK = {
+  intent: 'SetCategory',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+  category: 'dairy',
+} as const satisfies GroceryIntent;
+// A newer app's move to a category this version doesn't know, which a
+// rollback can leave in the outbox. The type can't describe it either.
+const MOVE_MILK_TO_A_NEWER_CATEGORY = {
+  ...MOVE_MILK,
+  category: 'plant-based',
+} as unknown as GroceryIntent;
 // A newer app's intent, which a rollback can leave in the outbox for an older
 // server to refuse. This version's type can't describe it, so it needs a cast.
-const PIN_MILK = {
-  intent: 'PinStaple',
+const FUTURE_INTENT = {
+  intent: 'FutureIntent',
   ...ON_THE_PHONE,
   itemId: MILK_ID,
 } as unknown as GroceryIntent;
@@ -317,6 +335,16 @@ describe('describeRejected', () => {
       itemName: 'Milk',
       says: "Removing Milk didn't go through: the server couldn't read the change.",
     },
+    {
+      intent: RENAME_MILK,
+      itemName: 'Milk',
+      says: "Renaming Milk to Oat milk didn't go through: the server couldn't read the change.",
+    },
+    {
+      intent: MOVE_MILK,
+      itemName: 'Milk',
+      says: "Moving Milk to Dairy didn't go through: the server couldn't read the change.",
+    },
   ])('says what $intent.intent tried', ({ intent, itemName, says }) => {
     expect(
       describeRejected({ intent, reason: 'invalid-mutation' }, itemName),
@@ -334,10 +362,21 @@ describe('describeRejected', () => {
     );
   });
 
+  it("names a category this version doesn't know Other, as the list does", () => {
+    expect(
+      describeRejected(
+        { intent: MOVE_MILK_TO_A_NEWER_CATEGORY, reason: 'invalid-mutation' },
+        'Milk',
+      ),
+    ).toBe(
+      "Moving Milk to Other didn't go through: the server couldn't read the change.",
+    );
+  });
+
   it("calls an intent this version doesn't know a change", () => {
     expect(
       describeRejected(
-        { intent: PIN_MILK, reason: 'invalid-mutation' },
+        { intent: FUTURE_INTENT, reason: 'invalid-mutation' },
         'Milk',
       ),
     ).toBe("A change didn't go through: the server couldn't read the change.");

@@ -49,6 +49,18 @@ export const groceryIntentSchema = z
       notes: notesSchema,
     }),
     z.object({ intent: z.literal('DeleteItem'), ...commonFields }),
+    // Last, so that AddItem stays first: sync.test.ts sizes the largest
+    // mutation from it.
+    z.object({
+      intent: z.literal('RenameItem'),
+      ...commonFields,
+      name: nameSchema,
+    }),
+    z.object({
+      intent: z.literal('SetCategory'),
+      ...commonFields,
+      category: categorySchema,
+    }),
   ])
   .readonly();
 

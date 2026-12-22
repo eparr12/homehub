@@ -47,6 +47,15 @@ export interface GroceryActions {
     notes: string,
   ) => Promise<GroceryActionResult>;
   readonly deleteItem: (itemId: string) => Promise<GroceryActionResult>;
+  readonly renameItem: (
+    itemId: string,
+    name: string,
+  ) => Promise<GroceryActionResult>;
+  /** Moves the item to a category, a key of GROCERY_CATEGORIES. */
+  readonly setCategory: (
+    itemId: string,
+    category: string,
+  ) => Promise<GroceryActionResult>;
   /** Keeps the name that the device's changes carry, such as alex-phone. */
   readonly setDeviceName: (
     name: string,
@@ -115,6 +124,10 @@ export function createGroceryActions(
     editNotes: (itemId, notes) =>
       change({ intent: 'EditNotes', itemId, notes }),
     deleteItem: (itemId) => change({ intent: 'DeleteItem', itemId }),
+    renameItem: (itemId, name) =>
+      change({ intent: 'RenameItem', itemId, name }),
+    setCategory: (itemId, category) =>
+      change({ intent: 'SetCategory', itemId, category }),
     setDeviceName: async (name) => {
       const deviceName = deviceSchema.safeParse(name);
       if (!deviceName.success) return INVALID_INPUT;

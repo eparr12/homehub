@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { focusOnMount } from '../../components/focus-on-mount.ts';
 import type {
   GroceryActionResult,
@@ -41,14 +41,24 @@ type ListFocus =
 type Shown =
   | { readonly view: 'list'; readonly focus: ListFocus }
   | { readonly view: 'add-sheet' }
-  | { readonly view: 'edit-sheet'; readonly itemId: string };
+  | {
+      readonly view: 'edit-sheet';
+      readonly itemId: string;
+      /** Whether this device's removal of the item is out: from Remove's tap until it has answered. */
+      readonly isRemoving: boolean;
+    };
 
 const FOCUS_NOTHING: ListFocus = { kind: 'nothing' };
+const FOCUS_ADD_AN_ITEM: ListFocus = { kind: 'add-an-item' };
 const LIST_FOCUSING_NOTHING: Shown = { view: 'list', focus: FOCUS_NOTHING };
 const LIST_FOCUSING_ADD_AN_ITEM: Shown = {
   view: 'list',
-  focus: { kind: 'add-an-item' },
+  focus: FOCUS_ADD_AN_ITEM,
 };
+// What the runner is given once another device's removal has closed the open
+// sheet, so that the view says what a change to the item would answer, and
+// the next change that goes through takes it away.
+const ITEM_GONE = { ok: false, reason: 'item-deleted' } as const;
 
 interface GroceryViewProps {
   readonly layout: GroceryLayout;
@@ -144,8 +154,9 @@ interface ListAndSheetsProps {
  * sheet. A sheet takes the list's place, rather than a layer over it, because
  * on the wall the view will sit in a card's dialog, which a second layer
  * would trap focus inside twice. The edited item is found in the live list
- * at every render, so the sheet closes by itself once another device's
- * removal of it arrives.
+ * at every render, so the sheet closes by itself once a removal of it
+ * arrives, and the focus goes where a removal puts it. When another device
+ * removed it, the view's alert says it's no longer on the list.
  */
 function ListAndSheets({ items, run }: ListAndSheetsProps) {
   const layout = useGroceryLayout();
@@ -154,14 +165,20 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
     shown.view === 'edit-sheet'
       ? items.find((item) => item.id === shown.itemId)
       : undefined;
+  useSayWhenGone(lostItemId(shown, edited), run);
   if (edited !== undefined) {
     return (
       <EditItemPanel
         key={edited.id}
         item={edited}
         run={run}
+        onRemoving={(isRemoving) => {
+          setShown((current) => withRemoving(current, edited.id, isRemoving));
+        }}
         onDone={(outcome) => {
-          setShown(listAfterEdit(outcome, edited.id, layout));
+          setShown((current) =>
+            listAfterEdit(current, outcome, edited.id, layout),
+          );
         }}
       />
     );
@@ -180,10 +197,56 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
     <ListView
       items={items}
       run={run}
-      focus={shown.view === 'list' ? shown.focus : FOCUS_NOTHING}
+      focus={shown.view === 'list' ? shown.focus : focusAfterRemoval(layout)}
       onShow={setShown}
     />
   );
+}
+
+/**
+ * The item of the open sheet once it's gone from the list without this
+ * device's Remove, which another device's removal does. Told apart by the
+ * flag set at Remove's tap, never by which answer comes first, because the
+ * list can lose the item before this device's removal has answered.
+ */
+function lostItemId(
+  shown: Shown,
+  edited: LocalItem | undefined,
+): string | undefined {
+  if (shown.view !== 'edit-sheet' || shown.isRemoving) return undefined;
+  return edited === undefined ? shown.itemId : undefined;
+}
+
+/**
+ * Says in the view's alert that the item is no longer on the list once a lost
+ * item's sheet has closed, through the runner, so that the next change that
+ * goes through takes it away. An effect, because what closes the sheet is
+ * another device's change (WEB-2), and the saying is an effect event, because
+ * run is a new function at every render, so an effect that listed it would
+ * say it again at each one.
+ */
+function useSayWhenGone(
+  itemId: string | undefined,
+  run: ActionRunner['run'],
+): void {
+  const sayGone = useEffectEvent(() => {
+    // Voided because run() never rejects.
+    void run(() => Promise.resolve(ITEM_GONE));
+  });
+  useEffect(() => {
+    if (itemId !== undefined) sayGone();
+  }, [itemId]);
+}
+
+/** The edit sheet as it was, with whether its removal is out, while it's still that item's sheet. */
+function withRemoving(
+  shown: Shown,
+  itemId: string,
+  isRemoving: boolean,
+): Shown {
+  return shown.view === 'edit-sheet' && shown.itemId === itemId
+    ? { ...shown, isRemoving }
+    : shown;
 }
 
 interface ListViewProps {
@@ -208,7 +271,7 @@ function ListView({ items, run, focus, onShow }: ListViewProps) {
         void run(() => toggle(actions, item));
       }}
       onEdit={(item) => {
-        onShow({ view: 'edit-sheet', itemId: item.id });
+        onShow({ view: 'edit-sheet', itemId: item.id, isRemoving: false });
       }}
       focusedEdit={focus.kind === 'edit' ? focus : undefined}
     />
@@ -263,36 +326,58 @@ function AddSheet({ run, onBack }: AddSheetProps) {
 
 /**
  * The list as an edit sheet leaves it: with that row's Edit focused once the
- * item is kept; with "Add an item" focused once it's removed on the phone;
- * and with nothing focused once it's removed on the wall, whose add form's
- * name would bring up the touch keyboard.
+ * item is kept, and focused as a removal leaves it once it's removed. Only
+ * while what's shown is still that item's sheet, as withRemoving checks too:
+ * a removal can answer after its sheet has closed by itself, and by then
+ * another item's sheet, the add sheet or the list with its own focus may have
+ * taken the sheet's place, which the late answer leaves as it is.
  */
 function listAfterEdit(
+  shown: Shown,
   outcome: EditOutcome,
   itemId: string,
   layout: GroceryLayout,
 ): Shown {
+  if (shown.view !== 'edit-sheet' || shown.itemId !== itemId) return shown;
   if (outcome === 'kept') {
     return {
       view: 'list',
-      focus: { kind: 'edit', itemId, ref: createFocusOnce() },
+      focus: { kind: 'edit', itemId, ref: createFocusThatFollows() },
     };
   }
-  return layout === 'phone' ? LIST_FOCUSING_ADD_AN_ITEM : LIST_FOCUSING_NOTHING;
+  return { view: 'list', focus: focusAfterRemoval(layout) };
 }
 
 /**
- * A ref callback that focuses the first element it's given and no other. A
- * row's element mounts again whenever the row moves to another section, as a
- * check-off on any device moves it, and focusOnMount would take the focus to
- * it each time.
+ * What takes focus once the open sheet's item is removed, on this device or
+ * another: "Add an item" on the phone, and nothing on the wall, whose add
+ * form's name would bring up the touch keyboard.
  */
-function createFocusOnce(): (element: HTMLElement | null) => void {
-  let isUsed = false;
+function focusAfterRemoval(layout: GroceryLayout): ListFocus {
+  return layout === 'phone' ? FOCUS_ADD_AN_ITEM : FOCUS_NOTHING;
+}
+
+/**
+ * A ref callback that focuses the first element it's given, then follows the
+ * row. A row's element mounts again whenever the row moves to another
+ * section, as a Save that changes the category moves it, or a check-off on
+ * any device: the new one takes the focus only when the one before it still
+ * had it as it went, never once the focus has moved on, where focusOnMount
+ * would take it at every move. React lets go of a ref before it takes the
+ * element out of the page, so the element going can still be asked.
+ */
+function createFocusThatFollows(): (element: HTMLElement | null) => void {
+  let shownElement: HTMLElement | null = null;
+  let isToFocus = true;
   return (element) => {
-    if (isUsed || element === null) return;
-    isUsed = true;
-    element.focus();
+    if (element === null) {
+      isToFocus = shownElement?.ownerDocument.activeElement === shownElement;
+      shownElement = null;
+      return;
+    }
+    if (isToFocus) element.focus();
+    isToFocus = false;
+    shownElement = element;
   };
 }
 

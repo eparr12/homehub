@@ -150,13 +150,23 @@ const MARK_OTHER_PURCHASED = {
 // outbox before a rollback. The outbox's type can't tell, so the first needs a
 // cast, and each would change the item if it were applied as it is.
 const UNKNOWN_INTENT = {
-  intent: 'PinStaple',
+  intent: 'FutureIntent',
   ...madeNow(ITEM_ID),
 } as unknown as GroceryIntent;
 const NOTES_PAST_THE_LIMIT = {
   intent: 'EditNotes',
   ...madeNow(ITEM_ID),
   notes: 'n'.repeat(501),
+} as const satisfies GroceryIntent;
+const RENAME_ITEM = {
+  intent: 'RenameItem',
+  ...madeNow(ITEM_ID),
+  name: 'Free-range eggs',
+} as const satisfies GroceryIntent;
+const SET_CATEGORY = {
+  intent: 'SetCategory',
+  ...madeNow(ITEM_ID),
+  category: 'pantry',
 } as const satisfies GroceryIntent;
 
 const READABLE = {
@@ -169,6 +179,8 @@ const READABLE = {
   ADD_EXISTING_ITEM,
   ADD_ITEM,
   MARK_OTHER_PURCHASED,
+  RENAME_ITEM,
+  SET_CATEGORY,
 };
 const UNREADABLE = [
   { case: "an intent this version doesn't know", intent: UNKNOWN_INTENT },
@@ -371,6 +383,16 @@ describe('replayOutbox', () => {
       row: NEWER_SERVER_ITEM,
       intent: DELETE_ITEM,
       changes: { isDeleted: true, updatedAt: DELETE_ITEM.occurredAt },
+    },
+    {
+      row: NEWER_SERVER_ITEM,
+      intent: RENAME_ITEM,
+      changes: { name: 'Free-range eggs', updatedAt: RENAME_ITEM.occurredAt },
+    },
+    {
+      row: NEWER_SERVER_ITEM,
+      intent: SET_CATEGORY,
+      changes: { category: 'pantry', updatedAt: SET_CATEGORY.occurredAt },
     },
   ])(
     "keeps the rest of a newer server's row through $intent.intent",
