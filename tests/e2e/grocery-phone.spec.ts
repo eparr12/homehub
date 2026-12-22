@@ -1,0 +1,204 @@
+import type { Locator, Page } from '@playwright/test';
+import { v7 } from 'uuid';
+import { expect, test } from './fixtures.ts';
+import {
+  findSmallTargets,
+  findViolations,
+  readOverflow,
+} from './page-checks.ts';
+import { TEST_SHORT_NAME } from './test-server.ts';
+
+// The phone's touch target (WEB-7).
+const PHONE_TARGET_PX = 48;
+// With a space and a UUID's 36 characters, it makes a name of 80, the longest
+// that nameSchema takes, and the run alone is wider than a phone's screen.
+const UNBROKEN_RUN = 'W'.repeat(43);
+const NAME_MISSING = 'Give the item a name.';
+// Long enough to outlast an add many times over in either engine: one takes
+// about 10 ms in Chromium and 200 in Playwright's WebKit on Windows.
+const STORM_MS = 1_000;
+
+// Every test adds to the one list that the tests share on the server, so each
+// names its item with a UUID of its own, reads only that item, and never
+// counts the list's rows.
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  // The form offers phone until the page's first sync brings the short name.
+  await expect(page.getByRole('textbox', { name: 'Device name' })).toHaveValue(
+    `${TEST_SHORT_NAME}-phone`,
+  );
+  await page.getByRole('button', { name: 'Save the name' }).tap();
+  await expect(addAnItem(page)).toBeVisible();
+});
+
+test('adds an item under Produce, then moves it under Bought once it is checked off', async ({
+  page,
+}) => {
+  const name = `Kale ${v7()}`;
+  const produce = page.getByRole('region', { name: 'Produce' });
+  const bought = page.getByRole('region', { name: 'Bought' });
+
+  await addItem(page, name);
+  await expect(
+    produce.getByRole('checkbox', { name, exact: true }),
+  ).not.toBeChecked();
+  await row(page, name).tap();
+
+  await expect(
+    bought.getByRole('checkbox', { name, exact: true }),
+  ).toBeChecked();
+  await expect(
+    produce.getByRole('checkbox', { name, exact: true }),
+  ).toHaveCount(0);
+});
+
+test('adds an item once while Add is clicked in every task for a second', async ({
+  page,
+}) => {
+  const name = `Pears ${v7()}`;
+  await addAnItem(page).tap();
+  const form = sheet(page);
+  await form.getByRole('textbox', { name: 'Name' }).fill(name);
+
+  await clickInEveryTask(
+    form.getByRole('button', { name: 'Add', exact: true }),
+    STORM_MS,
+  );
+  await backToTheList(page).tap();
+
+  await expect(row(page, name)).toHaveCount(1);
+});
+
+test('gives "Add an item", a row and the sheet\'s controls 48 px touch targets', async ({
+  page,
+}) => {
+  const name = `Leeks ${v7()}`;
+  const onTheList = await findSmallTargets(
+    { 'Add an item': addAnItem(page) },
+    PHONE_TARGET_PX,
+  );
+  await addAnItem(page).tap();
+  const form = sheet(page);
+  const onTheSheet = await findSmallTargets(
+    {
+      Name: form.getByRole('textbox', { name: 'Name' }),
+      Category: form.getByRole('combobox', { name: 'Category' }),
+      'One fewer': form.getByRole('button', { name: 'One fewer' }),
+      'One more': form.getByRole('button', { name: 'One more' }),
+      Notes: form.getByRole('textbox', { name: 'Notes' }),
+      Add: form.getByRole('button', { name: 'Add', exact: true }),
+      'Back to the list': backToTheList(page),
+    },
+    PHONE_TARGET_PX,
+  );
+  await addFromTheSheet(page, name);
+  await backToTheList(page).tap();
+
+  const theRow = await findSmallTargets(
+    { [name]: row(page, name) },
+    PHONE_TARGET_PX,
+  );
+
+  expect([...onTheList, ...onTheSheet, ...theRow]).toEqual([]);
+});
+
+test('never scrolls sideways with a name of 80 characters, on the sheet or in the list', async ({
+  page,
+}) => {
+  const name = `${UNBROKEN_RUN} ${v7()}`;
+  await addAnItem(page).tap();
+  await addFromTheSheet(page, name);
+
+  const onTheSheet = await readOverflow(page);
+
+  // Checked before the tap on Back to the list: in Chromium, while the page
+  // scrolls sideways, Playwright's tap lands on the sheet around the button,
+  // and the test would time out there instead of saying how far it scrolls.
+  expect({ length: name.length, onTheSheet: onTheSheet.x }).toEqual({
+    length: 80,
+    onTheSheet: 0,
+  });
+  await backToTheList(page).tap();
+  await expect(row(page, name)).toBeVisible();
+  const onTheList = await readOverflow(page);
+  expect(onTheList.x).toBe(0);
+});
+
+test('passes axe on the list, and on the sheet while it asks for a name', async ({
+  page,
+}) => {
+  const name = `Plums ${v7()}`;
+  await addItem(page, name);
+  await expect(row(page, name)).toBeVisible();
+  const onTheList = await findViolations(page);
+  await addAnItem(page).tap();
+  await sheet(page).getByRole('button', { name: 'Add', exact: true }).tap();
+  await expect(sheet(page).getByRole('alert')).toHaveText(NAME_MISSING);
+
+  const onTheSheet = await findViolations(page);
+
+  expect({ onTheList, onTheSheet }).toEqual({ onTheList: [], onTheSheet: [] });
+});
+
+function addAnItem(page: Page): Locator {
+  return page.getByRole('button', { name: 'Add an item' });
+}
+
+function sheet(page: Page): Locator {
+  return page.getByRole('form', { name: 'Add an item' });
+}
+
+function backToTheList(page: Page): Locator {
+  return page.getByRole('button', { name: 'Back to the list' });
+}
+
+/** The row of the item with that name, a label around its checkbox. */
+function row(page: Page, name: string): Locator {
+  return page.locator('label', {
+    has: page.getByRole('checkbox', { name, exact: true }),
+  });
+}
+
+/** Types the name on the open sheet, taps Add, and waits until it says it added it. */
+async function addFromTheSheet(page: Page, name: string): Promise<void> {
+  const form = sheet(page);
+  await form.getByRole('textbox', { name: 'Name' }).fill(name);
+  await form.getByRole('button', { name: 'Add', exact: true }).tap();
+  await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
+}
+
+/**
+ * Clicks the button once in every task for that long, each task a message on
+ * a MessageChannel. So a click lands between an add's end and React drawing
+ * the emptied form, where a guard held in a ref would already be let go. Each
+ * task clicks once: React draws only between tasks, so two clicks in one task
+ * add twice even with the guard, and no finger or key makes them.
+ */
+async function clickInEveryTask(button: Locator, forMs: number): Promise<void> {
+  await button.evaluate(
+    (element: HTMLElement, stormMs: number) =>
+      new Promise<void>((resolve) => {
+        const end = performance.now() + stormMs;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          if (performance.now() >= end) {
+            channel.port1.close();
+            resolve();
+            return;
+          }
+          element.click();
+          channel.port2.postMessage(null);
+        };
+        channel.port2.postMessage(null);
+      }),
+    forMs,
+  );
+}
+
+/** Adds an item from its name alone through the sheet, and goes back to the list. */
+async function addItem(page: Page, name: string): Promise<void> {
+  await addAnItem(page).tap();
+  await addFromTheSheet(page, name);
+  await backToTheList(page).tap();
+}

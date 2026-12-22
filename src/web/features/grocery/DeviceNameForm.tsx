@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { deviceSchema } from '../../../shared/grocery/fields.ts';
-import { FOCUS_RING } from '../../components/focus-ring.ts';
+import { BUTTON, FIELD } from './controls.ts';
 import {
   type GroceryLayout,
   useGroceryLayout,
@@ -91,15 +91,12 @@ export function DeviceNameForm({ shortName, onSave }: DeviceNameFormProps) {
         autoCorrect="off"
         autoComplete="off"
         spellCheck={false}
-        className={`w-full rounded-lg border-2 border-text-muted bg-surface-raised px-3 ${styles.target} ${FOCUS_RING} focus-visible:outline-offset-2`}
+        className={`${FIELD} ${styles.target}`}
       />
       <p id={ruleId} role="alert">
         {isRefused ? NAME_RULE : ''}
       </p>
-      <button
-        type="submit"
-        className={`rounded-lg bg-text px-4 font-semibold text-surface ${styles.target} ${FOCUS_RING} focus-visible:outline-offset-2`}
-      >
+      <button type="submit" className={`${BUTTON} ${styles.target}`}>
         Save the name
       </button>
     </form>

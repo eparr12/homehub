@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { type ComponentType, useId, useRef, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
+import { focusOnMount } from '../components/focus-on-mount.ts';
 import { FOCUS_RING } from '../components/focus-ring.ts';
 import { OfflineBadge } from '../components/OfflineBadge.tsx';
 
@@ -189,6 +190,7 @@ function FullScreenCard({ card, onClose }: FullScreenCardProps) {
           <OfflineBadge />
           <button
             type="button"
+            // Moves focus into the full-screen view as it opens.
             ref={focusOnMount}
             onClick={onClose}
             className={WALL_BUTTON}
@@ -208,9 +210,4 @@ function FullScreenCard({ card, onClose }: FullScreenCardProps) {
       </ErrorBoundary>
     </motion.div>
   );
-}
-
-/** Moves focus into the full-screen view as it opens (WAI-ARIA dialog pattern). */
-function focusOnMount(element: HTMLElement | null): void {
-  element?.focus();
 }
