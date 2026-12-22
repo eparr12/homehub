@@ -1,5 +1,4 @@
 import type { Page, Response } from '@playwright/test';
-import { SERVER_PATH_PREFIXES } from '../../src/shared/server-paths.ts';
 import { expect, test } from './fixtures.ts';
 import { TEST_SERVER_ORIGIN } from './test-server.ts';
 
@@ -92,52 +91,46 @@ test('leaves a navigation to /api/health to the server', async ({
 });
 
 test('loads the app offline after one visit', async ({
-  page,
   context,
   browserName,
   expectProblem,
 }) => {
   expectProblem(HEALTH_UNREACHABLE);
   expectProblem(SYNC_UNREACHABLE);
+  await context.setOffline(true);
+  // In a page of its own, opened offline: another test's push can make the
+  // visited page pull at any moment, which no wait covers, and in WebKit a
+  // reload that cancelled that pull failed the test, as the beforeEach says.
+  // Left alone, the visited page's pulls fail offline, which is expected.
+  const offlinePage = await context.newPage();
   // Chromium's HTTP cache answers offline for a file the precache lacks, as
   // it would until it evicts the file, so only the worker's answers prove
   // that the precache holds the app shell (WEB-12). Checked in Chromium
   // only: WebKit answers the next page's script and stylesheet from its
   // memory cache without asking the worker, and says so, while a precache
-  // miss there fails the load, which the guard reports. The server's own
-  // paths are left out: the worker never answers them, and a pull that
-  // another test's push asked for can be answered before the network goes.
+  // miss there fails the load, which the guard reports.
   const notFromWorker: string[] = [];
-  page.on('response', (response) => {
-    if (response.fromServiceWorker() || isServerPath(response.url())) return;
+  offlinePage.on('response', (response) => {
+    if (response.fromServiceWorker()) return;
     notFromWorker.push(response.url());
   });
 
-  // The reloaded page's sync fails at once. Going to /wall while its request
+  // The new page's sync fails at once. Going to /wall while its request
   // still waits would cancel it, which WebKit logs as the beforeEach says.
-  const syncFailed = page.waitForEvent('requestfailed', (request) =>
+  const syncFailed = offlinePage.waitForEvent('requestfailed', (request) =>
     SYNC_REQUEST.test(request.url()),
   );
 
-  await context.setOffline(true);
-  await page.reload();
-  await expect(views(page)).toBeVisible();
+  await offlinePage.goto('/');
+  await expect(views(offlinePage)).toBeVisible();
   await syncFailed;
-  await page.goto('/wall');
+  await offlinePage.goto('/wall');
 
   await expect(
-    page.getByRole('region', { name: 'Status' }).getByRole('status'),
+    offlinePage.getByRole('region', { name: 'Status' }).getByRole('status'),
   ).toContainText(["Can't reach the server", 'Offline']);
   if (browserName === 'chromium') expect(notFromWorker).toEqual([]);
 });
-
-/** Whether only the server answers the URL's path, as it does /api/grocery/sync/pull. */
-function isServerPath(url: string): boolean {
-  const path = pathOf(url);
-  return SERVER_PATH_PREFIXES.some(
-    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
-  );
-}
 
 /** A URL's path, without its query. */
 function pathOf(url: string): string {
