@@ -10,7 +10,7 @@ Accepted
 
 The wall and both phones show a theme, for the season or for a holiday, and count down to the holidays that come next. Both follow the calendar, and what day it is depends on a time zone: at 9 PM on Halloween in New York, UTC's date is already November 1. The server's container runs on UTC, and a phone on the time of wherever it is.
 
-ADR-0002 runs the server on Node 26, which has Temporal and the time zones' rules built in. Safari doesn't ship Temporal yet.
+ADR-0002 runs the server on Node 26, which has Temporal and the time zones' rules built in. Safari has shipped Temporal only since version 27.3, released on Dec 14, 2026, and the web code doesn't call it.
 
 The overview had the table of rules, and said that the highest-priority active one wins. It left open whether a season can win over a holiday, and which of two holidays wins at one priority when their windows overlap.
 
@@ -28,7 +28,7 @@ The server works the theme out, with one pure function of an instant, the rules 
 
 ## Alternatives considered
 
-**Working it out in the browser.** Safari ships no Temporal, and a phone in another time zone would switch at its own midnight, not at home's.
+**Working it out in the browser.** A phone in another time zone would switch at its own midnight, not at home's. And a browser that's a few weeks out of date may have no Temporal: Safari has had it only since 27.3.
 
 **UTC dates.** They'd end Halloween at 8 PM on Halloween night.
 
@@ -47,5 +47,5 @@ The server works the theme out, with one pure function of an instant, the rules 
 
 I'd come back to this if:
 
-- Safari ships Temporal, and a device that was offline at midnight turns out to show the wrong theme often enough to matter.
+- A device that was offline at midnight turns out to show the wrong theme often enough to matter.
 - A theme has to change at another time than midnight, such as at sunset.
