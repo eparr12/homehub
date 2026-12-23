@@ -75,7 +75,7 @@ npx playwright show-report   # open the last run's report, from playwright-repor
 
 Each test starts a server and stops it as it ends: the real server in production mode, with a new folder in e2e-data/ for its database and a made-up login as its only allowed user, so it never touches data/. The next run deletes e2e-data/ as it starts.
 
-Playwright runs several tests at once, one in each worker, with half as many workers as the machine has logical cores. The first worker's servers listen on port 8181, the second's on 8182 and so on, so a run needs one free port for each worker from 8181 up, and a machine takes only one run at a time. `npm run e2e -- --workers=2` runs two workers. To run one project, add its name: `npm run e2e -- --project=iphone`.
+Playwright runs several tests at once, one in each worker, with half as many workers as the machine has logical cores. The first worker's servers listen on port 8181, the second's on 8182 and so on, and one test starts a second server, on the ports above the last worker's. So a run needs two free ports for each worker from 8181 up, and a machine takes only one run at a time. `npm run e2e -- --workers=2` runs two workers. To run one project, add its name: `npm run e2e -- --project=iphone`.
 
 `npx playwright show-report` serves the report on port 9323 until you press Ctrl+C. While an earlier report is still being served there, it stops with "listen EADDRINUSE: address already in use"; `npx playwright show-report --port 9324` serves it on another port.
 
