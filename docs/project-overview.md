@@ -300,7 +300,9 @@ Display rules:
 
 Themes are data, not code: each season and holiday is a row in theme_rules, seeded by a migration, so adding one never touches the engine.
 
-Each rule has a key, a kind (season or holiday), a type (fixed date, nth weekday or computed), lead and trail days, a priority, artwork and quotes. The highest-priority active rule wins, and the web app applies it through CSS custom properties (design tokens).
+Each rule has a key, a kind (season or holiday), a day that comes every year (a fixed date, an nth weekday or a computed one), a priority, artwork and quotes. A season starts on its day and lasts until the next one starts. Only a holiday has lead and trail days, the days before and after its own on which it can show too.
+
+One rule wins among the current season and the holidays that can show: the higher priority, then a holiday over a season, then the earlier day, so that a holiday keeps its trail days once the next one's lead days have begun, then the key. So a holiday below the season's priority is counted down to and never shows its theme. The web app applies the winner through CSS custom properties (design tokens).
 
 | Theme | Rule | Window | Priority |
 | --- | --- | --- | --- |
@@ -314,7 +316,8 @@ Each rule has a key, a kind (season or holiday), a type (fixed date, nth weekday
 
 How it runs:
 
-- The server turns the clock's instant into a local date in HOME_TZ (America/New_York) with Temporal, then evaluates each rule for last year, this year and next year, so windows that cross New Year's work.
+- The engine, resolveTheme in src/server/features/themes/engine.ts, is a pure function of an instant, the rules and a time zone (ADR-0010). It turns the clock's instant into a local date in HOME_TZ (America/New_York) with Temporal, then finds each rule's day in last year, this year and next year, so windows that cross New Year's work.
+- It answers the rule whose theme shows, the next three holidays with their dates, today's included, and nextChangeAt, the start of the next local day. A holiday is listed whether or not its theme shows.
 - GET /api/themes/current returns the active theme (key, name, artwork and quotes), the next few holidays with their dates, and nextChangeAt, the next local midnight when the answer can change. Clients cache it in Dexie, switch at nextChangeAt, and keep the last theme while offline.
 - The web app applies a theme by setting data-theme on the html element; each theme is one block of CSS custom properties in src/web/styles/themes.css: surface, surface-raised, text, text-muted, accent and border, written as #rrggbb. That file is the only one that names a color. index.css maps the tokens to Tailwind utilities and removes Tailwind's own palette, and a test fails on a color anywhere else in src/web or vite.config.ts, or on a text and background pair below WEB-6's contrast. Until step 3.3 designs the palettes, one calm default theme fills every token.
 - Themes are never calculated in UTC. The container runs on UTC, and a UTC calculation would end Halloween at 8 PM on Halloween night. Node 26 ships full time zone data, so the slim image needs nothing extra.
@@ -431,7 +434,7 @@ Claude Code writes the code, tests and config, and takes each change from branch
 
 ## Decision records
 
-ADR-0001 to ADR-0009 are written, in docs/adr, and ADR-0010 and ADR-0011 are still to come. Each one records the alternatives considered:
+ADR-0001 to ADR-0010 are written, in docs/adr, and ADR-0011 is still to come. Each one records the alternatives considered:
 
 1. ADR-0001: Record architecture decisions.
 2. ADR-0002: One TypeScript stack on Node 26, replacing .NET, Aspire, PostgreSQL and Azure.
@@ -469,7 +472,7 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 
 ### Phase 3: Holiday countdown and themes (Christmas theme live before Christmas)
 
-- [ ] Rules engine with time zone handling and tests
+- [x] Rules engine with time zone handling and tests
 - [ ] Palettes, countdown card, theme tests
 
 ### Phase 4: Grocery features
