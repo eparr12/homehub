@@ -1,8 +1,8 @@
 import type { Page, Response } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
-import { TEST_SERVER_ORIGIN } from './test-server.ts';
+import { ANY_TEST_SERVER_ORIGIN } from './test-server.ts';
 
-const HEALTH_URL = RegExp.escape(`${TEST_SERVER_ORIGIN}/api/health`);
+const HEALTH_URL = `${ANY_TEST_SERVER_ORIGIN}/api/health`;
 // Offline, the status tile's request for /api/health fails, in whichever
 // words the browser uses: Chromium says net::ERR_INTERNET_DISCONNECTED, and
 // WebKit "WebKit encountered an internal error". Besides the sync's below,
@@ -16,7 +16,7 @@ const HEALTH_UNREACHABLE = new RegExp(
 // so a later sync never asks /api/me, and with nothing in the outbox it
 // pushes nothing. The browser logs each failed request, so the test fails if
 // the built app doesn't start the sync.
-const SYNC_URL = `${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/grocery/sync/pull?since=`)}\\d+`;
+const SYNC_URL = `${ANY_TEST_SERVER_ORIGIN}/api/grocery/sync/pull\\?since=\\d+`;
 const SYNC_UNREACHABLE = new RegExp(
   `^console error at ${SYNC_URL}: Failed to load resource: `,
 );
@@ -98,10 +98,8 @@ test('loads the app offline after one visit', async ({
   expectProblem(HEALTH_UNREACHABLE);
   expectProblem(SYNC_UNREACHABLE);
   await context.setOffline(true);
-  // In a page of its own, opened offline: another test's push can make the
-  // visited page pull at any moment, which no wait covers, and in WebKit a
-  // reload that cancelled that pull failed the test, as the beforeEach says.
-  // Left alone, the visited page's pulls fail offline, which is expected.
+  // In a page of its own, opened offline, so that the server has answered none
+  // of its requests.
   const offlinePage = await context.newPage();
   // Chromium's HTTP cache answers offline for a file the precache lacks, as
   // it would until it evicts the file, so only the worker's answers prove

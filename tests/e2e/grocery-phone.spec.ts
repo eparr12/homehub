@@ -1,5 +1,4 @@
 import type { Locator, Page } from '@playwright/test';
-import { v7 } from 'uuid';
 import { expect, test } from './fixtures.ts';
 import {
   findSmallTargets,
@@ -7,8 +6,8 @@ import {
   readOverflow,
 } from './page-checks.ts';
 import {
+  ANY_TEST_SERVER_ORIGIN,
   TEST_LOGIN_HEADERS,
-  TEST_SERVER_ORIGIN,
   TEST_SHORT_NAME,
 } from './test-server.ts';
 
@@ -21,24 +20,17 @@ const REFUSED_LOGIN_HEADERS = {
 // The browser logs each request that the server refuses with a 401, at the
 // request's URL, in the same words in Chromium and WebKit.
 const REFUSED_BY_THE_SERVER = new RegExp(
-  `^console error at ${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}\\S+: Failed to load resource: the server responded with a status of 401 `,
+  `^console error at ${ANY_TEST_SERVER_ORIGIN}/api/\\S+: Failed to load resource: the server responded with a status of 401 `,
 );
 const LOGIN_REFUSED =
   "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
 // The ID that Hono's requestId middleware gives the refused request, a UUID.
 const REQUEST_LINE = /^Request [\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const SYNCED_JUST_NOW = 'Synced just now.';
-// With a space and a UUID's 36 characters, it makes a name of 80, the longest
-// that nameSchema takes, and the run alone is wider than a phone's screen.
-const UNBROKEN_RUN = 'W'.repeat(43);
 const NAME_MISSING = 'Give the item a name.';
 // Long enough to outlast an add many times over in either engine: one takes
 // about 10 ms in Chromium and 200 in Playwright's WebKit on Windows.
 const STORM_MS = 1_000;
-
-// Every test adds to the one list that the tests share on the server, so each
-// names its item with a UUID of its own, reads only that item, and never
-// counts the list's rows.
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -53,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 test('adds an item under Produce, then moves it under Bought once it is checked off', async ({
   page,
 }) => {
-  const name = `Kale ${v7()}`;
+  const name = 'Kale';
   const produce = page.getByRole('region', { name: 'Produce' });
   const bought = page.getByRole('region', { name: 'Bought' });
 
@@ -74,7 +66,7 @@ test('adds an item under Produce, then moves it under Bought once it is checked 
 test('adds an item once while Add is clicked in every task for a second', async ({
   page,
 }) => {
-  const name = `Pears ${v7()}`;
+  const name = 'Pears';
   await addAnItem(page).tap();
   const form = sheet(page);
   await form.getByRole('textbox', { name: 'Name' }).fill(name);
@@ -91,7 +83,7 @@ test('adds an item once while Add is clicked in every task for a second', async 
 test('makes an item 2 with the notes "Sliced" from its edit sheet, shows both on its row, and removes it', async ({
   page,
 }) => {
-  const name = `Melon ${v7()}`;
+  const name = 'Melon';
   const produce = page.getByRole('region', { name: 'Produce' });
   await addItem(page, name);
   await editButton(page, name).tap();
@@ -118,11 +110,10 @@ test('makes an item 2 with the notes "Sliced" from its edit sheet, shows both on
 test('renames an item and moves it under Bakery from its edit sheet, and shows it there under its new name with its Edit focused', async ({
   page,
 }) => {
-  // One UUID in both names, which share no word, so that the old name
-  // matches no row under the new one.
-  const id = v7();
-  const name = `Buns ${id}`;
-  const renamed = `Rolls ${id}`;
+  // The two share no word, so that the old name matches no row under the new
+  // one.
+  const name = 'Buns';
+  const renamed = 'Rolls';
   const bakery = page.getByRole('region', { name: 'Bakery' });
   await addItem(page, name);
   await editButton(page, name).tap();
@@ -146,7 +137,7 @@ test('renames an item and moves it under Bakery from its edit sheet, and shows i
 test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
   page,
 }) => {
-  const name = `Leeks ${v7()}`;
+  const name = 'Leeks';
   const onTheList = await findSmallTargets(
     { 'Add an item': addAnItem(page) },
     PHONE_TARGET_PX,
@@ -198,7 +189,9 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
 test('never scrolls sideways with a name of 80 characters, on either sheet or in the list', async ({
   page,
 }) => {
-  const name = `${UNBROKEN_RUN} ${v7()}`;
+  // The longest that nameSchema takes: 43 of one letter, a space and 36 of
+  // another, so that either run alone is wider than a phone's screen.
+  const name = `${'W'.repeat(43)} ${'M'.repeat(36)}`;
   await addAnItem(page).tap();
   await addFromTheSheet(page, name);
 
@@ -224,7 +217,7 @@ test('never scrolls sideways with a name of 80 characters, on either sheet or in
 test('passes axe on the list, and on either sheet while it asks for a name', async ({
   page,
 }) => {
-  const name = `Plums ${v7()}`;
+  const name = 'Plums';
   await addItem(page, name);
   await expect(row(page, name)).toBeVisible();
   const onTheList = await findViolations(page);
@@ -254,7 +247,7 @@ test("stops the sync for a login the server refuses, says why with the request's
   expectProblem,
 }) => {
   expectProblem(REFUSED_BY_THE_SERVER);
-  const name = `Figs ${v7()}`;
+  const name = 'Figs';
   // The first sync opens the event stream as it ends, before the line can say
   // that it synced, so the stream is asked for with the test login, and only
   // the sync's own requests meet the refused one.

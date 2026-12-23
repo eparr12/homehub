@@ -174,6 +174,14 @@ export default defineConfig(
     },
   },
   {
+    files: ['tests/e2e/**/*.ts'],
+    rules: {
+      // Playwright reads a fixture's dependencies from the names that its
+      // first parameter destructures, and a fixture with none takes {}.
+      'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
+    },
+  },
+  {
     files: ['tests/e2e/**/*.spec.ts'],
     rules: {
       'no-restricted-imports': [

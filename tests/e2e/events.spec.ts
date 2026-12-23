@@ -28,8 +28,8 @@ test("shows another device's change on an open page within seconds, through the 
     if (pathname === PULL_PATH) pulls.push(response.url());
   });
   await page.goto('/');
-  // At least, never exactly: every page holds a stream on the one server that
-  // the tests share, so another test's push makes this page pull too.
+  // With these two in, the page asks for nothing more until its heartbeat, 30 s
+  // after its last sync, so only the event can bring the change below in time.
   await expect
     .poll(() => pulls.length)
     .toBeGreaterThanOrEqual(PULLS_BEFORE_THE_CHANGE);
