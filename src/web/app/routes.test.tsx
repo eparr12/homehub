@@ -13,7 +13,7 @@ import {
 } from 'vitest';
 import type { HealthResponse } from '../../shared/health.ts';
 import { ApiClientContext, createApiClient } from '../data/api-client.ts';
-import { AppDataContext } from '../data/app-data.ts';
+import { type AppData, AppDataContext } from '../data/app-data.ts';
 import {
   ConnectivityContext,
   createConnectivity,
@@ -100,7 +100,12 @@ function createFakePage({ hasController = true } = {}) {
   const visibility: { visibilityState: DocumentVisibilityState } = {
     visibilityState: 'visible',
   };
-  const fakeDocument = Object.assign(new EventTarget(), visibility);
+  // An element of the page's own, so that a theme set anywhere else shows.
+  const documentElement = document.createElement('html');
+  const setAttribute = vi.spyOn(documentElement, 'setAttribute');
+  const fakeDocument = Object.assign(new EventTarget(), visibility, {
+    documentElement,
+  });
   const reload = vi.fn();
   const page: BrowserPage = {
     navigator: { serviceWorker },
@@ -124,7 +129,24 @@ function createFakePage({ hasController = true } = {}) {
         fakeDocument.dispatchEvent(new Event('input'));
       });
     },
+    /** Every theme set on the page's html element so far, the newest last. */
+    themes: () =>
+      setAttribute.mock.calls.flatMap(([name, value]) =>
+        name === 'data-theme' ? [value] : [],
+      ),
   };
+}
+
+/** Keeps an answer with this theme in the device's database, as the refresher does. */
+async function keepTheme(app: AppData, key: string | null): Promise<void> {
+  await app.db.meta.put({
+    key: 'themeAnswer',
+    value: {
+      theme: key === null ? null : { key },
+      upcoming: [],
+      nextChangeAt: '2026-12-24T05:00:00.000Z',
+    },
+  });
 }
 
 /**
@@ -175,7 +197,12 @@ async function wait(ms: number): Promise<void> {
 /** Renders `path` the way main.tsx wires the app, then settles. */
 async function renderRoute(
   path: string,
-  { isOnline = true, routeTree = routes, page = createFakePage().page } = {},
+  {
+    isOnline = true,
+    routeTree = routes,
+    page = createFakePage().page,
+    app = createTestAppData(),
+  } = {},
 ) {
   const connectivity = createConnectivity({
     navigator: { onLine: isOnline },
@@ -189,7 +216,7 @@ async function renderRoute(
     <BrowserPageContext value={page}>
       <ConnectivityContext value={connectivity}>
         <ApiClientContext value={client}>
-          <AppDataContext value={createTestAppData()}>
+          <AppDataContext value={app}>
             <RouterProvider
               router={createMemoryRouter(routeTree, {
                 initialEntries: [path],
@@ -427,6 +454,97 @@ describe('the offline badge', () => {
     const card = screen.getByRole('region', { name: 'Status' });
 
     expect(within(card).queryByText('Offline')).not.toBeNull();
+  });
+});
+
+describe('the theme', () => {
+  // The whole list, so that a theme set before the database has been read,
+  // while the page should keep what it was served with, shows too.
+  it.each(['/', WALL_PATH])(
+    "sets the kept answer's theme on the page's html element at %s, and nothing before that",
+    async (path) => {
+      const fake = createFakePage();
+      const app = createTestAppData();
+      await keepTheme(app, 'christmas');
+
+      await renderRoute(path, { page: fake.page, app });
+      await settleUntil(() => fake.themes().length > 0);
+
+      expect(fake.themes()).toEqual(['christmas']);
+    },
+  );
+
+  it('sets default while no answer is kept yet', async () => {
+    const fake = createFakePage();
+
+    await renderRoute('/', { page: fake.page });
+    await settleUntil(() => fake.themes().length > 0);
+
+    expect(fake.themes()).toEqual(['default']);
+  });
+
+  it('follows each new answer without a reload, back to default when no theme shows', async () => {
+    const fake = createFakePage();
+    const app = createTestAppData();
+    await keepTheme(app, 'christmas');
+    await renderRoute(WALL_PATH, { page: fake.page, app });
+    await settleUntil(() => fake.themes().length > 0);
+
+    await keepTheme(app, 'newyear');
+    await settleUntil(() => fake.themes().length > 1);
+    await keepTheme(app, null);
+    await settleUntil(() => fake.themes().length > 2);
+
+    expect(fake.themes()).toEqual(['christmas', 'newyear', 'default']);
+  });
+
+  // A rule can arrive before a version that has its palette, and then
+  // themes.css shows the default's colors.
+  it('sets a theme that has no palette as it is', async () => {
+    const fake = createFakePage();
+    const app = createTestAppData();
+    await keepTheme(app, 'pi-day');
+
+    await renderRoute('/', { page: fake.page, app });
+    await settleUntil(() => fake.themes().length > 0);
+
+    expect(fake.themes()).toEqual(['pi-day']);
+  });
+
+  // The view inside the layout says that something went wrong, as it did
+  // before the root route's component read the database too.
+  it('keeps the layout and its Reload prompt, and the theme the page has, when the database refuses every read', async () => {
+    const logError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const fake = createFakePage();
+    const app = createTestAppData();
+    const refuse = () => {
+      throw new Error('Internal error');
+    };
+    app.db.meta.hook('reading', refuse);
+    await renderRoute('/', { page: fake.page, app });
+    await settleUntil(
+      () => screen.queryByText('Something went wrong') !== null,
+    );
+
+    reportNewVersion();
+    // The database's own check, as the test ends, reads it too.
+    app.db.meta.hook('reading').unsubscribe(refuse);
+
+    expect({
+      hasNavigation: screen.queryByRole('navigation') !== null,
+      hasPrompt: reloadButton() !== null,
+      themes: fake.themes(),
+      saysWhy: logError.mock.calls.some(
+        ([message]) => message === 'theme read failed',
+      ),
+    }).toEqual({
+      hasNavigation: true,
+      hasPrompt: true,
+      themes: [],
+      saysWhy: true,
+    });
   });
 });
 

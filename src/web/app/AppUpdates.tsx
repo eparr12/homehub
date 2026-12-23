@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Outlet, useMatch } from 'react-router';
 import { useRegisterSW } from 'virtual:pwa-register/react';
+import { useThemeKey } from '../data/use-theme-key.ts';
 import { WALL_PATH } from './paths.ts';
 
 /**
@@ -22,7 +23,10 @@ export const UPDATE_CHECK_MS = 60 * 60 * 1000;
  */
 const TYPING_QUIET_MS = 60_000;
 
-/** The parts of `window` that taking a new version uses (TS-11). */
+/** The theme that themes.css always has, which index.html starts with. */
+const DEFAULT_THEME = 'default';
+
+/** The parts of `window` that taking a new version and setting the theme use (TS-11). */
 export interface BrowserPage {
   readonly navigator: {
     readonly serviceWorker: {
@@ -46,6 +50,10 @@ export interface BrowserPage {
       type: 'visibilitychange' | 'input',
       listener: () => void,
     ): void;
+    /** The html element, whose data-theme themes.css reads. */
+    readonly documentElement: {
+      setAttribute(name: string, value: string): void;
+    };
   };
 }
 
@@ -71,7 +79,8 @@ interface Registration {
  * the wall at once, or once nobody has typed there for TYPING_QUIET_MS, and
  * hands it to the phone layout's prompt and to LayoutError. It stays mounted
  * when a layout below it throws, so a page that shows "Something went wrong"
- * still takes the fixed version.
+ * still takes the fixed version. It sets the page's theme too, whatever it
+ * shows.
  */
 export function AppUpdates() {
   const page = useBrowserPage();
@@ -90,6 +99,7 @@ export function AppUpdates() {
   });
   const apply = useApplyOnce(page, updateServiceWorker);
   useUpdateChecks(page.document, registration);
+  useThemeAttribute(page.document);
   const isTyping = useIsTyping(page.document);
 
   // Nobody stands at the wall to tap a prompt, but someone typing there
@@ -147,6 +157,23 @@ function useUpdateChecks(
     if (registration === undefined) return;
     return checkForUpdates(document, registration);
   }, [document, registration]);
+}
+
+/**
+ * Sets data-theme on the page's html element, where themes.css looks for it,
+ * to the kept theme's key, and to DEFAULT_THEME when no theme shows or no
+ * answer is kept yet. Until the database has been read, the page keeps what it
+ * has. A key that has no palette is set as it is, and themes.css shows it in
+ * the default's colors.
+ */
+function useThemeAttribute(document: BrowserPage['document']): void {
+  const key = useThemeKey();
+  useEffect(() => {
+    if (key === undefined) return;
+    // Not dataset.theme: ESLint's react-hooks/immutability refuses an
+    // assignment through a hook's argument.
+    document.documentElement.setAttribute('data-theme', key ?? DEFAULT_THEME);
+  }, [document, key]);
 }
 
 /**
