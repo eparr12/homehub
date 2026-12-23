@@ -1,5 +1,10 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { expect } from './fixtures.ts';
+
+const PULL_PATH = '/api/grocery/sync/pull';
+// The first sync's pull, and the one that the event stream's opening asks for.
+const PULLS_AS_THE_PAGE_SETTLES = 2;
 
 /** How far a page overflows its viewport, in CSS pixels. */
 export interface Overflow {
@@ -12,6 +17,34 @@ export interface Violation {
   readonly id: string;
   readonly help: string;
   readonly targets: readonly unknown[];
+}
+
+/**
+ * Waits until both pulls that a page makes as it loads are answered. From then
+ * on it pulls no more until its heartbeat, 30 s after its last sync, so a test
+ * that changes what the server answers knows which request meets the change
+ * first. "Synced just now." is too early a sign: the first pull brings it, and
+ * the second goes out at least 250 ms later.
+ */
+export async function waitForBothPulls(page: Page): Promise<void> {
+  await expect
+    .poll(() => countPulls(page))
+    .toBeGreaterThanOrEqual(PULLS_AS_THE_PAGE_SETTLES);
+}
+
+/**
+ * How many of the page's pulls have been answered. The browser lists each
+ * request once its answer is in, so a test needs no listener from before the
+ * page loads.
+ */
+async function countPulls(page: Page): Promise<number> {
+  return page.evaluate(
+    (pullPath) =>
+      performance
+        .getEntriesByType('resource')
+        .filter(({ name }) => new URL(name).pathname === pullPath).length,
+    PULL_PATH,
+  );
 }
 
 /** How far the page can scroll each way: 0 by 0 when it can't (WEB-10). */

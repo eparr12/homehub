@@ -50,11 +50,9 @@ jobs:
     # last two, so the step before the install puts Ubuntu's own archive
     # first. When an install is slow again, that step's before and after
     # lines are the first thing to read.
-    # A test that hits its 30 s timeout adds about 15 s on two workers, so
-    # beside a 22-minute install the limit covers a run in which every test
-    # does while the suite has fewer than about 100 tests. Raise it before the
-    # suite reaches 100, or cap failures in Playwright once build-plan step
-    # 2.7 has chosen how.
+    # The suite's size doesn't matter: here a run stops at its tenth failure
+    # (maxFailures in playwright.config.ts), and ten tests that all hit their
+    # 30 s timeout take about 3 minutes on two workers.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7

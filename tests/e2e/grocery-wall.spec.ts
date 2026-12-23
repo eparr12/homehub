@@ -11,8 +11,9 @@ import {
   findSmallTargets,
   findViolations,
   readOverflow,
+  waitForBothPulls,
 } from './page-checks.ts';
-import { TEST_LOGIN_HEADERS, TEST_SERVER_ORIGIN } from './test-server.ts';
+import { ANY_TEST_SERVER_ORIGIN, TEST_LOGIN_HEADERS } from './test-server.ts';
 
 // The wall's touch target (WEB-7).
 const WALL_TARGET_PX = 64;
@@ -23,7 +24,7 @@ const REFUSED_LOGIN_HEADERS = {
 // The browser logs each request that the server refuses with a 401, at the
 // request's URL.
 const REFUSED_BY_THE_SERVER = new RegExp(
-  `^console error at ${RegExp.escape(`${TEST_SERVER_ORIGIN}/api/`)}\\S+: Failed to load resource: the server responded with a status of 401 `,
+  `^console error at ${ANY_TEST_SERVER_ORIGIN}/api/\\S+: Failed to load resource: the server responded with a status of 401 `,
 );
 const LOGIN_REFUSED =
   "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
@@ -43,19 +44,15 @@ const ROUNDS_OF_CATEGORIES = 5;
 // Fixed, so that nothing in the test reads the clock (TEST-7).
 const ADDED_AT = '2026-12-05T15:30:00.000Z';
 
-// Every test adds to the one list that the tests share on the server, so each
-// names its items with a UUID of its own, reads only those items, and never
-// counts the list's rows.
-
 test.beforeEach(async ({ page }) => {
   await page.goto('/wall');
   await expect(page.getByRole('region', { name: 'Groceries' })).toBeVisible();
 });
 
-test('adds an item under Dairy from the open card, and names an item on the card once it is closed', async ({
+test('adds an item under Dairy from the open card, and names it, and no other, on the card once it is closed', async ({
   page,
 }) => {
-  const name = `Kefir ${v7()}`;
+  const name = 'Kefir';
   const dialog = await openGroceries(page);
   const card = page.getByRole('region', { name: 'Groceries' });
 
@@ -67,15 +64,14 @@ test('adds an item under Dairy from the open card, and names an item on the card
   ).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).tap();
 
-  // Any item: the list that the tests share can hold more than the card shows.
-  await expect(card.getByRole('listitem').first()).toBeVisible();
+  await expect(card.getByRole('listitem')).toHaveText([name]);
   await expect(card.getByText(NOTHING_TO_BUY)).toHaveCount(0);
 });
 
 test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list in the upper half of the screen, under the add form's controls on one line", async ({
   page,
 }) => {
-  const name = `Ghee ${v7()}`;
+  const name = 'Ghee';
   const viewport = viewportOf(page);
   const dialog = await openGroceries(page);
   const form = addForm(dialog);
@@ -128,7 +124,7 @@ test("never scrolls the page or spills out of the open card, on the list or on a
 test("gives the add form's controls, a row and its Edit, and the edit sheet's controls 64 px touch targets", async ({
   page,
 }) => {
-  const name = `Leeks ${v7()}`;
+  const name = 'Leeks';
   const dialog = await openGroceries(page);
   const onTheForm = await findSmallTargets(
     formControls(addForm(dialog)),
@@ -164,7 +160,7 @@ test("gives the add form's controls, a row and its Edit, and the edit sheet's co
 test("passes axe on the open card's list and on an edit sheet", async ({
   page,
 }) => {
-  const name = `Plums ${v7()}`;
+  const name = 'Plums';
   const dialog = await openGroceries(page);
   await addItem(dialog, name);
   const onTheList = await findViolations(page);
@@ -185,12 +181,12 @@ test('stops the sync in the open card for a login the server refuses, with a 64 
   expectProblem,
 }) => {
   expectProblem(REFUSED_BY_THE_SERVER);
-  const name = `Figs ${v7()}`;
+  const name = 'Figs';
   const dialog = await openGroceries(page);
-  // The first sync opens the event stream as it ends, before the line can say
-  // that it synced, so the stream is asked for with the test login, and only
-  // the sync's own requests meet the refused one.
-  await expect(syncedJustNow(dialog)).toBeVisible();
+  // So that the first request to meet the refused login is the add's push,
+  // which goes out after the add's tap. The stop that it brings moves the form
+  // down, and a tap that was aimed before the move misses.
+  await waitForBothPulls(page);
   // In place of the config's headers, not beside them.
   await context.setExtraHTTPHeaders(REFUSED_LOGIN_HEADERS);
   await addItem(dialog, name);
@@ -226,8 +222,7 @@ test('scrolls a long list in three columns, which no section breaks across, insi
 }) => {
   // The categories in the list's order, round after round, so that the last
   // item is the last under Other, the last category.
-  const id = v7();
-  const itemName = (n: number) => `Item ${String(n).padStart(2, '0')} ${id}`;
+  const itemName = (n: number) => `Item ${String(n).padStart(2, '0')}`;
   const longList = Array.from(
     { length: ROUNDS_OF_CATEGORIES },
     () => GROCERY_CATEGORIES,
@@ -236,8 +231,9 @@ test('scrolls a long list in three columns, which no section breaks across, insi
     .map((category, index) => madeUpItem(itemName(index + 1), category));
   const dialog = await openGroceries(page);
   await addToTheNextPull(page, longList);
-  // Its sync pulls, unless another test's push has made the page pull first.
-  await addItem(dialog, `Oats ${id}`);
+  // Its sync pulls, unless the pull that the event stream's opening asks for
+  // comes first.
+  await addItem(dialog, 'Oats');
   const lastEdit = editButton(dialog, itemName(longList.length));
   await expect(lastEdit).toBeAttached();
 
@@ -400,10 +396,8 @@ async function addItem(
 
 /**
  * Adds the items to the answer of the page's next pull, as if other devices
- * had added them, so that this page alone stores them. Pushed, they would join
- * the list that the tests share, and every later page, a new device, would
- * store them in its first sync, which takes Playwright's WebKit on Windows
- * about 45 ms an item (CLAUDE.md).
+ * had added them. A push takes 25 mutations at most, so pushing the long list
+ * would take three requests.
  */
 async function addToTheNextPull(
   page: Page,

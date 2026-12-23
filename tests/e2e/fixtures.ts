@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { test as base, type BrowserContext, expect } from '@playwright/test';
+import { startTestServer, type TestServer } from './run-server.ts';
 
 /**
  * Declares a page problem that the current test causes on purpose: the test
@@ -26,16 +27,40 @@ const EXPECTED_PROBLEM_WAIT_MS = 5_000;
 const EXPECTED_PROBLEM_CHECK_MS = 25;
 
 /**
- * Playwright's test with a guard that fails any test whose pages log a
- * console error, throw an uncaught error or break the Content Security
- * Policy (SEC-8), unless the test expected that problem. Warnings pass:
- * AppUpdates warns about a failed update check, a case it handles.
+ * Playwright's test with two things of ours. Each test gets a server and an
+ * empty database of its own (TEST-8), which every page, context and request
+ * of the test asks. And a guard fails any test whose pages log a console
+ * error, throw an uncaught error or break the Content Security Policy
+ * (SEC-8), unless the test expected that problem. Warnings pass: AppUpdates
+ * warns about a failed update check, a case it handles.
  */
 export const test = base.extend<{
+  server: TestServer;
   expectProblem: ExpectProblem;
   /** The longest the guard waits for an expected problem, in milliseconds. */
   expectedProblemWait: number;
 }>({
+  // No two workers have the same parallelIndex at one time, and a worker runs
+  // one test at a time, so the index's port is free once stop() has waited for
+  // the last test's server to go.
+  server: async ({}, use, testInfo) => {
+    const server = await startTestServer(testInfo.parallelIndex);
+    await use(server);
+    // Rejects for a server that ended by itself, which fails the test.
+    await server.stop();
+    if (testInfo.status === testInfo.expectedStatus) return;
+    // Each line holds the machine's host name, so it goes into no commit,
+    // issue or pull request.
+    await testInfo.attach('server-log', {
+      body: server.output(),
+      contentType: 'text/plain',
+    });
+  },
+  // Playwright makes every context and request context with it, so a test gets
+  // its server whether or not it names one.
+  baseURL: async ({ server }, use) => {
+    await use(server.origin);
+  },
   // An option, so that a test of the guard can cut the wait short.
   expectedProblemWait: [EXPECTED_PROBLEM_WAIT_MS, { option: true }],
   expectProblem: [
