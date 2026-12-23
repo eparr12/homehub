@@ -127,6 +127,17 @@ Until the mini PC arrives in Phase 6, the UPERFECT is the desktop's second scree
 
 What the desktop can't do: its lock screen shows on the UPERFECT too, and after a restart the wall is back only once you've signed in and run step 4's command again.
 
+## Save photos from Lightroom
+
+From build-plan step 5.2, the server takes each JPG that lands in the host's photo inbox, C:\HomeHub\data\photos\inbox, which deploy/README.md's Setting up makes. Until then, the files wait there. To save a photo into it, on the desktop:
+
+1. Once, in the browser's settings, under Downloads, turn on the setting that asks where to save: "Ask me what to do with each download" in Edge, or "Ask where to save each file before downloading" in Chrome.
+2. Put the camera's memory card in the desktop, and add its photos at https://lightroom.adobe.com with Add. A photo that gets there another way, such as through a phone or from someone else, can have lost its camera settings.
+3. Open the photo, select Share, and pick JPG (Full Size) under Download. Original is the file as it was added, without the edits, and JPG (Small) has no date taken, so its photo would belong to no season.
+4. Save it into the inbox: in Edge, with Save as in the download box.
+
+Nothing has to be tagged: the day a photo was taken gives it its season and holidays. How to download, in step 3, comes from Adobe's page [Download photos](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html), read on Dec 23, 2026, and build-plan step 5.2 checks a real download.
+
 ## Configure
 
 The server reads its settings from environment variables. `npm run dev` and `npm run dev:server` load them from a .env file in the repo folder, if there is one; in production, compose.yaml passes in the .env from the host's deploy folder. The repo's .env is gitignored and holds only development values (SEC-1).

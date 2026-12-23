@@ -7,7 +7,7 @@ Nov 23, 2026 · Ethan
 HomeHub is a family dashboard for a 21.5-inch touchscreen in our entryway, with a companion app on both of our phones. It has three core features:
 
 - **Grocery list:** works with no signal in the store and syncs when service returns.
-- **Photo display:** shows my wife's Canon photography, fed from her Lightroom exports.
+- **Photo display:** shows my wife's Canon photography, fed from the photos she saves from Lightroom.
 - **Holiday countdown:** upcoming holidays with artwork and quotes, plus seasonal and holiday color themes across the app.
 
 HomeHub is a passion project that I'll run and maintain for years. Claude Code writes most of the code and merges it after a review from the HomeHub claude.ai project, while I act as architect. It is no longer my portfolio project, because my career focus is moving to C++ and AI security. It costs $0 to run, and it's never on the public internet: every device reaches it over Tailscale.
@@ -32,7 +32,7 @@ Two people use HomeHub on two screen sizes: the entryway wall display and our ph
 | Wall display | UPERFECT 21.5-inch 120Hz touchscreen, landscape, 1920x1080 |
 | Wall computer | A mini PC mounted under the display, running a browser in kiosk mode. Not bought yet; the desktop drives the display until then |
 | Phones | The installable web app (PWA), opened from HomeHub's Tailscale address. Both phones run Tailscale |
-| Desktop PC | Windows 11. Lightroom runs here, and it hosts HomeHub in Docker until the NAS is ready |
+| Desktop PC | Windows 11. My wife uses Lightroom on the web here, in a browser, and it hosts HomeHub in Docker until the NAS is ready |
 | NAS (being built) | Ryzen 5 7600X, 16 GB DDR5-6000 (2x8 GB), GIGABYTE B650M GAMING PLUS WIFI (Wi-Fi 6E, 2.5GbE) and a tower cooler; it still needs a case, power supply and drives. Ubuntu Server 26.04 LTS with Docker. It takes over hosting in Phase 7 |
 | Network | One Tailscale tailnet (the free Personal plan) joining the server, the wall and both phones |
 | Development | VS Code with the Claude Code extension, on the desktop |
@@ -61,11 +61,12 @@ The first release covers the wall display, grocery list, photos and holiday them
 
 ### Photos
 
-- Path: Canon camera, then the desktop, then Lightroom, then an export into HomeHub's inbox folder.
+- Path: the Canon's memory card in the desktop, then Lightroom on the web, then a JPG saved into HomeHub's inbox folder.
 - Landscape (3:2) photos fill the photo tile as one hero image.
 - Portrait (2:3) photos are paired side by side with another portrait that shares a tag, so nothing is cropped or letterboxed.
-- A small placard shows the camera settings (camera, focal length, aperture, shutter speed, ISO) and tags.
-- Lightroom keyword tags (such as fall, halloween, favorites) weight the rotation toward the current season.
+- A small placard shows the camera settings (camera, focal length, aperture, shutter speed, ISO), when the file has them, and tags.
+- The day a photo was taken weights the rotation toward the current season and holiday, with nothing to tag. A keyword in the file that is a theme's key, such as christmas, adds that theme.
+- In the phone gallery, a heart marks a favorite and Remove takes a photo out of the rotation.
 - A drag-and-drop upload in the browser as a backup path.
 
 ### Holiday countdown and themes
@@ -90,7 +91,7 @@ flowchart TB
         serve["Tailscale Serve<br/>HTTPS and identity headers"]
         server["HomeHub server in Docker<br/>Node 26 and Hono: web app, sync, themes, photos, SSE"]
         db[("SQLite file<br/>items, versions, rules, photo metadata")]
-        inbox["Photo inbox folder<br/>Lightroom exports and uploads"]
+        inbox["Photo inbox folder<br/>Lightroom downloads and uploads"]
         media["Photo web folder<br/>WebP versions"]
     end
 
@@ -121,7 +122,7 @@ The same server serves the web app: the production build that Vite writes to dis
 | Contracts | Zod 4 schemas in src/shared and Hono's typed client | The client's types come from the server's routes, so the two can't drift, and there's no code generation |
 | Database | SQLite through better-sqlite3 13 | One file and no database server to run or upgrade. It's the fastest option for a single process, and its prebuilt binaries keep working across Node upgrades |
 | Real-time | Server-Sent Events | A contentless "pull now" nudge over plain HTTP, which the app opens again with its next sync |
-| Photos | sharp (libvips) and exiftool-vendored (ExifTool) | Fast WebP versions, and ExifTool reads Canon EXIF data and Lightroom keywords reliably |
+| Photos | sharp (libvips) and exiftool-vendored (ExifTool) | Fast WebP versions, and ExifTool reads Canon's EXIF data, the date taken and any keywords reliably |
 | Dates and themes | Temporal (built into Node 26) in America/New_York | Correct local holiday dates without a date library |
 | Access and identity | Tailscale Personal (free) and Tailscale Serve | HTTPS on our own devices only: no open ports, no passwords and no sign-in code |
 | Hosting | One Docker image: Docker Desktop on the desktop now, Docker Engine on the NAS later | The same image and compose.yaml on both hosts |
@@ -266,13 +267,13 @@ SQLite allows one writer at a time, and better-sqlite3 runs each transaction syn
 
 ## Photo pipeline and display
 
-Photos go from a Lightroom export to the wall through one inbox folder and one processing path on the server.
+Photos go from a Lightroom download to the wall through one inbox folder and one processing path on the server.
 
-1. My wife exports from Lightroom into HomeHub's inbox with a saved export preset: JPEG, sRGB, long edge about 3,000 pixels, and metadata set to All Metadata with Remove Location Info checked. "Copyright Only" strips the keywords and camera data the app needs.
-2. The inbox is a folder on the host: a local folder on the desktop now, bind-mounted into the container, and a Samba share on the NAS later, so Lightroom on the desktop exports straight into it.
+1. My wife adds her photos to Lightroom on the web, in a browser on the desktop, straight from the Canon's memory card, because a photo that comes another way, such as through a phone or from someone else, can have lost its camera settings. To send one to HomeHub, she opens it there, selects Share, picks JPG (Full Size) under Download and saves it into the inbox. Original is the file as she added it, without her edits, and JPG (Small) has no date taken, so its photo would belong to no season: one photo, downloaded all three ways on Dec 23, 2026, kept its date taken in JPG (Full Size) and lost it in JPG (Small). Her plan, Lightroom Mobile, has no desktop Lightroom and so no export preset, and [Adobe's page on downloads](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html) names no setting for size or metadata. So the server takes each file as it comes, with camera settings or without.
+2. The inbox is a folder on the host: a local folder on the desktop now, bind-mounted into the container from build-plan step 5.2, and a Samba share on the NAS later, so her browser saves straight into it.
 3. Every 60 seconds the server scans the inbox and takes only files whose size hasn't changed since the previous scan, so it never grabs a half-written export. Polling works on Docker Desktop bind mounts and network shares, where file-change events are unreliable.
 4. For each new file, the server hashes it to skip duplicates and reads the EXIF, IPTC and XMP data with exiftool-vendored: camera, lens, focal length, aperture, shutter speed, ISO, date taken and keywords. Then sharp makes two auto-rotated WebP versions with all metadata stripped: one that fits 1920x1080 for the wall and a 400-pixel thumbnail for phones.
-5. Metadata goes into SQLite, the WebP files go into the web folder, the original moves to originals, and the photo joins the rotation. A file that fails moves to failed, with the reason logged.
+5. Metadata goes into SQLite, the WebP files go into the web folder, the original is kept in originals, so that the web versions can be remade, and the photo joins the rotation. A file that fails moves to failed, with the reason logged.
 6. The browser drag-and-drop upload saves into the same inbox, so there's only one processing path.
 
 What the server sees at /data, the folder DATA_DIR names in the container. On the desktop, the database and its -wal and -shm files sit in the Docker volume (DATA-9), and the rest in the deploy folder's data folder: backups now, and the photos from Phase 5.
@@ -282,8 +283,8 @@ What the server sees at /data, the folder DATA_DIR names in the container. On th
 ├── homehub.db            # plus homehub.db-wal and homehub.db-shm: the Docker volume
 ├── backups/              # pre-migration and nightly backups: the deploy folder's data\backups
 └── photos/               # the deploy folder's data\photos, from Phase 5
-    ├── inbox/            # Lightroom exports and browser uploads land here
-    ├── originals/        # processed originals
+    ├── inbox/            # photos saved from Lightroom and browser uploads land here
+    ├── originals/        # processed originals, kept so that web/ can be remade
     ├── failed/           # files that couldn't be processed
     └── web/<id>/         # wall.webp and thumb.webp, served at /media/photos/<id>/
 ```
@@ -291,8 +292,11 @@ What the server sees at /data, the folder DATA_DIR names in the container. On th
 Display rules:
 
 - Landscape photos fill the tile. A portrait is always shown beside a second portrait, one that shares a keyword when there is one.
-- The placard sits on a semi-opaque gradient, never a CSS backdrop-filter blur, which stutters on mini PC graphics.
-- Photos whose keywords match the active theme or season are four times as likely to come up, and favorites twice as likely.
+- The placard sits on a semi-opaque gradient, never a CSS backdrop-filter blur, which stutters on mini PC graphics. It shows what the file has, so a photo with no camera settings has no camera line.
+- A photo is four times as likely to come up while a theme or season it belongs to is the active one, and a favorite twice as likely.
+- A photo belongs to the season and the holidays whose dates held the day it was taken, by the same rules that pick the theme, and to any theme whose key is one of the file's keywords, in any letter case.
+- A favorite has its heart on in the phone gallery, where either of us can change it at any time. No keyword or rating marks one.
+- Remove, in the phone gallery, takes a photo out of the rotation on every device, and nothing in Lightroom changes.
 - Transitions crossfade with opacity only, and the next image is preloaded so a transition never waits on the network.
 - The service worker caches the images, so the wall keeps cycling during an outage.
 
@@ -520,14 +524,14 @@ Later: weather, chores and security camera tiles.
 
 ## Open decisions
 
-Four of these eight choices are still open; each one changes how part of the build is done.
+Two of these eight choices are still open; each one changes how part of the build is done.
 
 - [ ] Mini PC model and OS: decides the kiosk setup and how the display turns off at night.
 - [x] iPhone or Android for each of us: Android for both, so Tailscale stays connected through Android's always-on VPN, and the android Playwright project matters most.
-- [ ] Lightroom Classic or Lightroom (cloud): decides how the export preset is set up.
+- [x] Lightroom Classic or Lightroom (cloud): neither. My wife's plan, Lightroom Mobile, has Lightroom on a phone and on the web and no desktop Lightroom, so there's no export preset. In its place, she saves each photo from Lightroom on the web as JPG (Full Size), into the inbox (step 5.1).
 - [x] Season start dates: astronomical-style, on the same days every year, so spring starts on Mar 20, summer on Jun 21, fall on Sep 22 and winter on Dec 21.
 - [x] Christmas window: two themes, Christmas from Dec 1 to 25 and New Year's from Dec 26 to Jan 1.
-- [ ] Processed originals: keep them (the default) or delete them to save space.
+- [x] Processed originals: kept, so that the web versions can be remade without saving each photo from Lightroom again.
 - [ ] NAS drives and mirroring, and the off-site backup target: a free cloud drive through rclone crypt, or a USB drive kept elsewhere.
 - [x] Tailnet access rules: keep the default policy, which lets every device reach every other, since the tailnet holds only our own devices (SEC-11). Revisit it in Phase 7, when the NAS can carry a tag that a rule names (ADR-0004).
 
@@ -544,7 +548,7 @@ Everything HomeHub needs is free; the only paid tool is the Claude plan I alread
 | Electricity | The desktop stays on until the NAS takes over | One more reason to finish the NAS |
 | Claude Code | Uses my existing Claude plan | Not a HomeHub running cost |
 
-Every dependency that ships in the image uses MIT, Apache-2.0 or a similarly permissive license (GEN-9); keep it that way. Some build- and test-time tools that never ship use weak copyleft licenses: lightningcss (through Tailwind and Vite), @axe-core/playwright, axe-core (through it and eslint-plugin-jsx-a11y) and ico-endec (through @vite-pwa/assets-generator) use MPL-2.0, and the libvips binaries in sharp (also through the generator) use LGPL-3.0-or-later.
+Every dependency that ships in the image uses MIT, Apache-2.0 or a similarly permissive license (GEN-9); keep it that way. Some build- and test-time tools that never ship use weak copyleft licenses: lightningcss (through Tailwind and Vite), @axe-core/playwright, axe-core (through it and eslint-plugin-jsx-a11y) and ico-endec (through @vite-pwa/assets-generator) use MPL-2.0, and the libvips binaries in sharp (also through the generator) use LGPL-3.0-or-later. From step 5.2, two things ship in the image under GEN-9's exception, unchanged and beside our code: the libvips binaries that sharp loads, under LGPL-3.0-or-later, and ExifTool, which exiftool-vendored ships and the image's Perl runs, both under Perl's terms (the Artistic License or the GPL).
 
 ## Sources
 

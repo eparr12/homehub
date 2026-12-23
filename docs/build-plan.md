@@ -33,7 +33,7 @@ Eight phases take HomeHub from installed tools to running on the NAS, and each o
 | 2. Grocery list with offline sync | A real shopping trip with no signal syncs afterwards | Mid-December |
 | 3. Holiday countdown and themes | The Christmas theme is live on the wall | Before Christmas |
 | 4. Grocery features | The wall is your main way to add items, and Shopping Mode works on real trips | January |
-| 5. Photos | Lightroom exports appear on the wall by themselves | This winter |
+| 5. Photos | Photos saved from Lightroom appear on the wall by themselves | This winter |
 | 6. Wall hardware | The mini PC runs the wall unattended for a week | When the mini PC is ready |
 | 7. Move to the NAS | HomeHub runs on the NAS at the same address | When the NAS is built |
 
@@ -924,21 +924,23 @@ button. Test the expiry with fixed clocks and the banner with Playwright.
 
 ## Phase 5: Photos
 
-Phase 5 brings your wife's photography to the wall: Lightroom exports flow in on their own and appear with their camera settings and seasonal tags.
+Phase 5 brings your wife's photography to the wall: the photos she saves from Lightroom flow in on their own and appear with their camera settings, when the file has them, and most often in the season they were taken in.
 
-### 5.1 Set up the inbox and the Lightroom preset
+### 5.1 Set up the inbox and the Lightroom download
 
-**What:** HomeHub's photo inbox on the desktop and a Lightroom export preset that writes into it.
+**What:** HomeHub's photo inbox on the desktop, and the way your wife's photos get from the camera into it, through Lightroom on the web.
 
-**Why:** exporting from Lightroom should be the only step your wife ever takes.
+**Why:** saving a photo from Lightroom should be the only step your wife ever takes for HomeHub.
 
 **You:**
 
-- Create C:\HomeHub\data\photos\inbox; the container already sees it through the ./data volume.
-- In Lightroom, create an export preset named HomeHub: export to that folder, JPEG at about 85 quality, sRGB, long edge 3,000 pixels, metadata set to All Metadata, and Remove Location Info checked.
-- Agree on keywords that match the theme keys (spring, summer, fall, winter, halloween, thanksgiving, christmas, newyear, july4), plus favorites.
+- Create C:\HomeHub\data\photos\inbox. The container sees it from step 5.2, whose compose.yaml mounts data\photos; until then the photos wait there.
+- Her plan, Lightroom Mobile, has Lightroom on the web (lightroom.adobe.com) and no desktop Lightroom, so there's no export preset. In her browser, turn on the setting that asks where to save each download.
+- She puts the camera's memory card in the desktop and adds the photos from it with Lightroom's Add button. A photo that reaches Lightroom another way, such as through a phone or from someone else, can have lost its camera settings on the way.
+- To send a photo to HomeHub, she opens it, selects Share, picks JPG (Full Size) under Download, and saves it into the inbox. JPG (Small) has no date taken, and Original is without her edits.
+- Nothing needs tagging: the day a photo was taken gives it its season and holidays. A keyword in the file that is a theme's key (spring, summer, fall, winter, halloween, thanksgiving, christmas, newyear, july4, easter) adds that theme. A favorite is marked in HomeHub, from step 5.4.
 
-**Done when:** an export lands in the inbox, and Windows' file properties (Details tab) still show the camera, settings and tags.
+**Done when:** a photo added from the camera's card and saved from Lightroom is in the inbox, and Windows' file properties (Details tab) show its date taken. Note whether they show the camera and its settings too, because the placard needs them.
 
 ### 5.2 Build the scanner and processor
 
@@ -953,22 +955,27 @@ Implement the photo pipeline per the Photo pipeline section of
 docs/project-overview.md, SEC-5, SEC-6 and SRV-10:
 - a new migration: photos (id, sha256 unique, taken_at, width, height,
   orientation, camera, lens, focal length, aperture, shutter, iso,
-  keywords as JSON, status, error, created_at)
+  keywords as JSON, status, error, created_at), with room for a favorite
+  and for a removed photo, which step 5.4 sets
+- every camera field may be missing: a file with a date and no camera
+  settings is an ordinary photo
 - a job every 60 s that scans data/photos/inbox and takes files whose size
   hasn't changed since the last scan; skips duplicates by SHA-256
 - exiftool-vendored (one shared instance, ended on shutdown) for EXIF,
   IPTC and XMP fields; sharp to auto-rotate and write wall.webp (inside
   1920x1080, no enlargement) and thumb.webp (400 px) with metadata
   stripped and an input pixel limit
-- move the original to photos/originals, or to photos/failed with the
-  reason logged
+- keep the original in photos/originals; a file that fails goes to
+  photos/failed with the reason logged
+- compose.yaml, which I copy to the host, mounts ./data/photos at
+  /data/photos, and the image gains perl, which ExifTool needs
 - tests with small fixture JPEGs generated in the test, including keywords
   and a missing-EXIF case
 ```
 
 **Check:** the job can't overlap itself (SRV-10); no GPS data reaches the WebP files or the API (SEC-6); and a corrupt file fails cleanly without stopping the job.
 
-**Done when:** an export from Lightroom appears in the photos table with the right metadata and both WebP files.
+**Done when:** a photo saved from Lightroom appears in the photos table with the right metadata and both WebP files.
 
 **Learn:**
 
@@ -1006,10 +1013,13 @@ sync manager keeps the photo list in Dexie. In the service worker, cache
 Build the photo tile and phone gallery per the Photos requirements and
 display rules in docs/project-overview.md: landscape as hero; portraits
 always in pairs, sharing a keyword when possible; the placard (camera,
-focal length, aperture, shutter speed, ISO, keywords) on a semi-opaque
-gradient; theme or season keywords 4 times as likely and favorites twice
-as likely; a 30 s opacity crossfade with the next image decoded before
-it shows. On phones, a thumbnail grid that opens a full-screen view.
+focal length, aperture, shutter speed, ISO, keywords, each only when the
+photo has it) on a semi-opaque gradient; a photo 4 times as likely while
+a theme or season it belongs to is active, by the day it was taken or by
+a keyword, and favorites twice as likely; a 30 s opacity crossfade with
+the next image decoded before it shows. On phones, a thumbnail grid that
+opens a full-screen view, with a heart that marks a favorite and a
+Remove button.
 ```
 
 **You:** watch a full rotation on the UPERFECT with your wife, and adjust the pacing and placard together.
@@ -1023,7 +1033,7 @@ it shows. On phones, a thumbnail grid that opens a full-screen view.
 
 ### 5.5 Add drag-and-drop upload
 
-**What:** a drop zone in the app for uploading photos without Lightroom's preset.
+**What:** a drop zone in the app for uploading photos without the inbox folder.
 
 **Why:** it's the backup path for when she's on another computer.
 
@@ -1187,7 +1197,7 @@ and every setup command.
 - On the desktop, run `docker compose down` in C:\HomeHub, so SQLite closes cleanly, then copy the whole data folder to /srv/homehub/data on the NAS.
 - On the desktop, run `tailscale serve reset`, then rename the desktop in the admin console. Rename the NAS to homehub.
 - On the NAS, run `tailscale serve --bg --https=443 http://127.0.0.1:8080`, start HomeHub, and enable the update timer.
-- Point the Lightroom preset at the inbox share.
+- Your wife saves from Lightroom into the inbox share, in place of the desktop's folder.
 - Check both phones and the wall, at home and on cellular. Keep the desktop's data folder untouched for a week as your way back.
 
 **Done when:** both phones and the wall work against the NAS, at home and away, with every item and photo intact.
