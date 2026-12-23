@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
  */
 export const FIRST_TEST_SERVER_PORT = 8181;
 
-// A server's index is its worker's parallelIndex, which is below the number
-// of workers, so this only has to be more workers than any machine runs.
+// A server's index is its worker's parallelIndex, plus the number of workers
+// for a test's second server, so this only has to be more than twice the
+// workers that any machine runs.
 const MAX_TEST_SERVER_INDEX = 99;
 
 /**

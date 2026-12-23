@@ -46,6 +46,7 @@ export const test = base.extend<{
   server: async ({}, use, testInfo) => {
     const server = await startTestServer(testInfo.parallelIndex);
     await use(server);
+    // Rejects for a server that ended by itself, which fails the test.
     await server.stop();
     if (testInfo.status === testInfo.expectedStatus) return;
     // Each line holds the machine's host name, so it goes into no commit,
