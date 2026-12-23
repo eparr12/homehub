@@ -54,23 +54,26 @@ interface DatedRule<Rule extends ThemeRule = ThemeRule> {
 }
 
 /** A holiday with its next day, today's included. */
-export type UpcomingHoliday = DatedRule<HolidayRule>;
+export type UpcomingHoliday<Rule extends ThemeRule = ThemeRule> = DatedRule<
+  Rule & HolidayRule
+>;
 
 /**
  * What resolveTheme answers. Its rules are the objects that came in, so a
- * caller can compare them with ===.
+ * caller can compare them with ===, and finds on each whatever it carries
+ * beside what the engine reads, such as what the screens show of it.
  */
-export interface ThemeAnswer {
+export interface ThemeAnswer<Rule extends ThemeRule = ThemeRule> {
   /**
    * The rule whose theme shows, or undefined when none does, which takes a
    * list with no season.
    */
-  readonly theme: ThemeRule | undefined;
+  readonly theme: Rule | undefined;
   /**
    * The next holidays, the soonest first, each once and whether or not its
    * theme shows.
    */
-  readonly upcoming: readonly UpcomingHoliday[];
+  readonly upcoming: readonly UpcomingHoliday<Rule>[];
   /** When to ask again: the start of the next local day. */
   readonly nextChangeAt: Temporal.Instant;
 }
@@ -87,14 +90,18 @@ const KIND_ORDER = { holiday: 0, season: 1 } as const;
  * in the time zone given, never UTC's, which would end Halloween at 8 PM in
  * New York.
  */
-export function resolveTheme(
-  rules: readonly ThemeRule[],
+export function resolveTheme<Rule extends ThemeRule>(
+  rules: readonly Rule[],
   instant: Temporal.Instant,
   timeZone: string,
-): ThemeAnswer {
+): ThemeAnswer<Rule> {
   const today = instant.toZonedDateTimeISO(timeZone).toPlainDate();
-  const holidays = rules.filter((rule) => rule.kind === 'holiday');
-  const seasons = rules.filter((rule) => rule.kind === 'season');
+  const holidays = rules.filter(
+    (rule): rule is Rule & HolidayRule => rule.kind === 'holiday',
+  );
+  const seasons = rules.filter(
+    (rule): rule is Rule & SeasonRule => rule.kind === 'season',
+  );
   return {
     theme: findTheme(holidays, seasons, today),
     upcoming: listUpcoming(holidays, today),
@@ -106,16 +113,16 @@ export function resolveTheme(
 }
 
 /** The winner among the holidays that show today and the current season. */
-function findTheme(
-  holidays: readonly HolidayRule[],
-  seasons: readonly SeasonRule[],
+function findTheme<Holiday extends HolidayRule, Season extends SeasonRule>(
+  holidays: readonly Holiday[],
+  seasons: readonly Season[],
   today: Temporal.PlainDate,
-): ThemeRule | undefined {
+): Holiday | Season | undefined {
   const showing = holidays
     .flatMap((rule) => datesAround(rule, today.year))
     .filter((holiday) => isShowing(holiday, today));
   const season = findCurrentSeason(seasons, today);
-  const contenders: DatedRule[] =
+  const contenders: DatedRule<Holiday | Season>[] =
     season === undefined ? showing : [...showing, season];
   return contenders.toSorted(byPrecedence)[0]?.rule;
 }
@@ -134,10 +141,10 @@ function isShowing(
 }
 
 /** The season whose day came last, today's included. */
-function findCurrentSeason(
-  seasons: readonly SeasonRule[],
+function findCurrentSeason<Season extends SeasonRule>(
+  seasons: readonly Season[],
   today: Temporal.PlainDate,
-): DatedRule | undefined {
+): DatedRule<Season> | undefined {
   return seasons
     .flatMap((rule) => datesAround(rule, today.year))
     .filter(({ date }) => Temporal.PlainDate.compare(date, today) <= 0)
@@ -149,10 +156,10 @@ function findCurrentSeason(
 }
 
 /** The next UPCOMING_HOLIDAYS holidays, the soonest first. */
-function listUpcoming(
-  holidays: readonly HolidayRule[],
+function listUpcoming<Holiday extends HolidayRule>(
+  holidays: readonly Holiday[],
   today: Temporal.PlainDate,
-): UpcomingHoliday[] {
+): DatedRule<Holiday>[] {
   return holidays
     .flatMap((rule) =>
       // Its days come in order, so the first one left is its next.

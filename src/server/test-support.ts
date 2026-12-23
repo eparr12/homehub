@@ -25,6 +25,9 @@ export const TEST_VERSION = '0123456789abcdef0123456789abcdef01234567';
  */
 export const TEST_INSTANT = Temporal.Instant.from('2026-11-28T16:10:02.537Z');
 
+/** The home's time zone in test apps. */
+export const TEST_HOME_TIME_ZONE = 'America/New_York';
+
 /**
  * Matches any number in an expected value. Typed unknown because expect.any()
  * returns `any`, which strict linting refuses inside an object (TS-1).
@@ -74,10 +77,11 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
 
 /**
  * Builds the app on a migrated in-memory database, with a clock that reads
- * TEST_INSTANT, allowing ALLOWED_USERS, reporting TEST_VERSION and with a
- * notifier of its own, with whatever dependencies the test overrides. The
- * notifier, the test's or its own, closes when the test finishes, so that no
- * test leaves a stream held or a heartbeat running.
+ * TEST_INSTANT, at home in TEST_HOME_TIME_ZONE, allowing ALLOWED_USERS,
+ * reporting TEST_VERSION and with a notifier of its own, with whatever
+ * dependencies the test overrides. The notifier, the test's or its own, closes
+ * when the test finishes, so that no test leaves a stream held or a heartbeat
+ * running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -90,6 +94,7 @@ export async function createTestApp(
     db: await openMigratedDatabase(),
     log: captureLogs().log,
     clock: () => TEST_INSTANT,
+    homeTimeZone: TEST_HOME_TIME_ZONE,
     allowedUsers: ALLOWED_USERS,
     version: TEST_VERSION,
     ...overrides,

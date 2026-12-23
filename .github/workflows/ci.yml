@@ -155,6 +155,11 @@ jobs:
             jq --exit-status --arg sha "$GITHUB_SHA" '.status == "ok" and .version == $sha'
           curl --fail --silent --show-error --header 'Tailscale-User-Login: ci@example.com' \
             http://127.0.0.1:8080/api/me | jq --exit-status '.shortName == "ci"'
+          # The image has to know the home's time zone, and nothing else runs
+          # Temporal's zones in it. Midnight in New York is 04:00 or 05:00 UTC.
+          curl --fail --silent --show-error --header 'Tailscale-User-Login: ci@example.com' \
+            http://127.0.0.1:8080/api/themes/current |
+            jq --exit-status '(.theme.key | type == "string") and (.nextChangeAt | test("T0[45]:00:00\\.000Z$"))'
           curl --fail --silent --show-error http://127.0.0.1:8080/ | grep --quiet '<div id="root">'
           # The real server reads the Host from the header, unlike app.request() (SEC-3).
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header 'Host: attacker.example' http://127.0.0.1:8080/api/health)" = 421

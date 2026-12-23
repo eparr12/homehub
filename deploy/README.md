@@ -45,7 +45,7 @@ compose.yaml and update.ps1 reach the host only when you copy them, so what the 
    ALLOWED_USERS=alex@example.com=alex,sam@example.com=sam
    ```
 
-   Nothing else belongs in it. compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
+   Nothing else belongs in it but an optional HOME_TZ, for a home outside America/New_York's zone, because the themes follow the home's dates. It names the home's zone by region and place, such as `HOME_TZ=America/Chicago`. The server won't start with an abbreviation or an offset, such as EST, -05:00 or Etc/GMT+5, or with a zone it doesn't know. compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
 5. Run the script once by hand, then read its log and ask the server for its version:
 
    ```powershell

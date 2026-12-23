@@ -14,6 +14,9 @@ import { createEventsRoutes } from './features/events/routes.ts';
 import { createGroceryRepo } from './features/grocery/repo.ts';
 import { createGroceryRoutes } from './features/grocery/routes.ts';
 import { createGroceryService } from './features/grocery/service.ts';
+import { createThemesRepo } from './features/themes/repo.ts';
+import { createThemesRoutes } from './features/themes/routes.ts';
+import { createThemesService } from './features/themes/service.ts';
 import { handleError, handleNotFound } from './middleware/errors.ts';
 import { identity } from './middleware/identity.ts';
 import { ownHost } from './middleware/own-host.ts';
@@ -31,11 +34,16 @@ export const API_BODY_LIMIT_BYTES = 100 * 1024;
 
 /** What the app needs from main.ts or a test (TS-11). */
 export interface AppDependencies {
-  /** Open, and migrated: the grocery repo prepares its statements as the app is built. */
+  /** Open, and migrated: the repos prepare their statements as the app is built. */
   readonly db: Database.Database;
   readonly log: Logger;
-  /** Reads the time for what the app records, such as when a push was processed (TS-8). */
+  /**
+   * Reads the time for what the app records, such as when a push was
+   * processed, and for which theme shows (TS-8).
+   */
   readonly clock: () => Temporal.Instant;
+  /** The home's time zone, whose dates decide the theme. */
+  readonly homeTimeZone: string;
   readonly allowedUsers: AllowedUsers;
   /** The login that a request without a login header counts as, in development only. */
   readonly devUser?: string | undefined;
@@ -55,19 +63,25 @@ export function createApp({
   db,
   log,
   clock,
+  homeTimeZone,
   allowedUsers,
   devUser,
   webDir,
   version,
   notifier,
 }: AppDependencies) {
-  // Once for the app, not per request: the repo prepares its statements as
+  // Once for the app, not per request: each repo prepares its statements as
   // it's made.
   const groceryService = createGroceryService({
     db,
     repo: createGroceryRepo(db),
     clock,
     onChanged: notifier.notifyChanged,
+  });
+  const themesService = createThemesService({
+    repo: createThemesRepo(db),
+    clock,
+    timeZone: homeTimeZone,
   });
   const healthy: HealthResponse = { status: 'ok', database: 'ok', version };
   // A status report, not Problem Details: Docker's health check and the wall's
@@ -127,6 +141,7 @@ export function createApp({
       // Chained, so that AppType has them for the typed client (SRV-1).
       .route('/api/grocery', createGroceryRoutes(groceryService))
       .route('/api/events', createEventsRoutes(notifier))
+      .route('/api/themes', createThemesRoutes(themesService))
       // Last, below every /api route, and open: the web app's files hold no
       // data until the app calls /api, which needs an identity.
       .use(webDir === undefined ? noWebFiles : webFiles(webDir))

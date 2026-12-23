@@ -4,7 +4,7 @@ import { parseConfig } from './config.ts';
 const ALLOWED_USERS = 'alex@example.com=alex';
 
 describe('parseConfig', () => {
-  it('listens on 127.0.0.1:8081, keeps data in "data" and reports version dev when only ALLOWED_USERS is set', () => {
+  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev and is at home in America/New_York when only ALLOWED_USERS is set', () => {
     expect(parseConfig({ ALLOWED_USERS })).toEqual({
       ok: true,
       value: {
@@ -13,6 +13,7 @@ describe('parseConfig', () => {
         dataDir: 'data',
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
+        homeTimeZone: 'America/New_York',
         version: 'dev',
       },
     });
@@ -35,6 +36,7 @@ describe('parseConfig', () => {
         dataDir: '/data',
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
+        homeTimeZone: 'America/New_York',
         version: '0123456789abcdef0123456789abcdef01234567',
       },
     });
@@ -162,6 +164,59 @@ describe('parseConfig with ALLOWED_USERS', () => {
       '✖ Entry 3 repeats the login in entry 1\n  → at ALLOWED_USERS',
     );
   });
+});
+
+describe('parseConfig with HOME_TZ', () => {
+  it.each([
+    'America/Indiana/Indianapolis',
+    'America/Argentina/Buenos_Aires',
+    'America/Port-au-Prince',
+    'Asia/Kolkata',
+    'Europe/London',
+    'Pacific/Auckland',
+    'america/new_york',
+  ])("reads %s as the home's time zone", (zone) => {
+    const result = parseConfig({ HOME_TZ: zone, ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.homeTimeZone).toBe(zone);
+  });
+
+  it('trims the space around a zone', () => {
+    const result = parseConfig({ HOME_TZ: ' Europe/London ', ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.homeTimeZone).toBe('Europe/London');
+  });
+
+  // Temporal takes the first seven without a word. The clocks of the first six
+  // never change: by EST, New York's theme would turn at 1 AM all summer.
+  it.each([
+    { what: 'an abbreviation', zone: 'EST' },
+    { what: 'UTC', zone: 'UTC' },
+    { what: 'an offset', zone: '-05:00' },
+    { what: 'an offset with no colon', zone: '-0500' },
+    { what: 'an offset under Etc/', zone: 'Etc/GMT+5' },
+    { what: 'a zone under etc/, in lowercase', zone: 'etc/utc' },
+    {
+      what: 'a date and time with a zone in brackets',
+      zone: '2026-12-23T12:00-05:00[America/New_York]',
+    },
+    { what: 'an empty value', zone: '' },
+    { what: 'only spaces', zone: '  ' },
+    { what: 'a place that no zone is named for', zone: 'Mars/Olympus_Mons' },
+    { what: 'a name with a space inside', zone: 'America/New York' },
+  ])(
+    'rejects $what, naming the variable and an example but not the value',
+    ({ zone }) => {
+      const result = parseConfig({ HOME_TZ: zone, ALLOWED_USERS });
+
+      assert(!result.ok);
+      expect(result.error).toBe(
+        "✖ Set HOME_TZ to the home's time zone by region and place, such as America/New_York\n  → at HOME_TZ",
+      );
+    },
+  );
 });
 
 describe('parseConfig with NODE_ENV and DEV_USER', () => {
