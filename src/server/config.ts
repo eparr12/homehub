@@ -17,6 +17,15 @@ const DEFAULT_VERSION = 'dev';
 const DEVELOPMENT = 'development';
 // The default, so DEV_USER is refused unless NODE_ENV says development (SEC-3).
 const PRODUCTION = 'production';
+const DEFAULT_HOME_TIME_ZONE = 'America/New_York';
+// A region and a place, as in America/Indiana/Indianapolis, whose zone knows
+// when the home's clocks change. Temporal also takes EST, -05:00, and a date
+// and time with a zone in brackets, and none of them has this shape.
+const REGION_AND_PLACE = /^[\w+-]+(?:\/[\w+-]+)+$/;
+// Etc/GMT+5 has the shape, but names no place, and its clocks never change.
+const FIXED_OFFSET_REGION = /^etc\//i;
+const EPOCH = Temporal.Instant.fromEpochMilliseconds(0);
+const INVALID_HOME_TZ = `Set HOME_TZ to the home's time zone by region and place, such as ${DEFAULT_HOME_TIME_ZONE}`;
 const ENTRY_SEPARATOR = ',';
 // A pair splits at its last "=": a login may contain one, a short name can't.
 const PAIR_SEPARATOR = '=';
@@ -46,6 +55,11 @@ const environmentSchema = z.object({
   DATA_DIR: z.string().min(1).default(DEFAULT_DATA_DIR),
   GIT_SHA: z.string().min(1).default(DEFAULT_VERSION),
   NODE_ENV: z.enum([DEVELOPMENT, PRODUCTION]).default(PRODUCTION),
+  HOME_TZ: z
+    .string()
+    .trim()
+    .refine(namesRegionAndPlace, INVALID_HOME_TZ)
+    .default(DEFAULT_HOME_TIME_ZONE),
   ALLOWED_USERS: z
     .string({ error: MISSING_ALLOWED_USERS })
     .trim()
@@ -79,6 +93,7 @@ const configSchema = environmentSchema.transform((env, ctx) => {
     dataDir: env.DATA_DIR,
     allowedUsers: env.ALLOWED_USERS,
     devUser: devUser.value,
+    homeTimeZone: env.HOME_TZ,
     version: env.GIT_SHA,
   };
 });
@@ -100,6 +115,21 @@ export function parseConfig(
     return { ok: false, error: z.prettifyError(result.error) };
   }
   return { ok: true, value: result.data };
+}
+
+/** Whether a name is a time zone's, by its region and place. */
+function namesRegionAndPlace(name: string): boolean {
+  if (!REGION_AND_PLACE.test(name) || FIXED_OFFSET_REGION.test(name)) {
+    return false;
+  }
+  // Only trying a name tells whether Temporal takes it. Any instant will do,
+  // so the epoch does, with no read of the clock (TS-8).
+  try {
+    EPOCH.toZonedDateTimeISO(name);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function parseAllowedUsers(value: string): Parsed<AllowedUsers> {

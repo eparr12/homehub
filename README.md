@@ -83,7 +83,7 @@ GitHub Actions runs .github/workflows/ci.yml on every pull request and every pus
 
 - **check**: `npm ci`, `npm run check`, which prints a coverage table when CI is set, and `npm audit --audit-level=high`.
 - **e2e**: `npm ci`, Chromium and WebKit with the system packages they need, and `npm run e2e`.
-- **image**: `docker build --check`, the image build with the commit as GIT_SHA, and a smoke test that starts the image through compose.yaml, as the host runs it. The test first checks that the server refuses to start with a backups folder it can't write to. Then, with a writable one, it checks that the server runs as node, that /api/health reports ok and the commit, that /api/me answers a test login and / the app, that /api/health refuses another site's name with a 421, and that it stops with exit code 0. On a push to main, the job then pushes the image to GHCR as `sha-` and the commit's first 7 characters, and as `main` if main still names that commit.
+- **image**: `docker build --check`, the image build with the commit as GIT_SHA, and a smoke test that starts the image through compose.yaml, as the host runs it. The test first checks that the server refuses to start with a backups folder it can't write to. Then, with a writable one, it checks that the server runs as node, that /api/health reports ok and the commit, that /api/me answers a test login and / the app, that /api/themes/current shows a theme that can next change at midnight in New York, that /api/health refuses another site's name with a 421, and that it stops with exit code 0. On a push to main, the job then pushes the image to GHCR as `sha-` and the commit's first 7 characters, and as `main` if main still names that commit.
 
 When e2e fails, the run's Summary page lists the Playwright report under Artifacts as playwright-report, kept for 14 days. Anyone signed in to GitHub can download it, so tests use only made-up data. To open it, download it into a folder named for the run, because gh won't overwrite an existing file, such as a local report's index.html:
 
@@ -132,6 +132,7 @@ The server reads its settings from environment variables. `npm run dev` and `npm
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `ALLOWED_USERS` | None; the server won't start without it | The Tailscale logins that may use HomeHub, each with a short name that logs and the app show instead of the email address. Write comma-separated `login=shortname` pairs, such as `alex@example.com=alex,sam@example.com=sam`. Logins match in any letter case, and a short name is lowercase letters, digits and hyphens. |
+| `HOME_TZ` | `America/New_York` | The home's time zone, whose dates the themes follow. Name it by region and place, such as `America/Chicago`: the server won't start with an abbreviation or an offset, such as EST or -05:00. |
 | `NODE_ENV` | `production` | `development` or `production`. Only development allows `DEV_USER`. |
 | `DEV_USER` | None | One of the logins in `ALLOWED_USERS`. In development, where no Tailscale Serve adds identity headers, a request without the Tailscale-User-Login header counts as this user. |
 | `GIT_SHA` | `dev` | The version that /api/health reports. The image sets it to the commit it was built from. |

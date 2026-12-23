@@ -316,13 +316,28 @@ One rule wins among the current season and the holidays that can show: the highe
 
 theme_rules has a row for each rule, with the columns key, name, kind, yearly_date, lead_days, trail_days, priority, enabled, artwork and quotes. yearly_date is the engine's YearlyDate as JSON, such as `{"type":"fixed","month":10,"day":31}`, artwork is a JSON object with a type, emoji for now, and quotes is a JSON list, each quote a text and its author. A rule that's off keeps its row and never reaches the engine: Easter is seeded off, and turning it on takes an UPDATE in a later migration. A season's lead_days and trail_days are NULL, and a holiday always has both, if only 0.
 
-The database refuses only what can never be right, each with a named CHECK, so that SQLite's error names the rule a write broke (DATA-12): a kind other than season or holiday, text that isn't JSON in yearly_date, artwork or quotes, lead or trail days below 0, either of them on a season or missing from a holiday, and an enabled flag other than 0 or 1. Every column is required but lead_days and trail_days, and none has a default. The JSON's shapes and whatever may grow are left to the schema that reads a row: the types of date and their numbers, the most lead and trail days, the kinds of artwork, a quote's fields and lengths, and the key's pattern. No CHECK limits the priority, since it only orders the rules.
+The database refuses only what can never be right, each with a named CHECK, so that SQLite's error names the rule a write broke (DATA-12): a kind other than season or holiday, text that isn't JSON in yearly_date, artwork or quotes, lead or trail days below 0, either of them on a season or missing from a holiday, and an enabled flag other than 0 or 1. Every column is required but lead_days and trail_days, and none has a default. The JSON's shapes and whatever may grow are left to the schema that reads a row, in src/server/features/themes/rules.ts:
+
+- key: 1 to 32 lowercase letters, digits and hyphens.
+- name: 1 to 40 characters.
+- yearly_date: `fixed`, with a month from 1 to 12 and a day that the month has, Feb 29 included; `nthWeekday`, with a month, a weekday from 1 for Monday to 7 for Sunday, and n from 1 to 4; or `easter`, with no numbers.
+- A holiday's lead_days and trail_days: 0 to 365 each.
+- artwork: the type `emoji`, with an emoji of 1 to 16 characters.
+- quotes: at most 20, each with a text of 1 to 280 characters and an author of 1 to 80.
+
+Every number is a whole number, never text. The priority may be any whole number, since it only orders the rules. The schema drops a field it doesn't know, in the row and in the JSON.
 
 How it runs:
 
 - The engine, resolveTheme in src/server/features/themes/engine.ts, is a pure function of an instant, the rules and a time zone (ADR-0010). It turns the clock's instant into a local date in HOME_TZ (America/New_York) with Temporal, then finds each rule's day in last year, this year and next year, so windows that cross New Year's work.
 - It answers the rule whose theme shows, the next three holidays with their dates, today's included, and nextChangeAt, the start of the next local day. A holiday is listed whether or not its theme shows.
-- GET /api/themes/current returns the active theme (key, name, artwork and quotes), the next few holidays with their dates, and nextChangeAt, the next local midnight when the answer can change. Clients cache it in Dexie, switch at nextChangeAt, and keep the last theme while offline.
+- GET /api/themes/current answers any allowed user with three fields:
+  - theme, the one that shows: its key, name, artwork (a type and an emoji) and quotes (each a text and an author), or null when no rule shows, which takes a table with no season on;
+  - upcoming, the next three holidays, the soonest first, each with the same four fields and its date, such as `2026-12-25`;
+  - nextChangeAt, when the answer can next change: the start of the next local day, as a UTC instant with exactly three fraction digits, such as `2026-12-24T05:00:00.000Z`.
+- Clients cache the answer in Dexie, switch at nextChangeAt, and keep the last theme while offline.
+- The server reads and checks the rules that are on for every request, not as it starts. A rule that the schema refuses makes this route alone answer 500, with the rule's key in the log and not in the answer: the grocery list keeps working, and devices keep their last theme. Refusing to start would take the list down for a theme, and skipping the rule would hide it. A rule that's off is never read. After a rollback, the older image answers 500 here if it meets a newer migration's rule that it can't read, until the newer image is back.
+- HOME_TZ names the home's time zone by region and place, such as America/Indiana/Indianapolis, and is America/New_York when it isn't set. The server refuses to start with any other value (SRV-9), such as a zone that Temporal doesn't know, or EST, -05:00 or Etc/GMT+5, which Temporal takes as zones whose clocks never change.
 - The web app applies a theme by setting data-theme on the html element; each theme is one block of CSS custom properties in src/web/styles/themes.css: surface, surface-raised, text, text-muted, accent and border, written as #rrggbb. That file is the only one that names a color. index.css maps the tokens to Tailwind utilities and removes Tailwind's own palette, and a test fails on a color anywhere else in src/web or vite.config.ts, or on a text and background pair below WEB-6's contrast. Until step 3.3 designs the palettes, one calm default theme fills every token.
 - Themes are never calculated in UTC. The container runs on UTC, and a UTC calculation would end Halloween at 8 PM on Halloween night. Node 26 ships full time zone data, so the slim image needs nothing extra.
 

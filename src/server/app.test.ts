@@ -8,6 +8,7 @@ import {
   captureLogs,
   createTestApp,
   openMigratedDatabase,
+  TEST_HOME_TIME_ZONE,
   TEST_INSTANT,
   TEST_VERSION,
 } from './test-support.ts';
@@ -23,6 +24,7 @@ describe('GET /api/health', () => {
       db: await openMigratedDatabase(),
       log: captureLogs().log,
       clock: () => TEST_INSTANT,
+      homeTimeZone: TEST_HOME_TIME_ZONE,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       notifier: createChangeNotifier(),
@@ -44,6 +46,7 @@ describe('GET /api/health', () => {
       db,
       log: captureLogs().log,
       clock: () => TEST_INSTANT,
+      homeTimeZone: TEST_HOME_TIME_ZONE,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       notifier: createChangeNotifier(),
@@ -69,6 +72,7 @@ describe('GET /api/health', () => {
       db,
       log,
       clock: () => TEST_INSTANT,
+      homeTimeZone: TEST_HOME_TIME_ZONE,
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       notifier: createChangeNotifier(),
@@ -144,6 +148,7 @@ describe('route registration', () => {
     expect(answers).toContain('POST /api/grocery/sync/push 401');
     expect(answers).toContain('GET /api/grocery/sync/pull 401');
     expect(answers).toContain('GET /api/events 401');
+    expect(answers).toContain('GET /api/themes/current 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );
