@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 import { OfflineBadge } from '../components/OfflineBadge.tsx';
+import {
+  WallGroceries,
+  WallGroceryTile,
+} from '../features/grocery/WallGroceries.tsx';
 import { StatusTile } from '../features/status/StatusTile.tsx';
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
@@ -29,7 +33,8 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
     id: 'groceries',
     title: 'Groceries',
     placement: 'col-span-2',
-    Content: GroceriesPlaceholder,
+    Content: WallGroceryTile,
+    FullContent: WallGroceries,
     isExpandable: true,
   },
   {
@@ -65,10 +70,6 @@ function PhotosPlaceholder() {
 
 function CountdownPlaceholder() {
   return <Placeholder>The next holidays will count down here.</Placeholder>;
-}
-
-function GroceriesPlaceholder() {
-  return <Placeholder>The grocery list will appear here.</Placeholder>;
 }
 
 function Placeholder({ children }: { readonly children: ReactNode }) {

@@ -46,6 +46,7 @@ The first release covers the wall display, grocery list, photos and holiday them
 ### Wall display
 
 - Landscape bento grid that shows every module at once; tapping a card opens it full screen.
+- The Groceries card shows where the sync stands, or why it has stopped and that Try again is in the open card, then the first nine needed items in the list's order, each with its quantity above 1 and no notes, and how many more are needed. Until the wall's first sync has gone through, it says in the items' place that the list appears once the device has synced, since it holds nothing of the list before then. It only shows: a tap anywhere on a card opens it, so every change is made in the open card. That holds the whole grocery view, which asks a new wall for its name and offers wall, then puts the add form on one line at the top, because a touch keyboard covers the bottom of the screen, and the list under it in three columns, which scroll inside the card: the page never scrolls (WEB-10). An open card stays open until Close is tapped.
 - Sleeps from 12 AM to 6 AM: a black screen in the app that wakes on touch, and the display turned off by the OS.
 - Room for future tiles: weather, chores and a security camera.
 
@@ -53,7 +54,7 @@ The first release covers the wall display, grocery list, photos and holiday them
 
 - Each item has a name, a category (aisle) from a fixed list, a quantity and notes. Its store arrives in Phase 4, with shopping by store.
 - A persistent catalog of the staples we buy, ranked by how often we buy them.
-- The wall is mostly for adding: a quick-add grid of top staples by category, one tap each. The name, the category, the quantity and the notes can be changed, and the item removed, on both screens.
+- The wall is mostly for adding: a quick-add grid of top staples by category, one tap each. The name, the category, the quantity and the notes can be changed, and the item removed, on both screens. On the wall a half-typed item survives an edit: the item's edit sheet takes the place of the add form and the list, which stay in the page, hidden, and show again as they were when the sheet closes.
 - The phone is mostly for checking off in the store: "Start shopping at [store]" filters to that store and groups items by aisle.
 - Works with no signal and syncs automatically when service returns.
 - A Shopping Mode banner on the wall while someone is at the store, so the person at home calls with urgent items instead of adding them.
@@ -352,7 +353,7 @@ Deploying:
 2. GitHub Actions builds the image and starts it through compose.yaml as the host runs it: first with a backups folder it can't write to, which the server must refuse, then with a writable one, whose answers it checks, and last it stops the server while it holds an event stream, which must end cleanly. Only then does it push ghcr.io/<you>/homehub, with two tags: sha- and the commit's first 7 characters, and main, unless main has already moved on to a newer commit. The package is public, so the host pulls without credentials.
 3. Every 5 minutes, a scheduled task runs update.ps1 in the deploy folder: `docker compose pull`, then `docker compose up --detach --wait`, then `docker image prune --force`. Compose replaces the container only when the image or .env changed. The script stops at the first command that fails, and writes a line to update.log only for a new container, with its version, or for a failure. deploy/README.md sets it up.
 4. On start, the server applies any pending migrations, backing up the database first, and reports the new commit at /api/health.
-5. Open pages pick up the new build. Each asks for a new service worker every hour and whenever it becomes visible. The wall reloads into it at once; a phone shows a "new version" prompt and keeps the old version running until Reload is tapped. A page whose layout crashed reloads at once too, since it has nothing to keep.
+5. Open pages pick up the new build. Each asks for a new service worker every hour and whenever it becomes visible. The wall reloads into it at once, unless someone has typed there in the last minute: a reload would lose a half-typed item, so it waits until a minute after the last keystroke, or the last check-off or category pick, which fire the same input event. A phone shows a "new version" prompt and keeps the old version running until Reload is tapped. A page whose layout crashed reloads at once too, since it has nothing to keep.
 
 To roll back, set HOMEHUB_TAG to an older sha- tag in .env, and the task's next run starts that image. Migrations only add tables and columns (DATA-11), so the previous image still runs: it finds a schema newer than its own migrations, logs a warning and starts without migrating. There's no self-hosted CI runner: the repo is public, and a fork's pull request could run code on it.
 
@@ -414,7 +415,7 @@ Tests target the riskiest parts first: sync correctness, time logic and the offl
 | Shared | Vitest | Each intent's normal case and edge cases; the reducer gives the same answer on client and server |
 | Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; the Host check, identity and same-origin rules; theme dates in America/New_York |
 | Client | Vitest, fake-indexeddb, Testing Library, a stand-in for the server's sync | A change and its outbox entry save together; rebase after a pull; rejected mutations leave the outbox; loading, empty, offline and error states |
-| End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | Check items off offline, reconnect and see it on the wall; add on the wall while the server is down; each theme renders and passes axe; the app installs and loads offline; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed |
+| End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | Check items off offline, reconnect and see it on the wall; add on the wall while the server is down; each theme renders and passes axe; the app installs and loads offline; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed; on the wall, an item added from the open card lists under its category and on the card once the card is closed, the open card never scrolls or spills at 1920 by 1080, on its list or an edit sheet, with the add form's controls on one line and 64 px targets, and a long list scrolls in three columns inside it, under the add form |
 
 The end-to-end tests run against the production build, served by the real server in production mode, on a port of its own and with a new data folder for each run. Playwright sends the Tailscale-User-Login header itself, so the real identity check runs, and any test whose pages log an error, throw one or break the Content Security Policy fails, unless it causes that problem on purpose.
 
@@ -463,7 +464,7 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 ### Phase 2: Grocery list with offline sync (in daily use by mid-December)
 
 - [x] Shared intents and reducer, push and pull endpoints, Dexie outbox, rebase, SSE nudge
-- [ ] Phone and wall grocery screens
+- [x] Phone and wall grocery screens
 - [ ] Proof: a real shopping trip with no signal syncs afterwards
 
 ### Phase 3: Holiday countdown and themes (Christmas theme live before Christmas)

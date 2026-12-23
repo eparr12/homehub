@@ -32,7 +32,7 @@ interface AddItemFormProps {
  * keeps the category, since the next item is often from the same aisle; after
  * one that didn't, everything typed stays. On the phone it's a sheet that a
  * tap opens, so the name takes focus as it mounts; on the wall it's there
- * from the start, and takes none.
+ * from the start, its five controls on one row, and takes none.
  */
 export function AddItemForm({ run }: AddItemFormProps) {
   const actions = useGroceryActions();
@@ -91,9 +91,9 @@ export function AddItemForm({ run }: AddItemFormProps) {
         // view's alert.
         void add();
       }}
-      className="flex flex-col gap-4"
+      className={styles.addForm}
     >
-      <Heading id={headingId} className={styles.heading}>
+      <Heading id={headingId} className={`${styles.heading} ${styles.ownRow}`}>
         Add an item
       </Heading>
       <NameField
@@ -120,12 +120,15 @@ export function AddItemForm({ run }: AddItemFormProps) {
           className={`${FIELD} ${styles.target}`}
         />
       </div>
-      <button type="submit" className={`${BUTTON} ${styles.target}`}>
+      <button
+        type="submit"
+        className={`${BUTTON} ${styles.target} ${styles.besideFields}`}
+      >
         Add
       </button>
       {/* In the page from the start, as the view's alert is, because a screen
           reader reads out what fills a live region that's already there. */}
-      <p role="status" className="wrap-break-word">
+      <p role="status" className={`wrap-break-word ${styles.ownRow}`}>
         {added === undefined ? '' : `Added ${added}.`}
       </p>
     </form>

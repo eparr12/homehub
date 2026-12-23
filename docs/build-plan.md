@@ -671,26 +671,14 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 
 **Why:** this is the first version you'll both use every day.
 
-**Prompt (plan mode):**
+**Built:** in six parts, one pull request each, with ADR-0009 recording the two intents that change an item's name and its category:
 
-```text
-Build the grocery UI per the Grocery list requirements in
-docs/project-overview.md and WEB-1 to WEB-11:
-- phone: items grouped by category, tap to check off (checked items move
-  to the bottom), and a sheet to add or edit the name, category,
-  quantity and notes; rejected changes appear with their reason and
-  dismiss
-- wall: a grocery tile with the needed items and a simple add form (the
-  quick-add grid comes in Phase 4)
-- a quiet "synced 2 min ago" or "offline" indicator on both, with how
-  many changes wait to go out and since when
-- when the sync has stopped, why, with a Try again button
-- the device's name, asked for once on first use, before its first
-  change, with a suggestion such as alex-phone
-- a category this version doesn't know listed under Other
-- reads only through the data/ hooks, writes only through the actions
-- component tests for the loading, empty, offline and error states
-```
+1. **The words and the orders (#39):** categories.ts, list-view.ts and describe.ts, pure functions of what data/'s hooks return and the time: the categories' labels, with Other for a category this version doesn't know; the needed items under their categories in the list's order, and the bought ones, the latest first; and the screens' sentences, from the sync line to each refused change. Four hooks in data/ hand a screen the actions, Try again, an item's name as the server last sent it and the time, so no component needs useAppData.
+2. **The list on the phone (#40):** GroceryView at /, which asks a new device for its name, offering alex-phone, then shows the sync line, the view's alert and the list, where a tap on a row checks the item off or puts it back.
+3. **The phone's add sheet (#44):** "Add an item" opens the form that adds an item in the list's place, with the name, the category, a stepper for the quantity and the notes, each limited as the shared schemas limit it, and a second tap or a held Enter adds the item once.
+4. **Edit, refused changes and a stopped sync (#45):** Edit beside a row opens the item's edit sheet, which sends only what changed, or removes the item; the changes the server refused show with Dismiss; and while the sync has stopped, an alert says why, with the request's ID and Try again.
+5. **The name and the category (#47):** RenameItem and SetCategory, the edit sheet's name field and category select, shared with the add form, and the view's alert when another device removes the item of an open sheet.
+6. **The wall (#48):** the Groceries card's tile, which only shows where the sync stands and the first nine needed items in the list's order, and the open card, which holds the whole view: the add form on one line above the list, in three columns that scroll inside the card while the page never does. A half-typed item survives an edit, and the wall takes a new version only once nobody has typed there for a minute.
 
 **Check:** touch targets meet WEB-7, no component calls fetch, and every state is handled (WEB-9).
 

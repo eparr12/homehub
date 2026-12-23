@@ -6,7 +6,7 @@ export type GroceryLayout = 'phone' | 'wall';
 /** Hands the screen that GroceryView is drawn for to what it holds. */
 export const GroceryLayoutContext = createContext<GroceryLayout | null>(null);
 
-/** What differs between the screens: a section's heading level, and the classes that size the view. */
+/** What differs between the screens: a section's heading level, and the classes that size and lay out the view. */
 export interface LayoutStyles {
   /**
    * A section's heading, a level below the screen's title: the h1 of the
@@ -27,10 +27,31 @@ export interface LayoutStyles {
   readonly row: string;
   /** A row's checkbox. */
   readonly checkbox: string;
+  /** The view's root, a column of where the sync stands, the alert and what the device shows. */
+  readonly view: string;
+  /** A block between the view's root and the list's frame. */
+  readonly fill: string;
+  /** The add form. */
+  readonly addForm: string;
+  /** What gives a part of the add form a line of its own beside a row of fields: its heading and its status. */
+  readonly ownRow: string;
+  /** What lines Add up with the fields beside it, under their labels. */
+  readonly besideFields: string;
+  /** What holds the list's sections. */
+  readonly sections: string;
+  /** The edit sheet. */
+  readonly sheet: string;
 }
 
-// The wall's are a first guess, which its view's tests draw with: build-plan
-// step 2.6's part 5 draws the wall.
+// The phone's page scrolls, and its view is one column. The wall's page never
+// scrolls (WEB-10): its view fills the open card, every block from the root
+// down to the list's frame a column that takes what's left of its parent's
+// height, and can take less than its content (min-h-0), so that the frame
+// scrolls by itself. The add form is a row of five under its heading, so that
+// the list starts in the screen's upper half, above a touch keyboard, and the
+// list is three columns that no section breaks across. The columns have no
+// height of their own: columns in a box with a height overflow sideways
+// (CLAUDE.md).
 const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
   phone: {
     sectionHeading: 'h2',
@@ -41,6 +62,13 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     squareTarget: 'size-12',
     row: 'gap-3 py-2',
     checkbox: 'size-6',
+    view: 'flex flex-col',
+    fill: '',
+    addForm: 'flex flex-col gap-4',
+    ownRow: '',
+    besideFields: '',
+    sections: 'flex flex-col gap-6',
+    sheet: '',
   },
   wall: {
     sectionHeading: 'h3',
@@ -51,6 +79,17 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     squareTarget: 'size-16',
     row: 'gap-4 py-3',
     checkbox: 'size-10',
+    view: 'flex min-h-0 flex-1 flex-col',
+    fill: 'flex min-h-0 flex-1 flex-col',
+    // Name, Category, the stepper, Notes and Add. Each starts at the row's
+    // top, so that the name's question under its field moves none of them.
+    addForm:
+      'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_minmax(0,2fr)_auto] items-start gap-x-6 gap-y-4',
+    ownRow: 'col-span-full',
+    // Below a label's line and the gap under it, as the fields are.
+    besideFields: 'mt-[calc(1lh+0.25rem)]',
+    sections: 'columns-3 gap-x-12 space-y-6 *:break-inside-avoid',
+    sheet: 'max-w-3xl',
   },
 };
 

@@ -71,10 +71,11 @@ interface SyncLineProps {
 
 /**
  * When the sync last went through, offline or not, and how many changes wait
- * to go out and since when. Empty until the status is read. Not a live
+ * to go out and since when, from the status it's given, which the view and
+ * the wall's tile each read. Empty until the status is read. Not a live
  * region, which would read the line out again each time its age moved on.
  */
-function SyncLine({ status }: SyncLineProps) {
+export function SyncLine({ status }: SyncLineProps) {
   const isOffline = useIsOffline();
   const nowMs = useNow(STATUS_REFRESH_MS);
   const { quiet } = useLayoutStyles();

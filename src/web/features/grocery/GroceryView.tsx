@@ -96,19 +96,20 @@ function GroceryContent() {
     );
   }
   return (
-    <div className={`flex flex-col ${styles.text}`}>
+    <div className={`${styles.view} ${styles.text}`}>
       {/* Above the name form too: a login that isn't allowed stops a new
           device's first sync, before it has a short name. */}
       <SyncStatus />
       <RejectedChanges run={runner.run} />
-      {/* Pinned to the top of the screen, so that it shows wherever the list
-          was tapped. It stays pinned only inside its parent, so it's a child
-          of the whole view, not of a block with the line. */}
+      {/* Pinned to the top of the phone's screen, so that it shows wherever
+          the list was tapped. It stays pinned only inside its parent, so it's
+          a child of the whole view, not of a block with the line. On the wall
+          only the list's frame scrolls, under it. */}
       <p role="alert" className="sticky top-0 z-10 bg-surface font-semibold">
         {runner.problem}
       </p>
       {/* A margin, not the column's gap, so that an empty alert adds no space. */}
-      <div className="mt-4">
+      <div className={`mt-4 ${styles.fill}`}>
         <DeviceContent items={items} device={device} run={runner.run} />
       </div>
     </div>
@@ -152,11 +153,13 @@ interface ListAndSheetsProps {
 /**
  * The list, or a sheet in its place: the phone's add form, or an item's edit
  * sheet. A sheet takes the list's place, rather than a layer over it, because
- * on the wall the view will sit in a card's dialog, which a second layer
- * would trap focus inside twice. The edited item is found in the live list
- * at every render, so the sheet closes by itself once a removal of it
- * arrives, and the focus goes where a removal puts it. When another device
- * removed it, the view's alert says it's no longer on the list.
+ * on the wall the view sits in a card's dialog, which a second layer would
+ * trap focus inside twice. On the wall the list's view stays mounted under an
+ * edit sheet, hidden, so that its add form keeps a half-typed item. The
+ * edited item is found in the live list at every render, so the sheet closes
+ * by itself once a removal of it arrives, and the focus goes where a removal
+ * puts it. When another device removed it, the view's alert says it's no
+ * longer on the list.
  */
 function ListAndSheets({ items, run }: ListAndSheetsProps) {
   const layout = useGroceryLayout();
@@ -166,8 +169,8 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
       ? items.find((item) => item.id === shown.itemId)
       : undefined;
   useSayWhenGone(lostItemId(shown, edited), run);
-  if (edited !== undefined) {
-    return (
+  const sheet =
+    edited === undefined ? undefined : (
       <EditItemPanel
         key={edited.id}
         item={edited}
@@ -182,7 +185,26 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
         }}
       />
     );
+  const listView = (
+    <ListView
+      items={items}
+      run={run}
+      focus={shown.view === 'list' ? shown.focus : focusAfterRemoval(layout)}
+      onShow={setShown}
+      isHidden={sheet !== undefined}
+    />
+  );
+  // The list's view always second, so that React keeps it, and what its form
+  // holds, as the sheet comes and goes before it.
+  if (layout === 'wall') {
+    return (
+      <>
+        {sheet}
+        {listView}
+      </>
+    );
   }
+  if (sheet !== undefined) return sheet;
   if (shown.view === 'add-sheet') {
     return (
       <AddSheet
@@ -193,14 +215,7 @@ function ListAndSheets({ items, run }: ListAndSheetsProps) {
       />
     );
   }
-  return (
-    <ListView
-      items={items}
-      run={run}
-      focus={shown.view === 'list' ? shown.focus : focusAfterRemoval(layout)}
-      onShow={setShown}
-    />
-  );
+  return listView;
 }
 
 /**
@@ -255,10 +270,16 @@ interface ListViewProps {
   readonly focus: ListFocus;
   /** Shows a sheet in the list's place. */
   readonly onShow: (shown: Shown) => void;
+  /** Whether an edit sheet is open in its place, under which the wall's stays mounted, hidden. */
+  readonly isHidden: boolean;
 }
 
-/** The list, under "Add an item" on the phone, and under the add form on the wall. */
-function ListView({ items, run, focus, onShow }: ListViewProps) {
+/**
+ * The list, under "Add an item" on the phone, and on the wall under the add
+ * form, in a frame that takes the rest of the open card's height and scrolls
+ * by itself.
+ */
+function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
   const layout = useGroceryLayout();
   const actions = useGroceryActions();
   const styles = useLayoutStyles();
@@ -278,9 +299,9 @@ function ListView({ items, run, focus, onShow }: ListViewProps) {
   );
   if (layout === 'wall') {
     return (
-      <div className="flex flex-col gap-6">
+      <div hidden={isHidden} className="flex min-h-0 flex-1 flex-col gap-6">
         <AddItemForm run={run} />
-        {list}
+        <div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
       </div>
     );
   }

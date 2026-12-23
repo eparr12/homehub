@@ -90,9 +90,11 @@ export default defineConfig({
     // One app chunk on purpose: HomeHub loads once and stays open, the wall
     // for weeks, so splitting the code would add requests and save nothing.
     // The PWA plugin loads workbox-window as a second chunk of 6 kB. Motion,
-    // Zod and Dexie take the app past Vite's 500 kB default (676 kB, 214 kB
-    // gzipped); this limit still warns about an unexpected jump.
-    chunkSizeWarningLimit: 700,
+    // Zod and Dexie take the app past Vite's 500 kB default (698 kB, 221 kB
+    // gzipped, once the wall showed the grocery list). This limit sits far
+    // enough above that for the next small change to pass, and still warns
+    // about an unexpected jump.
+    chunkSizeWarningLimit: 750,
   },
   server: {
     proxy: Object.fromEntries(

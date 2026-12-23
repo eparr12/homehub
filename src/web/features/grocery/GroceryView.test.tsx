@@ -2483,4 +2483,36 @@ describe('GroceryView editing an item', () => {
       rows: [],
     });
   });
+
+  it("keeps a half-typed item in the wall's add form, which doesn't show while an item's sheet is open, and gives that row's Edit the focus after Cancel", async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="wall" />, app);
+    const typed = await screen.findByRole('form', { name: ADD_AN_ITEM });
+    typeName(typed, 'Oat mi');
+    fireEvent.change(within(typed).getByRole('textbox', { name: 'Notes' }), {
+      target: { value: 'The barista one' },
+    });
+    const sheet = await openTheEditSheet('Yogurt');
+    const formUnderTheSheet = screen.queryByRole('form');
+
+    tapOnTheSheet(sheet, CANCEL);
+
+    const editYogurt = await screen.findByRole('button', {
+      name: 'Edit Yogurt',
+    });
+    const form = screen.getByRole('form', { name: ADD_AN_ITEM });
+    expect({
+      formUnderTheSheet,
+      name: nameOf(form).value,
+      notes: within(form).getByRole<HTMLInputElement>('textbox', {
+        name: 'Notes',
+      }).value,
+      isEditFocused: document.activeElement === editYogurt,
+    }).toEqual({
+      formUnderTheSheet: null,
+      name: 'Oat mi',
+      notes: 'The barista one',
+      isEditFocused: true,
+    });
+  });
 });
