@@ -22,7 +22,8 @@ const TIMES = '×';
 /**
  * What the wall's Groceries card shows: where the sync stands, then the first
  * TILE_ITEMS needed items in the list's order, without their notes, and how
- * many more are needed. It only shows: a tap anywhere on the card opens it,
+ * many more are needed, or until the device's first sync that the list
+ * appears once it has. It only shows: a tap anywhere on the card opens it,
  * so a control here would open the card too, and every change is made in
  * the open card.
  */
@@ -45,13 +46,32 @@ function TileContent() {
   return (
     <div className="flex flex-col gap-3 text-2xl">
       <TileStatus status={status} />
-      {items === undefined ? (
-        <p role="status">Loading the list…</p>
-      ) : (
-        <TileItems items={items} />
-      )}
+      <TileList status={status} items={items} />
     </div>
   );
+}
+
+interface TileListProps {
+  /** Where the sync stands, or undefined until it's first read. */
+  readonly status: SyncStanding | undefined;
+  /** The list, or undefined until it's first read. */
+  readonly items: readonly LocalItem[] | undefined;
+}
+
+/**
+ * That the list is loading, until it and where the sync stands are read; then
+ * that the list appears once the device has synced, until its first sync
+ * has gone through, since a device holds nothing of the list before then and
+ * "Nothing to buy." would be a guess; then the items.
+ */
+function TileList({ status, items }: TileListProps) {
+  if (status === undefined || items === undefined) {
+    return <p role="status">Loading the list…</p>;
+  }
+  if (status.lastSyncedAt === undefined) {
+    return <p>The list appears once this device has synced.</p>;
+  }
+  return <TileItems items={items} />;
 }
 
 interface TileStatusProps {

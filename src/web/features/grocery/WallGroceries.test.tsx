@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import { createTestAppData } from '../../data/test-app-data.ts';
 import { testId } from '../../data/test-support.ts';
 import {
   ADD_APPLES,
@@ -10,6 +11,7 @@ import {
   ADD_YOGURT,
   createSyncedTestApp,
   renderInApp,
+  SAM,
   WALL_DEVICE,
 } from './test-support.tsx';
 import {
@@ -20,7 +22,10 @@ import {
 
 const LOADING = 'Loading the list…';
 const NOTHING_TO_BUY = 'Nothing to buy.';
+// What the tile says in the items' place until the device's first sync.
+const LIST_APPEARS = 'The list appears once this device has synced.';
 const SYNCED_JUST_NOW = 'Synced just now.';
+const NOT_SYNCED_YET = 'Not synced yet.';
 // A 400 to the pull, with the ID that finds its line in the server's log.
 const REFUSED_WITH_AN_ID = {
   kind: 'refused',
@@ -92,6 +97,43 @@ describe('WallGroceryTile', () => {
       status: screen.queryByRole('status'),
       list: screen.queryByRole('list'),
     }).toEqual({ loading: LOADING, status: null, list: null });
+  });
+
+  // Until its first sync a device holds nothing of the list, so it can't say
+  // that nothing is needed: a wall whose login is refused, or that can't reach
+  // the server, never gets one.
+  it('says that the list appears once this device has synced, in the place of the items, on a device that never has', async () => {
+    const app = createTestAppData();
+    renderInApp(<WallGroceryTile />, app);
+
+    const sentence = await screen.findByText(LIST_APPEARS);
+
+    expect({
+      isUnderTheLine: comesBefore(screen.getByText(NOT_SYNCED_YET), sentence),
+      nothingToBuy: screen.queryByText(NOTHING_TO_BUY),
+      list: screen.queryByRole('list'),
+      loading: screen.queryByRole('status'),
+    }).toEqual({
+      isUnderTheLine: true,
+      nothingToBuy: null,
+      list: null,
+      loading: null,
+    });
+  });
+
+  // As a new wall does before its card is opened, which asks for its name.
+  it('names what the first sync brought on a device that has no name yet', async () => {
+    const app = createTestAppData();
+    app.server.pushAs(SAM, [ADD_APPLES]);
+    await app.syncOnce();
+    renderInApp(<WallGroceryTile />, app);
+
+    await screen.findByRole('list');
+
+    expect({
+      items: readItems(),
+      sentence: screen.queryByText(LIST_APPEARS),
+    }).toEqual({ items: ['Apples × 6'], sentence: null });
   });
 
   it("names what's needed in the list's order, with a quantity above 1 and no notes, under the sync line", async () => {

@@ -151,9 +151,9 @@ function useUpdateChecks(
 
 /**
  * Whether someone is typing in the page: from an input event anywhere in the
- * document, which each keystroke in a field fires and which bubbles up to it,
- * until TYPING_QUIET_MS after the last one. The listener and the wait go at
- * unmount.
+ * document, which each keystroke in a field fires, as a check-off and a
+ * category pick do too, and which bubbles up to it, until TYPING_QUIET_MS
+ * after the last one. The listener and the wait go at unmount.
  */
 function useIsTyping(document: BrowserPage['document']): boolean {
   const [isTyping, setIsTyping] = useState(false);

@@ -40,6 +40,10 @@ const HEALTHY: HealthResponse = {
 };
 const WALL_CARDS = ['Photos', 'Countdown', 'Groceries', 'Status'];
 const SW_URL = '/sw.js';
+// What the Groceries tile says in the items' place on a device that has never
+// synced, as every device here is.
+const TILE_BEFORE_THE_FIRST_SYNC =
+  'The list appears once this device has synced.';
 
 /** What the fake useRegisterSW below keeps, so a test can act as the plugin. */
 interface FakeRegisterSW {
@@ -297,13 +301,13 @@ describe('/wall', () => {
     expect(within(card).queryByText('Server and database OK')).not.toBeNull();
   });
 
-  // The device has never synced, so its list is empty, and the open card asks
-  // for its name first.
+  // The device has never synced, so the tile says that the list appears once
+  // it has, and the open card asks for its name first.
   it('shows the grocery tile on the Groceries card, and the whole view once the card is opened, which offers wall', async () => {
     await renderRoute('/wall');
     const card = screen.getByRole('region', { name: 'Groceries' });
     await settleUntil(
-      () => within(card).queryByText('Nothing to buy.') !== null,
+      () => within(card).queryByText(TILE_BEFORE_THE_FIRST_SYNC) !== null,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
@@ -314,7 +318,7 @@ describe('/wall', () => {
       offered: within(dialog).getByRole<HTMLInputElement>('textbox', {
         name: 'Device name',
       }).value,
-      tileInTheDialog: within(dialog).queryByText('Nothing to buy.'),
+      tileInTheDialog: within(dialog).queryByText(TILE_BEFORE_THE_FIRST_SYNC),
       formOnTheCard: within(card).queryByRole('form'),
     }).toEqual({
       offered: 'wall',
