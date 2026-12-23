@@ -136,7 +136,7 @@ export function createSyncApi(
 }
 
 /** Makes the request and settles it into an answer, within timeoutMs. */
-async function settle<Body>(
+export async function settle<Body>(
   send: SendRequest,
   schema: z.ZodType<Body>,
   timeoutMs: number,

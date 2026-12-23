@@ -94,6 +94,18 @@ describe('themes.css', () => {
     expect(files.flatMap(findColorsInFile)).toEqual([]);
   });
 
+  // So a theme with no block of its own still has every token, and any other
+  // block, which has the same specificity, wins over this one by coming later.
+  it("gives the default theme's tokens to :root too, in the first rule of the file", () => {
+    const css = readFileSync(THEMES_FILE, 'utf8').replaceAll(CSS_COMMENT, '');
+    const [firstSelectors = ''] = css.split('{');
+
+    expect(firstSelectors.split(',').map((part) => part.trim())).toEqual([
+      ':root',
+      "[data-theme='default']",
+    ]);
+  });
+
   describe.each([...THEMES.keys()])('the %s theme', (theme) => {
     it.each(SHELL_PAIRS)(
       'gives $text on $background at least $minimum:1 (WEB-6)',

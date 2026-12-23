@@ -1,6 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import { type AppData, AppDataContext } from './app-data.ts';
 import type { NewItem } from './grocery-actions.ts';
@@ -14,6 +22,7 @@ import {
   TEST_SHORT_NAME,
   testId,
 } from './test-support.ts';
+import type { ThemeAnswer } from './theme-answer.ts';
 import { useDevice } from './use-device.ts';
 import { useGroceryActions } from './use-grocery-actions.ts';
 import { useGroceryItems } from './use-grocery-items.ts';
@@ -21,6 +30,7 @@ import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useSyncStatus } from './use-sync-status.ts';
+import { useThemeKey } from './use-theme-key.ts';
 import { useTryAgain } from './use-try-again.ts';
 
 // createTestClock's start, a whole second, at which an instant must keep its
@@ -166,6 +176,21 @@ const APPLES_REFUSED: RejectedChange = {
   reason: 'item-exists',
   rejectedAt: A_MINUTE_LATER,
 };
+
+// The server's answers about the theme, as the refresher keeps them. Each
+// names another holiday before its theme, so that a hook which reads the
+// wrong key shows.
+const CHRISTMAS_ANSWER: ThemeAnswer = {
+  upcoming: [{ key: 'july4' }],
+  theme: { key: 'christmas' },
+  nextChangeAt: '2026-12-24T05:00:00.000Z',
+};
+const NEW_YEAR_ANSWER: ThemeAnswer = {
+  upcoming: [{ key: 'july4' }],
+  theme: { key: 'newyear' },
+  nextChangeAt: '2026-12-27T05:00:00.000Z',
+};
+const NO_THEME_ANSWER: ThemeAnswer = { ...CHRISTMAS_ANSWER, theme: null };
 
 /**
  * Renders the hook with the test's data layer in AppDataContext, with the
@@ -487,6 +512,87 @@ describe('useItemName', () => {
   });
 });
 
+describe('useThemeKey', () => {
+  it('is undefined until its first read, and then null while no answer is kept', async () => {
+    const app = createTestAppData();
+
+    const { result } = renderWithData(app, useThemeKey);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+
+    expect({ first, then: result.current }).toEqual({
+      first: undefined,
+      then: null,
+    });
+  });
+
+  it("is the kept answer's key, and the next answer's once that one is kept", async () => {
+    const app = createTestAppData();
+    await app.db.meta.put({ key: 'themeAnswer', value: CHRISTMAS_ANSWER });
+    const { result } = renderWithData(app, useThemeKey);
+    await waitFor(() => {
+      expect(result.current).toBe('christmas');
+    });
+
+    await app.db.meta.put({ key: 'themeAnswer', value: NEW_YEAR_ANSWER });
+
+    await waitFor(() => {
+      expect(result.current).toBe('newyear');
+    });
+  });
+
+  it('is null once an answer with no theme is kept', async () => {
+    const app = createTestAppData();
+    await app.db.meta.put({ key: 'themeAnswer', value: CHRISTMAS_ANSWER });
+    const { result } = renderWithData(app, useThemeKey);
+    await waitFor(() => {
+      expect(result.current).toBe('christmas');
+    });
+
+    await app.db.meta.put({ key: 'themeAnswer', value: NO_THEME_ANSWER });
+
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+  });
+
+  it('stays undefined when the database refuses the read, which it logs once, and reads again once an answer is kept', async () => {
+    const logError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    onTestFinished(() => {
+      logError.mockRestore();
+    });
+    const app = createTestAppData();
+    // Dexie runs every live query again as it makes a new database, so this
+    // one is made first: then only the kept answer runs this query again.
+    await app.db.open();
+    const unreadable = new Error('Internal error');
+    const refuse = () => {
+      throw unreadable;
+    };
+    app.db.meta.hook('reading', refuse);
+    const { result } = renderWithData(app, useThemeKey);
+    await waitFor(() => {
+      expect(logError).toHaveBeenCalled();
+    });
+    const whileRefused = result.current;
+    app.db.meta.hook('reading').unsubscribe(refuse);
+
+    await app.db.meta.put({ key: 'themeAnswer', value: CHRISTMAS_ANSWER });
+
+    await waitFor(() => {
+      expect(result.current).toBe('christmas');
+    });
+    expect({ whileRefused, logged: logError.mock.calls }).toEqual({
+      whileRefused: undefined,
+      logged: [['theme read failed', unreadable]],
+    });
+  });
+});
+
 describe('useGroceryActions', () => {
   it("hands back the data layer's own actions", () => {
     const app = createTestAppData();
@@ -606,6 +712,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useGroceryActions', useHook: useGroceryActions },
     { name: 'useTryAgain', useHook: useTryAgain },
     { name: 'useItemName', useHook: () => useItemName(MILK.id) },
+    { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
   ])('$name throws an error that names the context', ({ useHook }) => {
     expect(() => renderHook(useHook)).toThrow(

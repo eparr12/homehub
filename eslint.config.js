@@ -98,11 +98,12 @@ export default defineConfig(
     files: ['src/web/**/*.{ts,tsx}'],
     rules: {
       // The web config's lib has esnext.temporal only so that the server's
-      // files, which AppType reaches, typecheck there. Safari doesn't ship
-      // Temporal yet, so web code that called it would break on the iPhones.
-      // This rule refuses the global and no-restricted-syntax below refuses
-      // the property, and a type-only use passes. What still gets past
-      // includes `const { Temporal } = globalThis`,
+      // files, which AppType reaches, typecheck there. A browser that's a few
+      // weeks out of date may have no Temporal, and web code that called it
+      // would break there: Safari has had it only since 27.3, released on
+      // Dec 14, 2026. This rule refuses the global and no-restricted-syntax
+      // below refuses the property, and a type-only use passes. What still
+      // gets past includes `const { Temporal } = globalThis`,
       // `Reflect.get(globalThis, 'Temporal')` and a key in a variable, such
       // as `globalThis[key]`.
       'no-restricted-globals': [
