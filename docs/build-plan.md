@@ -741,23 +741,7 @@ Phase 3 adds the countdown and the theme engine. Target: the Christmas theme liv
 
 **Why:** themes are data, not code, and pure date logic is easy to test exhaustively.
 
-**Prompt (plan mode):**
-
-```text
-Implement src/server/features/themes/engine.ts per the Holiday and
-seasonal theme engine section of docs/project-overview.md:
-- rule types: fixed (month, day), nthWeekday (month, weekday, n) and
-  easter (the anonymous Gregorian algorithm), with lead and trail days, a
-  kind (season or holiday) and a priority
-- convert the clock's Temporal.Instant to a PlainDate in HOME_TZ, evaluate
-  every rule for last, this and next year, and choose the highest-priority
-  active rule, else the current season
-- return the active theme, the next 3 holidays with their dates, and
-  nextChangeAt (the next local midnight in HOME_TZ, as an Instant)
-- tests first, with fixed instants: 9 PM on Oct 31 (Halloween), Nov 2
-  (Fall), the Thanksgiving windows for 2026 and 2027, Dec 31 to Jan 1, and
-  both daylight-saving change days
-```
+**Built:** in one pull request (#49), with ADR-0010 recording why the server works the theme out, and in the home's zone: resolveTheme, in src/server/features/themes/engine.ts, a pure function that takes an instant, the rules and a time zone, and answers the rule whose theme shows, the next three holidays with their dates, and the start of the next local day. A rule's day is a fixed date, an nth weekday or Easter, found for last year, this year and next year. Only a holiday has lead and trail days: a season lasts until the next one starts, and competes with the holidays by its priority. Nothing calls the engine until step 3.2, which stores the rules, checks them as it reads them, and reads HOME_TZ.
 
 **Check:** the engine never calls Date or Temporal.Now (TS-8), and every comparison uses local dates in HOME_TZ, never UTC.
 
