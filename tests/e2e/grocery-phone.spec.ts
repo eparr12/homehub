@@ -4,6 +4,7 @@ import {
   findSmallTargets,
   findViolations,
   readOverflow,
+  waitForBothPulls,
 } from './page-checks.ts';
 import {
   ANY_TEST_SERVER_ORIGIN,
@@ -248,14 +249,18 @@ test("stops the sync for a login the server refuses, says why with the request's
 }) => {
   expectProblem(REFUSED_BY_THE_SERVER);
   const name = 'Figs';
-  // The first sync opens the event stream as it ends, before the line can say
-  // that it synced, so the stream is asked for with the test login, and only
-  // the sync's own requests meet the refused one.
-  await expect(syncedJustNow(page)).toBeVisible();
+  // So that the first request to meet the refused login is the add's push,
+  // which goes out after the add's taps. The stop that it brings moves
+  // everything under it down, and a tap that was aimed before the move misses.
+  await waitForBothPulls(page);
   // In place of the config's headers, not beside them.
   await context.setExtraHTTPHeaders(REFUSED_LOGIN_HEADERS);
-  await addItem(page, name);
+  await addAnItem(page).tap();
+  await addFromTheSheet(page, name);
   const stop = page.getByRole('alert').filter({ hasText: LOGIN_REFUSED });
+  // Before the next tap, whose button it moves too.
+  await expect(stop).toBeVisible();
+  await backToTheList(page).tap();
   await expect(stop.getByRole('paragraph')).toHaveText([
     LOGIN_REFUSED,
     REQUEST_LINE,

@@ -11,6 +11,7 @@ import {
   findSmallTargets,
   findViolations,
   readOverflow,
+  waitForBothPulls,
 } from './page-checks.ts';
 import { ANY_TEST_SERVER_ORIGIN, TEST_LOGIN_HEADERS } from './test-server.ts';
 
@@ -182,10 +183,10 @@ test('stops the sync in the open card for a login the server refuses, with a 64 
   expectProblem(REFUSED_BY_THE_SERVER);
   const name = 'Figs';
   const dialog = await openGroceries(page);
-  // The first sync opens the event stream as it ends, before the line can say
-  // that it synced, so the stream is asked for with the test login, and only
-  // the sync's own requests meet the refused one.
-  await expect(syncedJustNow(dialog)).toBeVisible();
+  // So that the first request to meet the refused login is the add's push,
+  // which goes out after the add's tap. The stop that it brings moves the form
+  // down, and a tap that was aimed before the move misses.
+  await waitForBothPulls(page);
   // In place of the config's headers, not beside them.
   await context.setExtraHTTPHeaders(REFUSED_LOGIN_HEADERS);
   await addItem(dialog, name);
