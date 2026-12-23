@@ -757,23 +757,11 @@ Phase 3 adds the countdown and the theme engine. Target: the Christmas theme liv
 
 **What:** a theme_rules table seeded by a migration, the GET /api/themes/current endpoint, and the client side that applies it.
 
-**Why:** tuning a holiday becomes a data change, and the wall switches themes on time even when the server is briefly unreachable.
+**Why:** tuning a holiday becomes a data change, and each device asks for the next theme when the server said it can change, and every minute after that while the server gives no answer.
 
-**Prompt:**
+**Built:** in three pull requests: the theme_rules table and its ten seeded rules, Easter's off (#52); GET /api/themes/current, which checks each rule as it reads it and asks the engine at every request, in the home's time zone, HOME_TZ (#54); and the web app's side (#57). A device keeps the server's last answer, whole, in a row of its own database, and sets data-theme on the html element to that answer's theme. It asks again as the app opens, each time the page becomes visible, at the answer's nextChangeAt and at least every hour, never while the page is hidden. While the server gives no answer, the last theme stays. A theme with no palette shows the default's colors, as every theme does until step 3.3.
 
-```text
-Add the next migration, creating theme_rules (STRICT, key as the primary
-key), seeded with the rules in the overview's table: the seasons at priority
-10; Halloween, Thanksgiving, Christmas, New Year's and the 4th of July at
-priority 100; Easter present but disabled. Use the keys spring, summer,
-fall, winter, halloween, thanksgiving, christmas, newyear, july4 and
-easter, with emoji artwork and 3 to 5 quotes each, stored as JSON. Add GET
-/api/themes/current using the engine. On the client, cache the response
-in Dexie, set data-theme on <html>, refresh at nextChangeAt, on
-visibilitychange and hourly, and keep the last theme while offline.
-```
-
-**Done when:** the running container returns the right theme for today: Thanksgiving this week, and Christmas from December 1.
+**Done when:** the running container returns the right theme for today: Christmas through December 25, New Year's from December 26 to January 1, then Winter.
 
 **Learn:**
 

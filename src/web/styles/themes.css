@@ -3,9 +3,14 @@
  * is a block of the same custom properties under [data-theme] on <html>, and
  * index.css maps them to Tailwind utilities. Values are #rrggbb, because
  * themes.test.ts parses them for the contrast check (WEB-6).
+ *
+ * The default's block is on :root too, so a theme that has no block here, such
+ * as one whose rule came before its palette, shows the default's colors. It
+ * stays first: a later block has the same specificity and wins by its order.
  */
 
 /* A calm neutral until step 3.3 designs the seasonal palettes. */
+:root,
 [data-theme='default'] {
   --surface: #f5f5f4;
   --surface-raised: #ffffff;

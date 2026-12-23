@@ -1,6 +1,7 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import type { LocalItem } from './local-item.ts';
+import type { ThemeAnswer } from './theme-answer.ts';
 
 // The name and version 1 below are frozen once the app opens this database on
 // our devices, as a migration is (DATA-4): a change is a version(2) beside
@@ -35,6 +36,8 @@ interface MetaValues {
   readonly deviceName: string;
   /** When the last sync finished: an instant, as Date#toISOString writes it. */
   readonly lastSyncedAt: string;
+  /** The server's last answer about the theme, whole, as theme-answer.ts read it. */
+  readonly themeAnswer: ThemeAnswer;
 }
 
 export type MetaKey = keyof MetaValues;

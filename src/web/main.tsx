@@ -16,6 +16,10 @@ import {
 } from './data/connectivity.ts';
 import { now } from './data/now.ts';
 import { EVENTS_PATH } from './data/sync-events.ts';
+import {
+  createThemeRefresher,
+  createThemeRequest,
+} from './data/theme-refresh.ts';
 import './styles/index.css';
 
 const rootElement = document.getElementById('root');
@@ -38,6 +42,15 @@ const appData = startAppData({
   logError: console.error,
   logWarning: console.warn,
 });
+// Beside the data layer, not inside it: the theme waits on no sync, and
+// app-data.test.ts holds the whole list of requests that a start makes.
+createThemeRefresher({
+  request: createThemeRequest(apiClient),
+  db: appData.db,
+  page: window,
+  now,
+  logError: console.error,
+}).start();
 
 createRoot(rootElement).render(
   <StrictMode>
