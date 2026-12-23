@@ -17,8 +17,8 @@ const HOLIDAY_ROW = {
   quotes: '[{"text":"Bring a blanket.","author":"Alex Example"}]',
 };
 
-// Made up. A season lasts until the next one starts, so it has no lead or
-// trail days.
+// Made up. A season has no lead or trail days, because it lasts until the next
+// one starts. Its priority isn't the seeded seasons' 10, so a constant shows.
 const SEASON_ROW = {
   ...HOLIDAY_ROW,
   key: 'mud',
@@ -27,7 +27,7 @@ const SEASON_ROW = {
   yearly_date: '{"type":"fixed","month":4,"day":3}',
   lead_days: null,
   trail_days: null,
-  priority: 10,
+  priority: 300,
 };
 
 const PICNIC = {
@@ -157,7 +157,7 @@ describe('parseStoredTheme', () => {
         key: 'mud',
         kind: 'season',
         date: { type: 'fixed', month: 4, day: 3 },
-        priority: 10,
+        priority: 300,
       },
       name: 'Mud Season',
     });
