@@ -1,13 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 import { TEST_LOGIN_HEADERS } from './tests/e2e/test-server.ts';
+import { WALL_DEVICE } from './tests/e2e/wall-device.ts';
 
 // A spec runs in every project unless its name ends in wall.spec.ts, which
 // only the wall runs, or phone.spec.ts, which only the phones run. A new spec
 // can't miss every project by being left out of a list.
 const WALL_SPECS = /wall\.spec\.ts$/;
 const PHONE_SPECS = /phone\.spec\.ts$/;
-// A broken build can fail every test at its 30 s timeout, and the e2e job has
-// to end as failed, with its report, inside its limit (ci.yml).
+// A broken build can fail every test at its timeout, and the e2e job has to end
+// as failed, with its report, inside its limit (ci.yml).
 const MAX_FAILURES_IN_CI = 10;
 const NO_LIMIT = 0;
 
@@ -37,11 +38,7 @@ export default defineConfig({
     {
       name: 'wall',
       testIgnore: PHONE_SPECS,
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1920, height: 1080 },
-        hasTouch: true,
-      },
+      use: WALL_DEVICE,
     },
     {
       name: 'iphone',

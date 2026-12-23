@@ -695,18 +695,10 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 
 **Why:** the riskiest behavior gets automated proof on every pull request (SYNC-11).
 
-**Prompt:**
+**Built:** in two parts, one pull request each:
 
-```text
-Add Playwright tests per SYNC-11, using two browser contexts against the
-same server, one as a phone and one as the wall:
-- the phone goes offline (context.setOffline(true)), checks off two items
-  and comes back online; the wall shows both checked within 5 s
-- the wall adds items while /api is unreachable (route it to fail), then
-  the server comes back and the phone sees them
-- checking off an item that was deleted meanwhile shows as rejected on
-  the phone
-```
+1. **A server for each test (#51):** every end-to-end test starts the real server in a process of its own, with a new data folder, so its list holds only what the test adds, and a server that ends by itself fails its test.
+2. **The scenarios (#56):** offline-phone.spec.ts opens the wall beside the phone, on the same server, with openDevice, which the page guard watches under the wall's name. The phone checks two items off offline and comes back after a fourth failed push, so that only the browser's online event can bring them to the wall within 5 s; the wall adds two while its requests fail, and its next try alone brings them to the phone; and the phone checks off an item that the wall removed meanwhile, and says that it didn't go through and why. Nothing in the app had to change for them.
 
 **Done when:** all three scenarios pass in CI.
 

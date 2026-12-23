@@ -1,5 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { test as base, type BrowserContext, expect } from '@playwright/test';
+import {
+  test as base,
+  type BrowserContext,
+  type BrowserContextOptions,
+  expect,
+  type Page,
+} from '@playwright/test';
 import { startTestServer, type TestServer } from './run-server.ts';
 
 /**
@@ -9,9 +15,31 @@ import { startTestServer, type TestServer } from './run-server.ts';
  * schedule, which can be after the test's last line, so the guard waits up
  * to expectedProblemWait while an expected problem is missing, then compares.
  * Problems read "console error at <url>: <text>", "uncaught error: <message>"
- * or "policy violation: <directive> blocked <what>".
+ * or "policy violation: <directive> blocked <what>", and a second device's
+ * start with its name, such as "wall: uncaught error: <message>", because
+ * every device asks the one server and its problems name the same URLs.
  */
 export type ExpectProblem = (pattern: RegExp) => void;
+
+/**
+ * Opens a second device in the test, such as the wall beside a phone, and
+ * returns its page. The page is in a browser context of its own, which takes
+ * the test's own options, its server and its login among them, under the
+ * ones given, so the two devices share the server and nothing else. The
+ * guard watches it as it watches the test's own page, under its name (see
+ * ExpectProblem), and closes it once the test has ended and its problems
+ * have been compared.
+ */
+export type OpenDevice = (
+  name: string,
+  options: BrowserContextOptions,
+) => Promise<Page>;
+
+/** What the guard hands a test, through the fixtures of the same names. */
+interface Guard {
+  readonly expectProblem: ExpectProblem;
+  readonly openDevice: OpenDevice;
+}
 
 declare global {
   interface Window {
@@ -29,14 +57,18 @@ const EXPECTED_PROBLEM_CHECK_MS = 25;
 /**
  * Playwright's test with two things of ours. Each test gets a server and an
  * empty database of its own (TEST-8), which every page, context and request
- * of the test asks. And a guard fails any test whose pages log a console
- * error, throw an uncaught error or break the Content Security Policy
- * (SEC-8), unless the test expected that problem. Warnings pass: AppUpdates
- * warns about a failed update check, a case it handles.
+ * of the test asks. And a guard fails any test whose pages, on its own device
+ * or on one that it opened, log a console error, throw an uncaught error or
+ * break the Content Security Policy (SEC-8), unless the test expected that
+ * problem. Warnings pass: AppUpdates warns about a failed update check, a
+ * case it handles.
  */
 export const test = base.extend<{
   server: TestServer;
+  /** The guard itself, which fails tests by being there: a test takes the two below. */
+  guard: Guard;
   expectProblem: ExpectProblem;
+  openDevice: OpenDevice;
   /** The longest the guard waits for an expected problem, in milliseconds. */
   expectedProblemWait: number;
 }>({
@@ -63,51 +95,77 @@ export const test = base.extend<{
   },
   // An option, so that a test of the guard can cut the wait short.
   expectedProblemWait: [EXPECTED_PROBLEM_WAIT_MS, { option: true }],
-  expectProblem: [
-    async ({ context, expectedProblemWait }, use) => {
-      const problems = await recordProblems(context);
+  // One fixture for the problems and the devices, because fixtures end in the
+  // reverse of the order they start in: a device's own fixture would close it
+  // before the guard had waited for the problems it still owes.
+  guard: [
+    async ({ browser, context, expectedProblemWait }, use) => {
+      const problems: string[] = [];
       const expected: RegExp[] = [];
-
-      await use((pattern) => {
-        expected.push(pattern);
+      const devices: BrowserContext[] = [];
+      await recordProblems(context, (problem) => {
+        problems.push(problem);
       });
 
-      await waitForExpected(problems, expected, expectedProblemWait);
-      expect(compareProblems(problems, expected)).toEqual({
-        unexpected: [],
-        neverHappened: [],
+      await use({
+        expectProblem: (pattern) => {
+          expected.push(pattern);
+        },
+        openDevice: async (name, options) => {
+          const device = await browser.newContext(options);
+          devices.push(device);
+          await recordProblems(device, (problem) => {
+            problems.push(`${name}: ${problem}`);
+          });
+          return device.newPage();
+        },
       });
+
+      try {
+        await waitForExpected(problems, expected, expectedProblemWait);
+        expect(compareProblems(problems, expected)).toEqual({
+          unexpected: [],
+          neverHappened: [],
+        });
+      } finally {
+        await Promise.all(devices.map((device) => device.close()));
+      }
     },
     { auto: true },
   ],
+  expectProblem: async ({ guard }, use) => {
+    await use(guard.expectProblem);
+  },
+  openDevice: async ({ guard }, use) => {
+    await use(guard.openDevice);
+  },
 });
 
 export { expect };
 
 /**
- * Records the problems of every page in the context, from before its first
- * page opens. The list it returns grows as problems arrive.
+ * Hands record each problem of every page in the context as it arrives, from
+ * before the context's first page opens.
  */
 async function recordProblems(
   context: BrowserContext,
-): Promise<readonly string[]> {
-  const problems: string[] = [];
+  record: (problem: string) => void,
+): Promise<void> {
   context.on('console', (message) => {
     if (message.type() !== 'error') return;
     // A failed request reports the resource's URL, and a console.error call
     // its script's, so a test can expect a problem from one place.
     const { url } = message.location();
     const source = url === '' ? '' : ` at ${url}`;
-    problems.push(`console error${source}: ${message.text()}`);
+    record(`console error${source}: ${message.text()}`);
   });
   context.on('weberror', (webError) => {
-    problems.push(`uncaught error: ${webError.error().message}`);
+    record(`uncaught error: ${webError.error().message}`);
   });
   await context.exposeFunction(REPORT_VIOLATION, (description: string) => {
-    problems.push(`policy violation: ${description}`);
+    record(`policy violation: ${description}`);
   });
   await context.addInitScript(reportPolicyViolations);
-  return problems;
 }
 
 /**
