@@ -8,6 +8,16 @@ import {
 } from '../../src/shared/grocery/item.ts';
 import { expect, test } from './fixtures.ts';
 import {
+  addForm,
+  addFromTheForm,
+  editButton,
+  editSheet,
+  row,
+  saveDeviceName,
+  SYNCED_JUST_NOW,
+  syncLine,
+} from './grocery-list.ts';
+import {
   findSmallTargets,
   findViolations,
   readOverflow,
@@ -28,7 +38,6 @@ const REFUSED_BY_THE_SERVER = new RegExp(
 );
 const LOGIN_REFUSED =
   "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
-const SYNCED_JUST_NOW = 'Synced just now.';
 const NOTHING_TO_BUY = 'Nothing to buy.';
 const NAME_MISSING = 'Give the item a name.';
 // The edit sheet's widest, max-w-3xl.
@@ -207,7 +216,7 @@ test('stops the sync in the open card for a login the server refuses, with a 64 
 
   // Only once the added item has gone out: until then, the line says that a
   // change is waiting.
-  await expect(syncedJustNow(dialog)).toBeVisible();
+  await expect(syncLine(dialog, SYNCED_JUST_NOW)).toBeVisible();
   await expect(dialog.getByText(LOGIN_REFUSED)).toHaveCount(0);
   expect({ smallTargets, overflow, spill, violations }).toEqual({
     smallTargets: [],
@@ -271,10 +280,7 @@ async function openGroceries(page: Page): Promise<Locator> {
   await expect
     .poll(() => dialog.boundingBox())
     .toEqual({ x: 0, y: 0, ...viewportOf(page) });
-  await expect(
-    dialog.getByRole('textbox', { name: 'Device name' }),
-  ).toHaveValue('wall');
-  await dialog.getByRole('button', { name: 'Save the name' }).tap();
+  await saveDeviceName(dialog, 'wall');
   await expect(addForm(dialog)).toBeVisible();
   return dialog;
 }
@@ -295,10 +301,6 @@ function viewportOf(page: Page): { width: number; height: number } {
   const viewport = page.viewportSize();
   if (viewport === null) throw new Error('The page has no viewport');
   return viewport;
-}
-
-function addForm(dialog: Locator): Locator {
-  return dialog.getByRole('form', { name: 'Add an item' });
 }
 
 /** The add form's controls, which share a line: Name, Category, the stepper's two buttons, Notes and Add. */
@@ -348,31 +350,6 @@ async function readSections(
   );
 }
 
-/** The Edit beside the row of the item with that name. */
-function editButton(dialog: Locator, name: string): Locator {
-  return dialog.getByRole('button', { name: `Edit ${name}`, exact: true });
-}
-
-/** The edit sheet of the item with that name. */
-function editSheet(dialog: Locator, name: string): Locator {
-  return dialog.getByRole('region', { name: `Edit ${name}`, exact: true });
-}
-
-/**
- * The row of the item with that name, a label around its checkbox. The inner
- * locator is the page's, because Playwright looks for it inside each label.
- */
-function row(dialog: Locator, name: string): Locator {
-  return dialog.locator('label', {
-    has: dialog.page().getByRole('checkbox', { name, exact: true }),
-  });
-}
-
-/** The sync line while it says that the last sync went through just now, with no change waiting. */
-function syncedJustNow(dialog: Locator): Locator {
-  return dialog.getByText(SYNCED_JUST_NOW, { exact: true });
-}
-
 /**
  * Adds an item from its name, and a category by its label, through the add
  * form, and waits until the form says it added it and its row shows.
@@ -382,15 +359,7 @@ async function addItem(
   name: string,
   category?: string,
 ): Promise<void> {
-  const form = addForm(dialog);
-  await form.getByRole('textbox', { name: 'Name' }).fill(name);
-  if (category !== undefined) {
-    await form
-      .getByRole('combobox', { name: 'Category' })
-      .selectOption({ label: category });
-  }
-  await form.getByRole('button', { name: 'Add', exact: true }).tap();
-  await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
+  await addFromTheForm(dialog, name, category);
   await expect(row(dialog, name)).toBeVisible();
 }
 

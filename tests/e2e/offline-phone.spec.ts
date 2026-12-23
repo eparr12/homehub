@@ -1,8 +1,17 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { v7 } from 'uuid';
 import { z } from 'zod';
-import type { GroceryIntent } from '../../src/shared/grocery/intents.ts';
 import { expect, type OpenDevice, test } from './fixtures.ts';
+import {
+  addForm,
+  addFromTheForm,
+  editButton,
+  editSheet,
+  pushItems,
+  row,
+  saveDeviceName,
+  SYNCED_JUST_NOW,
+  syncLine,
+} from './grocery-list.ts';
 import {
   findSmallTargets,
   findViolations,
@@ -31,9 +40,6 @@ const EGGS = 'Eggs';
 const PUSH_PATH = '/api/grocery/sync/push';
 const PULL_PATH = '/api/grocery/sync/pull';
 const PULL_EVERYTHING_PATH = `${PULL_PATH}?since=0`;
-// Fixed, so that arranging the list reads no clock (TEST-7).
-const ADDED_AT = '2026-12-05T15:30:00.000Z';
-const SYNCED_JUST_NOW = 'Synced just now.';
 const OFFLINE = 'Offline, last synced just now.';
 const ONE_WAITING = `${OFFLINE} 1 change waiting to go out, made just now.`;
 const TWO_WAITING = `${OFFLINE} 2 changes waiting to go out, the oldest made just now.`;
@@ -82,7 +88,7 @@ test('shows on the wall both items that a phone checked off offline, within 5 s 
   expectProblem,
 }) => {
   expectProblem(PHONE_OFFLINE);
-  await pushItems(request, [MILK, EGGS]);
+  await pushItems(request, [{ name: MILK }, { name: EGGS }]);
   await openPhone(phone);
   const wall = await openWall(openDevice);
   for (const name of [MILK, EGGS]) {
@@ -136,8 +142,8 @@ test("shows on a phone both items that the wall added while it couldn't reach th
   await wallPage
     .context()
     .route(isApiUrl, (route) => route.abort('connectionrefused'));
-  await addOnTheWall(wall, MILK);
-  await addOnTheWall(wall, EGGS);
+  await addFromTheForm(wall, MILK);
+  await addFromTheForm(wall, EGGS);
   await expect.poll(failedPushes).toBeGreaterThan(0);
   await expect(syncLine(wall, TWO_WAITING)).toBeVisible();
 
@@ -159,7 +165,7 @@ test("says on a phone that's back online that checking off an item didn't go thr
   expectProblem,
 }) => {
   expectProblem(PHONE_OFFLINE);
-  await pushItems(request, [MILK]);
+  await pushItems(request, [{ name: MILK }]);
   await openPhone(phone);
   const wall = await openWall(openDevice);
   await expect(checkbox(phone, MILK)).toBeVisible();
@@ -198,29 +204,6 @@ test("says on a phone that's back online that checking off an item didn't go thr
   }).toEqual({ smallTargets: [], violations: [] });
 });
 
-/** Adds the items to the server's list, in that order, as another device would. */
-async function pushItems(
-  request: APIRequestContext,
-  names: readonly string[],
-): Promise<void> {
-  const mutations = names.map((name): GroceryIntent => ({
-    intent: 'AddItem',
-    mutationId: v7(),
-    itemId: v7(),
-    occurredAt: ADDED_AT,
-    device: 'other-phone',
-    name,
-    category: 'dairy',
-    quantity: 1,
-    notes: '',
-  }));
-  const pushed = await request.post(PUSH_PATH, { data: { mutations } });
-  const answer: unknown = await pushed.json();
-  expect(answer).toMatchObject({
-    results: mutations.map(() => ({ status: 'applied' })),
-  });
-}
-
 /** Every item that the server holds, deleted ones too, in the order they last changed. */
 async function readServerItems(
   request: APIRequestContext,
@@ -230,16 +213,10 @@ async function readServerItems(
   return PULLED.parse(body).items;
 }
 
-/**
- * Opens the phone's list and names the device, as grocery-phone.spec.ts
- * does: the form offers phone until the first sync brings the short name.
- */
+/** Opens the phone's list and names the device, as grocery-phone.spec.ts does. */
 async function openPhone(phone: Page): Promise<void> {
   await phone.goto('/');
-  await expect(phone.getByRole('textbox', { name: 'Device name' })).toHaveValue(
-    `${TEST_SHORT_NAME}-phone`,
-  );
-  await phone.getByRole('button', { name: 'Save the name' }).tap();
+  await saveDeviceName(phone, `${TEST_SHORT_NAME}-phone`);
   await expect(
     phone.getByRole('button', { name: 'Add an item' }),
   ).toBeVisible();
@@ -258,27 +235,15 @@ async function openWall(openDevice: OpenDevice): Promise<Locator> {
   await expect
     .poll(() => card.boundingBox())
     .toEqual({ x: 0, y: 0, ...WALL_DEVICE.viewport });
-  await expect(card.getByRole('textbox', { name: 'Device name' })).toHaveValue(
-    'wall',
-  );
-  await card.getByRole('button', { name: 'Save the name' }).tap();
-  await expect(card.getByRole('form', { name: 'Add an item' })).toBeVisible();
+  await saveDeviceName(card, 'wall');
+  await expect(addForm(card)).toBeVisible();
   return card;
-}
-
-/** Adds an item on the wall from its name alone, and waits until the form says it did. */
-async function addOnTheWall(wall: Locator, name: string): Promise<void> {
-  const form = wall.getByRole('form', { name: 'Add an item' });
-  await form.getByRole('textbox', { name: 'Name' }).fill(name);
-  await form.getByRole('button', { name: 'Add', exact: true }).tap();
-  await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
 }
 
 /** Removes an item on the wall from its edit sheet. */
 async function removeOnTheWall(wall: Locator, name: string): Promise<void> {
-  await wall.getByRole('button', { name: `Edit ${name}`, exact: true }).tap();
-  await wall
-    .getByRole('region', { name: `Edit ${name}`, exact: true })
+  await editButton(wall, name).tap();
+  await editSheet(wall, name)
     .getByRole('button', { name: 'Remove from the list' })
     .tap();
 }
@@ -291,16 +256,6 @@ function checkbox(screen: Page | Locator, name: string): Locator {
 /** The same, once the item is listed under Bought. */
 function bought(screen: Page | Locator, name: string): Locator {
   return checkbox(screen.getByRole('region', { name: 'Bought' }), name);
-}
-
-/** The phone's row of the item with that name, a label around its checkbox, which a tap anywhere on it checks off. */
-function row(phone: Page, name: string): Locator {
-  return phone.locator('label', { has: checkbox(phone, name) });
-}
-
-/** The sync line while it says exactly that. The wall's tile has one too, under its open card. */
-function syncLine(screen: Page | Locator, sentence: string): Locator {
-  return screen.getByText(sentence, { exact: true });
 }
 
 /** Counts the page's requests to those paths that fail from now on. The function it returns reads the count. */

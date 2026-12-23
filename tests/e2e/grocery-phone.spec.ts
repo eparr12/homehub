@@ -1,6 +1,16 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import {
+  addForm,
+  addFromTheForm,
+  editButton,
+  editSheet,
+  row,
+  saveDeviceName,
+  SYNCED_JUST_NOW,
+  syncLine,
+} from './grocery-list.ts';
+import {
   findSmallTargets,
   findViolations,
   readOverflow,
@@ -27,7 +37,6 @@ const LOGIN_REFUSED =
   "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.";
 // The ID that Hono's requestId middleware gives the refused request, a UUID.
 const REQUEST_LINE = /^Request [\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
-const SYNCED_JUST_NOW = 'Synced just now.';
 const NAME_MISSING = 'Give the item a name.';
 // Long enough to outlast an add many times over in either engine: one takes
 // about 10 ms in Chromium and 200 in Playwright's WebKit on Windows.
@@ -35,11 +44,7 @@ const STORM_MS = 1_000;
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  // The form offers phone until the page's first sync brings the short name.
-  await expect(page.getByRole('textbox', { name: 'Device name' })).toHaveValue(
-    `${TEST_SHORT_NAME}-phone`,
-  );
-  await page.getByRole('button', { name: 'Save the name' }).tap();
+  await saveDeviceName(page, `${TEST_SHORT_NAME}-phone`);
   await expect(addAnItem(page)).toBeVisible();
 });
 
@@ -69,7 +74,7 @@ test('adds an item once while Add is clicked in every task for a second', async 
 }) => {
   const name = 'Pears';
   await addAnItem(page).tap();
-  const form = sheet(page);
+  const form = addForm(page);
   await form.getByRole('textbox', { name: 'Name' }).fill(name);
 
   await clickInEveryTask(
@@ -144,7 +149,7 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
     PHONE_TARGET_PX,
   );
   await addAnItem(page).tap();
-  const form = sheet(page);
+  const form = addForm(page);
   const onTheSheet = await findSmallTargets(
     {
       Name: form.getByRole('textbox', { name: 'Name' }),
@@ -157,7 +162,7 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
     },
     PHONE_TARGET_PX,
   );
-  await addFromTheSheet(page, name);
+  await addFromTheForm(page, name);
   await backToTheList(page).tap();
   const theRow = await findSmallTargets(
     { [name]: row(page, name), [`Edit ${name}`]: editButton(page, name) },
@@ -194,7 +199,7 @@ test('never scrolls sideways with a name of 80 characters, on either sheet or in
   // another, so that either run alone is wider than a phone's screen.
   const name = `${'W'.repeat(43)} ${'M'.repeat(36)}`;
   await addAnItem(page).tap();
-  await addFromTheSheet(page, name);
+  await addFromTheForm(page, name);
 
   const onTheSheet = await readOverflow(page);
 
@@ -223,8 +228,8 @@ test('passes axe on the list, and on either sheet while it asks for a name', asy
   await expect(row(page, name)).toBeVisible();
   const onTheList = await findViolations(page);
   await addAnItem(page).tap();
-  await sheet(page).getByRole('button', { name: 'Add', exact: true }).tap();
-  await expect(sheet(page).getByRole('alert')).toHaveText(NAME_MISSING);
+  await addForm(page).getByRole('button', { name: 'Add', exact: true }).tap();
+  await expect(addForm(page).getByRole('alert')).toHaveText(NAME_MISSING);
   const onTheSheet = await findViolations(page);
   await backToTheList(page).tap();
   await editButton(page, name).tap();
@@ -256,7 +261,7 @@ test("stops the sync for a login the server refuses, says why with the request's
   // In place of the config's headers, not beside them.
   await context.setExtraHTTPHeaders(REFUSED_LOGIN_HEADERS);
   await addAnItem(page).tap();
-  await addFromTheSheet(page, name);
+  await addFromTheForm(page, name);
   const stop = page.getByRole('alert').filter({ hasText: LOGIN_REFUSED });
   // Before the next tap, whose button it moves too.
   await expect(stop).toBeVisible();
@@ -277,7 +282,7 @@ test("stops the sync for a login the server refuses, says why with the request's
 
   // Only once the added item has gone out: until then, the line says that a
   // change is waiting.
-  await expect(syncedJustNow(page)).toBeVisible();
+  await expect(syncLine(page, SYNCED_JUST_NOW)).toBeVisible();
   await expect(page.getByText(LOGIN_REFUSED)).toHaveCount(0);
   expect({ smallTargets, violations }).toEqual({
     smallTargets: [],
@@ -289,42 +294,8 @@ function addAnItem(page: Page): Locator {
   return page.getByRole('button', { name: 'Add an item' });
 }
 
-function sheet(page: Page): Locator {
-  return page.getByRole('form', { name: 'Add an item' });
-}
-
-/** The Edit beside the row of the item with that name. */
-function editButton(page: Page, name: string): Locator {
-  return page.getByRole('button', { name: `Edit ${name}`, exact: true });
-}
-
-/** The edit sheet of the item with that name. */
-function editSheet(page: Page, name: string): Locator {
-  return page.getByRole('region', { name: `Edit ${name}`, exact: true });
-}
-
 function backToTheList(page: Page): Locator {
   return page.getByRole('button', { name: 'Back to the list' });
-}
-
-/** The sync line while it says that the last sync went through just now, with no change waiting. */
-function syncedJustNow(page: Page): Locator {
-  return page.getByText(SYNCED_JUST_NOW, { exact: true });
-}
-
-/** The row of the item with that name, a label around its checkbox. */
-function row(page: Page, name: string): Locator {
-  return page.locator('label', {
-    has: page.getByRole('checkbox', { name, exact: true }),
-  });
-}
-
-/** Types the name on the open sheet, taps Add, and waits until it says it added it. */
-async function addFromTheSheet(page: Page, name: string): Promise<void> {
-  const form = sheet(page);
-  await form.getByRole('textbox', { name: 'Name' }).fill(name);
-  await form.getByRole('button', { name: 'Add', exact: true }).tap();
-  await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
 }
 
 /**
@@ -358,6 +329,6 @@ async function clickInEveryTask(button: Locator, forMs: number): Promise<void> {
 /** Adds an item from its name alone through the sheet, and goes back to the list. */
 async function addItem(page: Page, name: string): Promise<void> {
   await addAnItem(page).tap();
-  await addFromTheSheet(page, name);
+  await addFromTheForm(page, name);
   await backToTheList(page).tap();
 }
