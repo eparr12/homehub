@@ -28,14 +28,14 @@ test("shows another device's change on an open page within seconds, through the 
     if (pathname === PULL_PATH) pulls.push(response.url());
   });
   await page.goto('/');
-  // With these two in, the page asks for nothing more until its heartbeat, 30 s
-  // after its last sync, so only the event can bring the change below in time.
+  // With these two in, the page pulls no more until its heartbeat, 30 s after
+  // its last sync, so only the event can bring the change below in time.
   await expect
     .poll(() => pulls.length)
     .toBeGreaterThanOrEqual(PULLS_BEFORE_THE_CHANGE);
   expect(streamTypes).toEqual(['text/event-stream']);
 
-  // As another device: IDs made for this run, and only this item read back.
+  // As another device.
   const addItem: GroceryIntent = {
     intent: 'AddItem',
     mutationId: v7(),
