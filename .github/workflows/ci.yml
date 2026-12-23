@@ -52,7 +52,8 @@ jobs:
     # lines are the first thing to read.
     # The suite's size doesn't matter: here a run stops at its tenth failure
     # (maxFailures in playwright.config.ts), and ten tests that all hit their
-    # 30 s timeout take about 3 minutes on two workers.
+    # 30 s timeout take about 3 minutes on two workers, or about four and a
+    # half when six of them are the offline scenarios, with their 60 s.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7

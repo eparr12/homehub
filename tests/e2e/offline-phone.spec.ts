@@ -1,7 +1,17 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { z } from 'zod';
 import { expect, type OpenDevice, test } from './fixtures.ts';
-import { pushItems, row } from './grocery-items.ts';
+import {
+  addForm,
+  addFromTheForm,
+  editButton,
+  editSheet,
+  pushItems,
+  row,
+  saveDeviceName,
+  SYNCED_JUST_NOW,
+  syncLine,
+} from './grocery-list.ts';
 import {
   findSmallTargets,
   findViolations,
@@ -30,7 +40,6 @@ const EGGS = 'Eggs';
 const PUSH_PATH = '/api/grocery/sync/push';
 const PULL_PATH = '/api/grocery/sync/pull';
 const PULL_EVERYTHING_PATH = `${PULL_PATH}?since=0`;
-const SYNCED_JUST_NOW = 'Synced just now.';
 const OFFLINE = 'Offline, last synced just now.';
 const ONE_WAITING = `${OFFLINE} 1 change waiting to go out, made just now.`;
 const TWO_WAITING = `${OFFLINE} 2 changes waiting to go out, the oldest made just now.`;
@@ -133,8 +142,8 @@ test("shows on a phone both items that the wall added while it couldn't reach th
   await wallPage
     .context()
     .route(isApiUrl, (route) => route.abort('connectionrefused'));
-  await addOnTheWall(wall, MILK);
-  await addOnTheWall(wall, EGGS);
+  await addFromTheForm(wall, MILK);
+  await addFromTheForm(wall, EGGS);
   await expect.poll(failedPushes).toBeGreaterThan(0);
   await expect(syncLine(wall, TWO_WAITING)).toBeVisible();
 
@@ -204,16 +213,10 @@ async function readServerItems(
   return PULLED.parse(body).items;
 }
 
-/**
- * Opens the phone's list and names the device, as grocery-phone.spec.ts
- * does: the form offers phone until the first sync brings the short name.
- */
+/** Opens the phone's list and names the device, as grocery-phone.spec.ts does. */
 async function openPhone(phone: Page): Promise<void> {
   await phone.goto('/');
-  await expect(phone.getByRole('textbox', { name: 'Device name' })).toHaveValue(
-    `${TEST_SHORT_NAME}-phone`,
-  );
-  await phone.getByRole('button', { name: 'Save the name' }).tap();
+  await saveDeviceName(phone, `${TEST_SHORT_NAME}-phone`);
   await expect(
     phone.getByRole('button', { name: 'Add an item' }),
   ).toBeVisible();
@@ -232,27 +235,15 @@ async function openWall(openDevice: OpenDevice): Promise<Locator> {
   await expect
     .poll(() => card.boundingBox())
     .toEqual({ x: 0, y: 0, ...WALL_DEVICE.viewport });
-  await expect(card.getByRole('textbox', { name: 'Device name' })).toHaveValue(
-    'wall',
-  );
-  await card.getByRole('button', { name: 'Save the name' }).tap();
-  await expect(card.getByRole('form', { name: 'Add an item' })).toBeVisible();
+  await saveDeviceName(card, 'wall');
+  await expect(addForm(card)).toBeVisible();
   return card;
-}
-
-/** Adds an item on the wall from its name alone, and waits until the form says it did. */
-async function addOnTheWall(wall: Locator, name: string): Promise<void> {
-  const form = wall.getByRole('form', { name: 'Add an item' });
-  await form.getByRole('textbox', { name: 'Name' }).fill(name);
-  await form.getByRole('button', { name: 'Add', exact: true }).tap();
-  await expect(form.getByRole('status')).toHaveText(`Added ${name}.`);
 }
 
 /** Removes an item on the wall from its edit sheet. */
 async function removeOnTheWall(wall: Locator, name: string): Promise<void> {
-  await wall.getByRole('button', { name: `Edit ${name}`, exact: true }).tap();
-  await wall
-    .getByRole('region', { name: `Edit ${name}`, exact: true })
+  await editButton(wall, name).tap();
+  await editSheet(wall, name)
     .getByRole('button', { name: 'Remove from the list' })
     .tap();
 }
@@ -265,11 +256,6 @@ function checkbox(screen: Page | Locator, name: string): Locator {
 /** The same, once the item is listed under Bought. */
 function bought(screen: Page | Locator, name: string): Locator {
   return checkbox(screen.getByRole('region', { name: 'Bought' }), name);
-}
-
-/** The sync line while it says exactly that. The wall's tile has one too, under its open card. */
-function syncLine(screen: Page | Locator, sentence: string): Locator {
-  return screen.getByText(sentence, { exact: true });
 }
 
 /** Counts the page's requests to those paths that fail from now on. The function it returns reads the count. */

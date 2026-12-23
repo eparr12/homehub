@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { v7 } from 'uuid';
 import { expect, test } from './fixtures.ts';
-import { pushItems } from './grocery-items.ts';
+import { pushItems } from './grocery-list.ts';
 
 const EVENTS_PATH = '/api/events';
 const PULL_PATH = '/api/grocery/sync/pull';

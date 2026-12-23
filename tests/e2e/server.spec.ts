@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.ts';
-import { pushItems } from './grocery-items.ts';
+import { pushItems } from './grocery-list.ts';
 import { startTestServer } from './run-server.ts';
 
 // Tests what every other test rests on (TEST-2): the server fixture, which
