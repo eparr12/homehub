@@ -312,7 +312,11 @@ One rule wins among the current season and the holidays that can show: the highe
 | Christmas | Fixed: Dec 25 | 24 lead days (Dec 1 to 25) | 100 |
 | New Year's | Fixed: Jan 1 | 6 lead days (Dec 26 to Jan 1) | 100 |
 | 4th of July | Fixed: Jul 4 | 5 lead days, 1 trail day (Jun 29 to Jul 5) | 100 |
-| Easter (optional) | Computed | To decide | 100 |
+| Easter (optional, seeded off) | Computed | 6 lead days (Mar 22 to 28 in 2027) | 100 |
+
+theme_rules has a row for each rule, with the columns key, name, kind, yearly_date, lead_days, trail_days, priority, enabled, artwork and quotes. yearly_date is the engine's YearlyDate as JSON, such as `{"type":"fixed","month":10,"day":31}`, artwork is a JSON object with a type, emoji for now, and quotes is a JSON list, each quote a text and its author. A rule that's off keeps its row and never reaches the engine: Easter is seeded off, and turning it on takes an UPDATE in a later migration. A season's lead_days and trail_days are NULL, and a holiday always has both, if only 0.
+
+The database refuses only what can never be right, each with a named CHECK, so that SQLite's error names the rule a write broke (DATA-12): a kind other than season or holiday, text that isn't JSON in yearly_date, artwork or quotes, lead or trail days below 0, either of them on a season or missing from a holiday, and an enabled flag other than 0 or 1. Every column is required but lead_days and trail_days, and none has a default. The JSON's shapes and whatever may grow are left to the schema that reads a row: the types of date and their numbers, the most lead and trail days, the kinds of artwork, a quote's fields and lengths, and the key's pattern. No CHECK limits the priority, since it only orders the rules.
 
 How it runs:
 
@@ -498,13 +502,13 @@ Later: weather, chores and security camera tiles.
 
 ## Open decisions
 
-Six of these eight choices are still open; each one changes how part of the build is done.
+Four of these eight choices are still open; each one changes how part of the build is done.
 
 - [ ] Mini PC model and OS: decides the kiosk setup and how the display turns off at night.
 - [x] iPhone or Android for each of us: Android for both, so Tailscale stays connected through Android's always-on VPN, and the android Playwright project matters most.
 - [ ] Lightroom Classic or Lightroom (cloud): decides how the export preset is set up.
-- [ ] Season start dates: astronomical-style (Mar 20) or meteorological (Mar 1).
-- [ ] Christmas window: Christmas Dec 1 to 25 and New Year's Dec 26 to Jan 1 (the default), or one combined theme.
+- [x] Season start dates: astronomical-style, on the same days every year, so spring starts on Mar 20, summer on Jun 21, fall on Sep 22 and winter on Dec 21.
+- [x] Christmas window: two themes, Christmas from Dec 1 to 25 and New Year's from Dec 26 to Jan 1.
 - [ ] Processed originals: keep them (the default) or delete them to save space.
 - [ ] NAS drives and mirroring, and the off-site backup target: a free cloud drive through rclone crypt, or a USB drive kept elsewhere.
 - [x] Tailnet access rules: keep the default policy, which lets every device reach every other, since the tailnet holds only our own devices (SEC-11). Revisit it in Phase 7, when the NAS can carry a tag that a rule names (ADR-0004).
