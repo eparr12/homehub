@@ -1,7 +1,7 @@
 // The servers that the end-to-end tests run against, one for each test: where
 // each listens, where their data goes and the one login they let in. Shared by
-// playwright.config.ts, global-setup.ts, start-server.ts, run-server.ts,
-// fixtures.ts and the specs.
+// playwright.config.ts, global-setup.ts, start-server.ts, run-server.ts and
+// the specs.
 import { fileURLToPath } from 'node:url';
 
 /**
