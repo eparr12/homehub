@@ -57,7 +57,8 @@ test.beforeEach(async ({ page }) => {
   // control checks.", which the guard reports as an uncaught error. In
   // WebKit the worker can be ready before the first sync is done, so the
   // page settles first: the first sync's pull opens the event stream, whose
-  // opening asks for a second pull. An open stream ends quietly.
+  // opening asks for a second pull. A navigation ends an open stream quietly,
+  // and a cut network leaves it open.
   await streamAnswered;
   await expect
     .poll(() => finishedPulls)
