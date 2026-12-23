@@ -66,6 +66,13 @@ const PHONE_LIMIT_MS = 10_000;
 const PULLED = z.object({
   items: z.array(z.object({ name: z.string(), isDeleted: z.boolean() })),
 });
+// Twice every other test's limit. A scenario opens two devices, the first one
+// waits 7 s by design, and another session's checks on the same machine, which
+// are usual, have made them take up to 2.4 times as long. It's only room to
+// finish in: what a scenario asserts is its own limits, above.
+const SCENARIO_LIMIT_MS = 60_000;
+
+test.describe.configure({ timeout: SCENARIO_LIMIT_MS });
 
 test('shows on the wall both items that a phone checked off offline, within 5 s of the phone coming back online', async ({
   page: phone,
