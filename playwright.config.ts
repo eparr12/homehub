@@ -1,21 +1,26 @@
 import { defineConfig, devices } from '@playwright/test';
-import {
-  TEST_LOGIN_HEADERS,
-  TEST_SERVER_ORIGIN,
-} from './tests/e2e/test-server.ts';
+import { TEST_LOGIN_HEADERS } from './tests/e2e/test-server.ts';
 
 // A spec runs in every project unless its name ends in wall.spec.ts, which
 // only the wall runs, or phone.spec.ts, which only the phones run. A new spec
 // can't miss every project by being left out of a list.
 const WALL_SPECS = /wall\.spec\.ts$/;
 const PHONE_SPECS = /phone\.spec\.ts$/;
+// A broken build can fail every test at its 30 s timeout, and the e2e job has
+// to end as failed, with its report, inside its limit (ci.yml).
+const MAX_FAILURES_IN_CI = 10;
+const NO_LIMIT = 0;
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  // Every test gets its own browser context, so any two can run at once
-  // (TEST-8).
+  // Builds the app, once, before any test. No webServer: each test starts a
+  // server of its own, whose origin is its baseURL (tests/e2e/fixtures.ts).
+  globalSetup: './tests/e2e/global-setup.ts',
+  // Every test gets a server and a browser context of its own, so any two can
+  // run at once (TEST-8).
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
+  maxFailures: process.env.CI ? MAX_FAILURES_IN_CI : NO_LIMIT,
   // A flaky test is fixed or quarantined, never retried until it passes
   // (TEST-9).
   retries: 0,
@@ -25,7 +30,6 @@ export default defineConfig({
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
   ],
   use: {
-    baseURL: TEST_SERVER_ORIGIN,
     extraHTTPHeaders: TEST_LOGIN_HEADERS,
     trace: 'retain-on-failure',
   },
@@ -50,11 +54,4 @@ export default defineConfig({
       use: devices['Pixel 10'],
     },
   ],
-  webServer: {
-    command: 'npm run build && node tests/e2e/start-server.ts',
-    url: `${TEST_SERVER_ORIGIN}/api/health`,
-    // Never another server: whatever holds the port runs with its own
-    // database. A taken port stops the run with "is already used".
-    reuseExistingServer: false,
-  },
 });

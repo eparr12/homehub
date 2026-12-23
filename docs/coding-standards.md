@@ -221,7 +221,7 @@ npm scripts are the single entry point for people, Claude Code and CI:
 | --- | --- |
 | `npm run dev` | Server in watch mode (`node --watch`) plus the Vite dev server, which proxies /api, /media and /api/events |
 | `npm run check` | Typecheck the three configs, ESLint, Prettier check, Vitest; the gate for every task (AI-4) |
-| `npm run e2e` | Playwright against a production build with a temporary data folder |
+| `npm run e2e` | Playwright against a production build, each test with a server and a temporary data folder of its own |
 | `npm run build` | Production web build into dist/web |
 | `npm start` | `node src/server/main.ts`, which is what the container runs |
 
