@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   captureLogs,
   makeTempDir,
@@ -55,6 +56,20 @@ interface MutationRow {
   readonly processed_at: number;
 }
 
+// A rule as the table holds it, with each JSON column as its text (DATA-3).
+interface ThemeRuleRow {
+  readonly key: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly yearly_date: string;
+  readonly lead_days: number | null;
+  readonly trail_days: number | null;
+  readonly priority: number;
+  readonly enabled: number;
+  readonly artwork: string;
+  readonly quotes: string;
+}
+
 // GLOB, not LIKE: in LIKE, the underscore in sqlite_ is a wildcard.
 const USER_TABLES_SQL = `
   SELECT name, strict FROM pragma_table_list
@@ -71,6 +86,7 @@ const INDEXES_SQL = `
   WHERE origin <> 'pk'`;
 const INDEX_COLUMNS_SQL =
   'SELECT name FROM pragma_index_info(?) ORDER BY seqno';
+const INDEX_ORIGINS_SQL = 'SELECT origin FROM pragma_index_list(?)';
 const INSERT_ITEM_SQL = `
   INSERT INTO grocery_items (
     id, name, category, quantity, notes, status, added_by, device,
@@ -82,6 +98,20 @@ const INSERT_ITEM_SQL = `
 const INSERT_MUTATION_SQL = `
   INSERT INTO processed_mutations (mutation_id, status, reason, processed_at)
   VALUES (:mutation_id, :status, :reason, :processed_at)`;
+const INSERT_THEME_RULE_SQL = `
+  INSERT INTO theme_rules (
+    key, name, kind, yearly_date, lead_days, trail_days, priority, enabled,
+    artwork, quotes
+  ) VALUES (
+    :key, :name, :kind, :yearly_date, :lead_days, :trail_days, :priority,
+    :enabled, :artwork, :quotes
+  )`;
+// By rowid, which is the order that the migration inserts the rules in.
+const SEEDED_RULES_SQL = `
+  SELECT key, name, kind, yearly_date, lead_days, trail_days, priority, enabled
+  FROM theme_rules ORDER BY rowid`;
+const SEEDED_ARTWORK_SQL =
+  'SELECT key, artwork FROM theme_rules ORDER BY rowid';
 
 const UPGRADED_AT = Temporal.Instant.from('2026-12-01T09:30:00Z');
 const SYNC_VERSION_BEFORE_UPGRADE = 7;
@@ -144,6 +174,182 @@ const REJECTED_MUTATION: MutationRow = {
   reason: 'item-deleted',
 };
 
+// The rules that the migration seeds, in its order, written out here apart
+// from the SQL, so that a slip in either one fails a test.
+const SEEDED_RULES: readonly Omit<ThemeRuleRow, 'artwork' | 'quotes'>[] = [
+  {
+    key: 'spring',
+    name: 'Spring',
+    kind: 'season',
+    yearly_date: '{"type":"fixed","month":3,"day":20}',
+    lead_days: null,
+    trail_days: null,
+    priority: 10,
+    enabled: 1,
+  },
+  {
+    key: 'summer',
+    name: 'Summer',
+    kind: 'season',
+    yearly_date: '{"type":"fixed","month":6,"day":21}',
+    lead_days: null,
+    trail_days: null,
+    priority: 10,
+    enabled: 1,
+  },
+  {
+    key: 'fall',
+    name: 'Fall',
+    kind: 'season',
+    yearly_date: '{"type":"fixed","month":9,"day":22}',
+    lead_days: null,
+    trail_days: null,
+    priority: 10,
+    enabled: 1,
+  },
+  {
+    key: 'winter',
+    name: 'Winter',
+    kind: 'season',
+    yearly_date: '{"type":"fixed","month":12,"day":21}',
+    lead_days: null,
+    trail_days: null,
+    priority: 10,
+    enabled: 1,
+  },
+  {
+    key: 'halloween',
+    name: 'Halloween',
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":10,"day":31}',
+    lead_days: 30,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'thanksgiving',
+    name: 'Thanksgiving',
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":11,"weekday":4,"n":4}',
+    lead_days: 6,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'christmas',
+    name: 'Christmas',
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":12,"day":25}',
+    lead_days: 24,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'newyear',
+    name: "New Year's",
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":1,"day":1}',
+    lead_days: 6,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'july4',
+    name: '4th of July',
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":7,"day":4}',
+    lead_days: 5,
+    trail_days: 1,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'easter',
+    name: 'Easter',
+    kind: 'holiday',
+    yearly_date: '{"type":"easter"}',
+    lead_days: 6,
+    trail_days: 0,
+    priority: 100,
+    enabled: 0,
+  },
+];
+
+// Each emoji is an escape, so that a migration file that lost one, to an
+// editor's encoding for example, fails.
+const SEEDED_ARTWORK = [
+  { key: 'spring', artwork: '{"type":"emoji","emoji":"\u{1F337}"}' },
+  { key: 'summer', artwork: '{"type":"emoji","emoji":"\u{1F31E}"}' },
+  { key: 'fall', artwork: '{"type":"emoji","emoji":"\u{1F342}"}' },
+  { key: 'winter', artwork: '{"type":"emoji","emoji":"\u{26C4}"}' },
+  { key: 'halloween', artwork: '{"type":"emoji","emoji":"\u{1F383}"}' },
+  { key: 'thanksgiving', artwork: '{"type":"emoji","emoji":"\u{1F983}"}' },
+  { key: 'christmas', artwork: '{"type":"emoji","emoji":"\u{1F384}"}' },
+  { key: 'newyear', artwork: '{"type":"emoji","emoji":"\u{1F389}"}' },
+  { key: 'july4', artwork: '{"type":"emoji","emoji":"\u{1F386}"}' },
+  { key: 'easter', artwork: '{"type":"emoji","emoji":"\u{1F423}"}' },
+];
+
+// A rule's quotes, read loosely: which fields each one has, and what they
+// hold, is for a test to say.
+const quotesSchema = z.array(z.record(z.string(), z.unknown()));
+
+// A seeded quote's fields in their order, each with no space at either end,
+// and the text 140 characters long at most.
+const SEEDED_QUOTE: readonly (readonly [string, unknown])[] = [
+  ['text', expect.stringMatching(/^(?=.{1,140}$)\S(.*\S)?$/)],
+  ['author', expect.stringMatching(/^\S(.*\S)?$/)],
+];
+
+// Made up. Its lead and trail days are at their lower bound, so that a CHECK
+// tightened by one refuses it, and its priority is above every seeded rule's,
+// so that a CHECK at today's highest does too.
+const HOLIDAY_RULE: ThemeRuleRow = {
+  key: 'picnic',
+  name: 'Picnic Day',
+  kind: 'holiday',
+  yearly_date: '{"type":"fixed","month":8,"day":1}',
+  lead_days: 0,
+  trail_days: 0,
+  priority: 200,
+  enabled: 1,
+  artwork: '{"type":"emoji","emoji":"\u{1F9FA}"}',
+  quotes: '[{"text":"Bring a blanket.","author":"Alex Example"}]',
+};
+
+// Made up, and off. A season lasts until the next one starts, so it has no
+// lead or trail days.
+const SEASON_RULE: ThemeRuleRow = {
+  ...HOLIDAY_RULE,
+  key: 'mud',
+  name: 'Mud Season',
+  kind: 'season',
+  yearly_date: '{"type":"fixed","month":4,"day":1}',
+  lead_days: null,
+  trail_days: null,
+  priority: 10,
+  enabled: 0,
+};
+
+// Each value set here is past a limit that belongs to the schema that reads a
+// rule.
+const RULE_PAST_THE_LIMITS: ThemeRuleRow = {
+  ...HOLIDAY_RULE,
+  // Capitals, spaces and 510 characters.
+  key: `Not A Key ${'k'.repeat(500)}`,
+  name: 'n'.repeat(500),
+  yearly_date: '{"type":"fullMoon","month":13}',
+  lead_days: 9999,
+  trail_days: 9999,
+  priority: -5,
+  artwork: '{"type":"image","file":"lanterns.webp"}',
+  quotes: '[{"text":"","source":"A letter","year":1856}]',
+};
+
 /** An instant as the tables hold it: epoch milliseconds in UTC (DATA-3). */
 function epochMs(instant: string): number {
   return Temporal.Instant.from(instant).epochMilliseconds;
@@ -192,6 +398,28 @@ function mutationRows(db: Database.Database): unknown[] {
     .all();
 }
 
+function insertThemeRule(db: Database.Database, rule: ThemeRuleRow): void {
+  db.prepare<ThemeRuleRow>(INSERT_THEME_RULE_SQL).run(rule);
+}
+
+/** One rule, whole, by its key: the table holds the seeded ones too. */
+function themeRule(
+  db: Database.Database,
+  key: string,
+): ThemeRuleRow | undefined {
+  return db
+    .prepare<[string], ThemeRuleRow>('SELECT * FROM theme_rules WHERE key = ?')
+    .get(key);
+}
+
+/** A rule's quotes, parsed. It throws when there's no such rule. */
+function quotesOf(
+  db: Database.Database,
+  key: string,
+): z.infer<typeof quotesSchema> {
+  return quotesSchema.parse(JSON.parse(themeRule(db, key)?.quotes ?? ''));
+}
+
 /**
  * Copies every migration but the newest into `dir`, and returns the newest
  * one's number, which is the count, because the migrator refuses a gap.
@@ -214,6 +442,7 @@ describe('the migrations', () => {
       { name: 'grocery_items', strict: 1 },
       { name: 'processed_mutations', strict: 1 },
       { name: 'sync_state', strict: 1 },
+      { name: 'theme_rules', strict: 1 },
     ]);
   });
 
@@ -483,5 +712,230 @@ describe('processed_mutations', () => {
     expect(() => {
       insertMutation(db, REJECTED_MUTATION);
     }).toThrow('UNIQUE constraint failed: processed_mutations.mutation_id');
+  });
+});
+
+describe('theme_rules', () => {
+  it('has exactly its columns, each with its type, NOT NULL but lead_days and trail_days, and none with a default', async () => {
+    const db = await openMigratedDatabase();
+
+    const columns = columnDefinitions(db, 'theme_rules');
+
+    expect(columns).toEqual([
+      'key TEXT NOT NULL PRIMARY KEY',
+      'name TEXT NOT NULL',
+      'kind TEXT NOT NULL',
+      'yearly_date TEXT NOT NULL',
+      'lead_days INTEGER',
+      'trail_days INTEGER',
+      'priority INTEGER NOT NULL',
+      'enabled INTEGER NOT NULL',
+      'artwork TEXT NOT NULL',
+      'quotes TEXT NOT NULL',
+    ]);
+  });
+
+  // The primary key's index is counted here, because a list without it would
+  // also be empty for a table that isn't there.
+  it("has no index but its primary key's", async () => {
+    const db = await openMigratedDatabase();
+
+    const origins = db.prepare(INDEX_ORIGINS_SQL).pluck().all('theme_rules');
+
+    expect(origins).toEqual(['pk']);
+  });
+
+  it('starts with the four seasons and six holidays, all on but Easter', async () => {
+    const db = await openMigratedDatabase();
+
+    const rules = db.prepare(SEEDED_RULES_SQL).all();
+
+    expect(rules).toEqual(SEEDED_RULES);
+  });
+
+  it('starts with an emoji for each rule as its artwork', async () => {
+    const db = await openMigratedDatabase();
+
+    const artwork = db.prepare(SEEDED_ARTWORK_SQL).all();
+
+    expect(artwork).toEqual(SEEDED_ARTWORK);
+  });
+
+  it.each(SEEDED_RULES)(
+    'starts with 3 to 5 quotes for $key, each a text of at most 140 characters, then its author',
+    async ({ key }) => {
+      const db = await openMigratedDatabase();
+
+      const quotes = quotesOf(db, key);
+
+      expect(quotes.length).toBeOneOf([3, 4, 5]);
+      // As entries, because toEqual ignores the order of an object's fields.
+      expect(quotes.map((quote) => Object.entries(quote))).toEqual(
+        quotes.map(() => SEEDED_QUOTE),
+      );
+    },
+  );
+
+  it('starts with no quote used twice', async () => {
+    const db = await openMigratedDatabase();
+
+    const texts = SEEDED_RULES.flatMap(({ key }) => quotesOf(db, key)).map(
+      ({ text }) => text,
+    );
+
+    const repeated = texts.filter((text, i) => texts.indexOf(text) !== i);
+    expect(repeated).toEqual([]);
+  });
+
+  it('takes a holiday with 0 lead and 0 trail days', async () => {
+    const db = await openMigratedDatabase();
+
+    insertThemeRule(db, HOLIDAY_RULE);
+
+    expect(themeRule(db, HOLIDAY_RULE.key)).toEqual(HOLIDAY_RULE);
+  });
+
+  it('takes a season with no lead or trail days, off', async () => {
+    const db = await openMigratedDatabase();
+
+    insertThemeRule(db, SEASON_RULE);
+
+    expect(themeRule(db, SEASON_RULE.key)).toEqual(SEASON_RULE);
+  });
+
+  // A limit that may grow lives in the schema that reads a rule alone
+  // (DATA-12), so this fails when a CHECK holds one.
+  it("takes a rule past each limit that's for its reader to check", async () => {
+    const db = await openMigratedDatabase();
+
+    insertThemeRule(db, RULE_PAST_THE_LIMITS);
+
+    expect(themeRule(db, RULE_PAST_THE_LIMITS.key)).toEqual(
+      RULE_PAST_THE_LIMITS,
+    );
+  });
+
+  // The JSON's shape is the reader's to check too: the table asks only
+  // whether it's JSON (DATA-3).
+  it.each<{ what: string; rule: ThemeRuleRow }>([
+    {
+      what: 'a yearly date that is a string',
+      rule: { ...HOLIDAY_RULE, yearly_date: '"easter"' },
+    },
+    {
+      what: 'artwork that is a list',
+      rule: { ...HOLIDAY_RULE, artwork: '["kite.webp","basket.webp"]' },
+    },
+    {
+      what: 'quotes that are an object',
+      rule: { ...HOLIDAY_RULE, quotes: '{"en":[],"fr":[]}' },
+    },
+  ])('takes $what', async ({ rule }) => {
+    const db = await openMigratedDatabase();
+
+    insertThemeRule(db, rule);
+
+    expect(themeRule(db, rule.key)).toEqual(rule);
+  });
+
+  it.each<{ what: string; rule: ThemeRuleRow; check: string }>([
+    {
+      // With no lead or trail days, so that only the kind is wrong: with
+      // them, a kind that isn't holiday breaks the two-way CHECKs too.
+      what: 'a kind off the list',
+      rule: { ...SEASON_RULE, kind: 'birthday' },
+      check: 'kind_season_or_holiday',
+    },
+    {
+      what: "a yearly date that isn't JSON",
+      rule: { ...HOLIDAY_RULE, yearly_date: 'Oct 15' },
+      check: 'yearly_date_is_json',
+    },
+    {
+      what: 'an empty yearly date',
+      rule: { ...HOLIDAY_RULE, yearly_date: '' },
+      check: 'yearly_date_is_json',
+    },
+    {
+      what: 'lead days of -1',
+      rule: { ...HOLIDAY_RULE, lead_days: -1 },
+      check: 'lead_days_at_least_0',
+    },
+    {
+      what: 'trail days of -1',
+      rule: { ...HOLIDAY_RULE, trail_days: -1 },
+      check: 'trail_days_at_least_0',
+    },
+    {
+      what: 'an enabled flag of 2',
+      rule: { ...HOLIDAY_RULE, enabled: 2 },
+      check: 'enabled_0_or_1',
+    },
+    {
+      what: 'an enabled flag of -1',
+      rule: { ...HOLIDAY_RULE, enabled: -1 },
+      check: 'enabled_0_or_1',
+    },
+    {
+      what: "artwork that isn't JSON",
+      rule: { ...HOLIDAY_RULE, artwork: '\u{1F9FA}' },
+      check: 'artwork_is_json',
+    },
+    {
+      what: 'quotes cut short',
+      rule: { ...HOLIDAY_RULE, quotes: '[{"text":"Bring a blanket.",' },
+      check: 'quotes_is_json',
+    },
+    {
+      what: 'a holiday with no lead days',
+      rule: { ...HOLIDAY_RULE, lead_days: null },
+      check: 'lead_days_exactly_when_holiday',
+    },
+    {
+      what: 'a holiday with no trail days',
+      rule: { ...HOLIDAY_RULE, trail_days: null },
+      check: 'trail_days_exactly_when_holiday',
+    },
+    {
+      what: 'a season with 0 lead days',
+      rule: { ...SEASON_RULE, lead_days: 0 },
+      check: 'lead_days_exactly_when_holiday',
+    },
+    {
+      what: 'a season with 0 trail days',
+      rule: { ...SEASON_RULE, trail_days: 0 },
+      check: 'trail_days_exactly_when_holiday',
+    },
+  ])('refuses $what, by $check', async ({ rule, check }) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertThemeRule(db, rule);
+    }).toThrow(`CHECK constraint failed: ${check}`);
+  });
+
+  it.each([
+    'key',
+    'name',
+    'kind',
+    'yearly_date',
+    'priority',
+    'enabled',
+    'artwork',
+    'quotes',
+  ])('refuses a rule without its %s', async (column) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertThemeRule(db, { ...HOLIDAY_RULE, [column]: null });
+    }).toThrow(`NOT NULL constraint failed: theme_rules.${column}`);
+  });
+
+  it('refuses a second rule under a seeded key', async () => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertThemeRule(db, { ...HOLIDAY_RULE, key: 'christmas' });
+    }).toThrow('UNIQUE constraint failed: theme_rules.key');
   });
 });
