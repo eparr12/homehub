@@ -89,6 +89,29 @@ describe('WallGrid', () => {
     expect(dialog.textContent).toContain('Content of One');
   });
 
+  it('shows a card with a FullContent full screen in its place, and its Content on the grid', () => {
+    renderGrid({
+      cards: [
+        { ...CARDS[0], FullContent: () => <p>All of One</p> },
+        ...CARDS.slice(1),
+      ],
+    });
+    const texts = ['Content of One', 'All of One'];
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'One' });
+    const grid = screen.getByRole('main');
+    expect({
+      fullScreen: texts.filter(
+        (text) => within(dialog).queryByText(text) !== null,
+      ),
+      onTheGrid: texts.filter(
+        (text) => within(grid).queryByText(text) !== null,
+      ),
+    }).toEqual({ fullScreen: ['All of One'], onTheGrid: ['Content of One'] });
+  });
+
   it('closes the full-screen card and returns focus to the card', async () => {
     renderGrid();
     const card = screen.getByRole('button', { name: 'One' });

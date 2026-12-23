@@ -89,7 +89,7 @@ async function settle(): Promise<void> {
   await act(() => vi.advanceTimersByTimeAsync(0));
 }
 
-/** A stand-in for window: the service worker container, reload and visibility. */
+/** A stand-in for window: the service worker container, reload, visibility and keystrokes. */
 function createFakePage({ hasController = true } = {}) {
   const controller: object | null = hasController ? {} : null;
   const serviceWorker = Object.assign(new EventTarget(), { controller });
@@ -114,7 +114,58 @@ function createFakePage({ hasController = true } = {}) {
       fakeDocument.visibilityState = state;
       fakeDocument.dispatchEvent(new Event('visibilitychange'));
     },
+    /** What a keystroke in any field of the page dispatches: an input event, which bubbles up to the document. */
+    type: () => {
+      act(() => {
+        fakeDocument.dispatchEvent(new Event('input'));
+      });
+    },
   };
+}
+
+/**
+ * Watches the listeners added to the document for that type, and returns a
+ * function that says how many of them are still there: added and never
+ * removed.
+ */
+function watchListeners(
+  document: BrowserPage['document'],
+  type: string,
+): () => number {
+  const added = vi.spyOn(document, 'addEventListener');
+  const removed = vi.spyOn(document, 'removeEventListener');
+  const listenersOf = (spy: typeof added | typeof removed) =>
+    spy.mock.calls
+      .filter(([listenedFor]) => listenedFor === type)
+      .map(([, listener]) => listener);
+  return () => {
+    const gone = listenersOf(removed);
+    return listenersOf(added).filter((listener) => !gone.includes(listener))
+      .length;
+  };
+}
+
+/**
+ * Watches the waits of a minute set from now on, as the wall's wait after a
+ * keystroke is, and returns a function that says how many of them are still
+ * set: set and never cleared.
+ */
+function watchMinuteWaits(): () => number {
+  const set = vi.spyOn(globalThis, 'setTimeout');
+  const cleared = vi.spyOn(globalThis, 'clearTimeout');
+  return () => {
+    const gone: readonly unknown[] = cleared.mock.calls.map(([wait]) => wait);
+    const waits = set.mock.calls.flatMap(([, ms], index) => {
+      const wait: unknown = set.mock.results[index]?.value;
+      return ms === 60_000 ? [wait] : [];
+    });
+    return waits.filter((wait) => !gone.includes(wait)).length;
+  };
+}
+
+/** Moves the fake clock on, and lets React render what its timers did. */
+async function wait(ms: number): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
 /** Renders `path` the way main.tsx wires the app, then settles. */
@@ -244,6 +295,32 @@ describe('/wall', () => {
     const card = screen.getByRole('region', { name: 'Status' });
 
     expect(within(card).queryByText('Server and database OK')).not.toBeNull();
+  });
+
+  // The device has never synced, so its list is empty, and the open card asks
+  // for its name first.
+  it('shows the grocery tile on the Groceries card, and the whole view once the card is opened, which offers wall', async () => {
+    await renderRoute('/wall');
+    const card = screen.getByRole('region', { name: 'Groceries' });
+    await settleUntil(
+      () => within(card).queryByText('Nothing to buy.') !== null,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Groceries' });
+    await settleUntil(() => within(dialog).queryByRole('textbox') !== null);
+    expect({
+      offered: within(dialog).getByRole<HTMLInputElement>('textbox', {
+        name: 'Device name',
+      }).value,
+      tileInTheDialog: within(dialog).queryByText('Nothing to buy.'),
+      formOnTheCard: within(card).queryByRole('form'),
+    }).toEqual({
+      offered: 'wall',
+      tileInTheDialog: null,
+      formOnTheCard: null,
+    });
   });
 });
 
@@ -420,6 +497,72 @@ describe('a new version', () => {
       hasPrompt: reloadButton() !== null,
       reloads: fake.reload.mock.calls.length,
     }).toEqual({ hasPrompt: false, reloads: 1 });
+  });
+
+  // A reload would lose a half-typed item. Each wait is a literal, so that a
+  // slip in the constant fails the test.
+  it('holds a version that is ready on the wall while someone types, until a minute after the last keystroke and not a millisecond less', async () => {
+    const fake = createFakePage();
+    await renderRoute(WALL_PATH, { page: fake.page });
+    fake.type();
+    await wait(30_000);
+    fake.type();
+    reportNewVersion();
+
+    await wait(59_999);
+    const toldWorkerTooSoon = pwa.updateServiceWorker.mock.calls.length;
+    await wait(1);
+
+    expect({
+      toldWorkerTooSoon,
+      toldWorker: pwa.updateServiceWorker.mock.calls.length,
+    }).toEqual({ toldWorkerTooSoon: 0, toldWorker: 1 });
+  });
+
+  it('takes a version that is ready on the wall at once when the last keystroke is a minute old', async () => {
+    const fake = createFakePage();
+    await renderRoute(WALL_PATH, { page: fake.page });
+    fake.type();
+    await wait(60_000);
+
+    reportNewVersion();
+
+    expect(pwa.updateServiceWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it('still shows the phone its prompt while someone types', async () => {
+    const fake = createFakePage();
+    await renderRoute('/', { page: fake.page });
+    fake.type();
+
+    reportNewVersion();
+
+    expect({
+      hasPrompt: reloadButton() !== null,
+      toldWorker: pwa.updateServiceWorker.mock.calls.length,
+    }).toEqual({ hasPrompt: true, toldWorker: 0 });
+  });
+
+  it('leaves no keystroke listener, and no wait after a keystroke, once it unmounts', async () => {
+    const fake = createFakePage();
+    const keystrokeListeners = watchListeners(fake.page.document, 'input');
+    const { unmount } = await renderRoute(WALL_PATH, { page: fake.page });
+    const minuteWaits = watchMinuteWaits();
+    fake.type();
+    const whileMounted = {
+      listeners: keystrokeListeners(),
+      waits: minuteWaits(),
+    };
+
+    unmount();
+
+    expect({
+      whileMounted,
+      afterUnmount: { listeners: keystrokeListeners(), waits: minuteWaits() },
+    }).toEqual({
+      whileMounted: { listeners: 1, waits: 1 },
+      afterUnmount: { listeners: 0, waits: 0 },
+    });
   });
 
   it('announces the prompt from a live region that was already in the page', async () => {

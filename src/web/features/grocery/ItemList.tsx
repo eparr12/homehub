@@ -32,15 +32,17 @@ interface ItemListProps extends RowControls {
 
 /**
  * The list: a section for each category with needed items, in the categories'
- * order, then the checked-off items under Bought, the latest first. Each row
- * has an Edit beside it.
+ * order, then the checked-off items under Bought, the latest first, one under
+ * another on the phone and in three columns on the wall. Each row has an Edit
+ * beside it.
  */
 export function ItemList({ items, ...controls }: ItemListProps) {
+  const styles = useLayoutStyles();
   if (items.length === 0) return <p>The list is empty.</p>;
   const groups = groupNeeded(items);
   const bought = listBought(items);
   return (
-    <div className="flex flex-col gap-6">
+    <div className={styles.sections}>
       {groups.length === 0 && <p>Nothing left to buy.</p>}
       {groups.map(({ category, items: needed }) => (
         <ItemSection

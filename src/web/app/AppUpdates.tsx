@@ -16,6 +16,12 @@ import { WALL_PATH } from './paths.ts';
  */
 export const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
+/**
+ * How long after the last keystroke the wall holds a new version back, since
+ * its reload would lose a half-typed item.
+ */
+const TYPING_QUIET_MS = 60_000;
+
 /** The parts of `window` that taking a new version uses (TS-11). */
 export interface BrowserPage {
   readonly navigator: {
@@ -32,8 +38,14 @@ export interface BrowserPage {
   readonly location: { reload(): void };
   readonly document: {
     readonly visibilityState: DocumentVisibilityState;
-    addEventListener(type: 'visibilitychange', listener: () => void): void;
-    removeEventListener(type: 'visibilitychange', listener: () => void): void;
+    addEventListener(
+      type: 'visibilitychange' | 'input',
+      listener: () => void,
+    ): void;
+    removeEventListener(
+      type: 'visibilitychange' | 'input',
+      listener: () => void,
+    ): void;
   };
 }
 
@@ -55,10 +67,11 @@ interface Registration {
 
 /**
  * The root route's component: it registers the service worker, asks for a
- * new version every hour and whenever the page becomes visible, takes one at
- * once on the wall, and hands it to the phone layout's prompt and to
- * LayoutError. It stays mounted when a layout below it throws, so a page that
- * shows "Something went wrong" still takes the fixed version.
+ * new version every hour and whenever the page becomes visible, takes one on
+ * the wall at once, or once nobody has typed there for TYPING_QUIET_MS, and
+ * hands it to the phone layout's prompt and to LayoutError. It stays mounted
+ * when a layout below it throws, so a page that shows "Something went wrong"
+ * still takes the fixed version.
  */
 export function AppUpdates() {
   const page = useBrowserPage();
@@ -77,11 +90,13 @@ export function AppUpdates() {
   });
   const apply = useApplyOnce(page, updateServiceWorker);
   useUpdateChecks(page.document, registration);
+  const isTyping = useIsTyping(page.document);
 
-  // Nobody stands at the wall to tap a prompt.
+  // Nobody stands at the wall to tap a prompt, but someone typing there
+  // would lose what they typed.
   useEffect(() => {
-    if (isWall && isReady) apply();
-  }, [isWall, isReady, apply]);
+    if (isWall && isReady && !isTyping) apply();
+  }, [isWall, isReady, isTyping, apply]);
 
   return (
     <AppUpdateContext value={{ isReady, apply }}>
@@ -132,6 +147,32 @@ function useUpdateChecks(
     if (registration === undefined) return;
     return checkForUpdates(document, registration);
   }, [document, registration]);
+}
+
+/**
+ * Whether someone is typing in the page: from an input event anywhere in the
+ * document, which each keystroke in a field fires and which bubbles up to it,
+ * until TYPING_QUIET_MS after the last one. The listener and the wait go at
+ * unmount.
+ */
+function useIsTyping(document: BrowserPage['document']): boolean {
+  const [isTyping, setIsTyping] = useState(false);
+  useEffect(() => {
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const onInput = () => {
+      setIsTyping(true);
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        setIsTyping(false);
+      }, TYPING_QUIET_MS);
+    };
+    document.addEventListener('input', onInput);
+    return () => {
+      document.removeEventListener('input', onInput);
+      clearTimeout(quiet);
+    };
+  }, [document]);
+  return isTyping;
 }
 
 /**

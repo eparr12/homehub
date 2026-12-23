@@ -100,7 +100,10 @@ export function EditItemPanel({
   };
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-4">
+    <section
+      aria-labelledby={headingId}
+      className={`flex flex-col gap-4 ${styles.sheet}`}
+    >
       <Heading
         id={headingId}
         ref={focusOnMount}

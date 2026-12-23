@@ -11,8 +11,10 @@ export interface WallCardSpec {
   readonly title: string;
   /** Tailwind classes that place the card on the grid. */
   readonly placement: string;
-  /** What the card shows; an expandable card shows it full screen too. */
+  /** What the card shows; an expandable card shows it full screen too, unless it has a FullContent. */
   readonly Content: ComponentType;
+  /** What the full-screen view shows, when that is more than the card does. */
+  readonly FullContent?: ComponentType;
   /** Whether tapping the card opens it full screen. */
   readonly isExpandable: boolean;
 }
@@ -165,7 +167,7 @@ interface FullScreenCardProps {
 
 function FullScreenCard({ card, onClose }: FullScreenCardProps) {
   const titleId = useId();
-  const { Content } = card;
+  const { Content, FullContent = Content } = card;
   return (
     <motion.div
       role="dialog"
@@ -206,7 +208,7 @@ function FullScreenCard({ card, onClose }: FullScreenCardProps) {
           </p>
         }
       >
-        <Content />
+        <FullContent />
       </ErrorBoundary>
     </motion.div>
   );
