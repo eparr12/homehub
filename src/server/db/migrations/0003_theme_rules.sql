@@ -5,9 +5,9 @@
 -- As in 0002, a CHECK holds only what can never be right and has a name
 -- (DATA-12), and no column has a DEFAULT. Of the three JSON columns, the table
 -- checks only that they hold JSON. What's in them is for the schema that reads
--- a row to check (TS-5), and so is every limit that may grow: the types of
--- date and their numbers, the most lead and trail days, the kinds of artwork,
--- a quote's fields and lengths, and the key's pattern.
+-- a row to check (TS-5), and so is every limit that may grow, such as the
+-- types of date and their numbers, the most lead and trail days, the kinds of
+-- artwork, a quote's fields and lengths, and the key's pattern.
 CREATE TABLE theme_rules (
   key TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL,

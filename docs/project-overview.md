@@ -306,7 +306,7 @@ One rule wins among the current season and the holidays that can show: the highe
 
 | Theme | Rule | Window | Priority |
 | --- | --- | --- | --- |
-| Spring, Summer, Fall, Winter | Fixed start dates; default Mar 20, Jun 21, Sep 22, Dec 21 | Until the next season starts | 10 |
+| Spring, Summer, Fall, Winter | Fixed start dates: Mar 20, Jun 21, Sep 22, Dec 21 | Until the next season starts | 10 |
 | Halloween | Fixed: Oct 31 | 30 lead days (all of October) | 100 |
 | Thanksgiving | Nth weekday: 4th Thursday of November | 6 lead days (Nov 20 to 26 in 2026) | 100 |
 | Christmas | Fixed: Dec 25 | 24 lead days (Dec 1 to 25) | 100 |
