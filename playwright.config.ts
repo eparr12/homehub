@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { TEST_LOGIN_HEADERS } from './tests/e2e/test-server.ts';
+import { WALL_DEVICE } from './tests/e2e/wall-device.ts';
 
 // A spec runs in every project unless its name ends in wall.spec.ts, which
 // only the wall runs, or phone.spec.ts, which only the phones run. A new spec
@@ -37,11 +38,7 @@ export default defineConfig({
     {
       name: 'wall',
       testIgnore: PHONE_SPECS,
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1920, height: 1080 },
-        hasTouch: true,
-      },
+      use: WALL_DEVICE,
     },
     {
       name: 'iphone',
