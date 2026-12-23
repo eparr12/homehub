@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
+import { row } from './grocery-items.ts';
 import {
   findSmallTargets,
   findViolations,
@@ -310,13 +311,6 @@ function backToTheList(page: Page): Locator {
 /** The sync line while it says that the last sync went through just now, with no change waiting. */
 function syncedJustNow(page: Page): Locator {
   return page.getByText(SYNCED_JUST_NOW, { exact: true });
-}
-
-/** The row of the item with that name, a label around its checkbox. */
-function row(page: Page, name: string): Locator {
-  return page.locator('label', {
-    has: page.getByRole('checkbox', { name, exact: true }),
-  });
 }
 
 /** Types the name on the open sheet, taps Add, and waits until it says it added it. */

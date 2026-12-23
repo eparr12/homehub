@@ -7,6 +7,7 @@ import {
   type GroceryItem,
 } from '../../src/shared/grocery/item.ts';
 import { expect, test } from './fixtures.ts';
+import { row } from './grocery-items.ts';
 import {
   findSmallTargets,
   findViolations,
@@ -356,16 +357,6 @@ function editButton(dialog: Locator, name: string): Locator {
 /** The edit sheet of the item with that name. */
 function editSheet(dialog: Locator, name: string): Locator {
   return dialog.getByRole('region', { name: `Edit ${name}`, exact: true });
-}
-
-/**
- * The row of the item with that name, a label around its checkbox. The inner
- * locator is the page's, because Playwright looks for it inside each label.
- */
-function row(dialog: Locator, name: string): Locator {
-  return dialog.locator('label', {
-    has: dialog.page().getByRole('checkbox', { name, exact: true }),
-  });
 }
 
 /** The sync line while it says that the last sync went through just now, with no change waiting. */

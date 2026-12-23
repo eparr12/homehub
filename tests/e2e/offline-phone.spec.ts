@@ -1,8 +1,7 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { v7 } from 'uuid';
 import { z } from 'zod';
-import type { GroceryIntent } from '../../src/shared/grocery/intents.ts';
 import { expect, type OpenDevice, test } from './fixtures.ts';
+import { pushItems, row } from './grocery-items.ts';
 import {
   findSmallTargets,
   findViolations,
@@ -31,8 +30,6 @@ const EGGS = 'Eggs';
 const PUSH_PATH = '/api/grocery/sync/push';
 const PULL_PATH = '/api/grocery/sync/pull';
 const PULL_EVERYTHING_PATH = `${PULL_PATH}?since=0`;
-// Fixed, so that arranging the list reads no clock (TEST-7).
-const ADDED_AT = '2026-12-05T15:30:00.000Z';
 const SYNCED_JUST_NOW = 'Synced just now.';
 const OFFLINE = 'Offline, last synced just now.';
 const ONE_WAITING = `${OFFLINE} 1 change waiting to go out, made just now.`;
@@ -82,7 +79,7 @@ test('shows on the wall both items that a phone checked off offline, within 5 s 
   expectProblem,
 }) => {
   expectProblem(PHONE_OFFLINE);
-  await pushItems(request, [MILK, EGGS]);
+  await pushItems(request, [{ name: MILK }, { name: EGGS }]);
   await openPhone(phone);
   const wall = await openWall(openDevice);
   for (const name of [MILK, EGGS]) {
@@ -159,7 +156,7 @@ test("says on a phone that's back online that checking off an item didn't go thr
   expectProblem,
 }) => {
   expectProblem(PHONE_OFFLINE);
-  await pushItems(request, [MILK]);
+  await pushItems(request, [{ name: MILK }]);
   await openPhone(phone);
   const wall = await openWall(openDevice);
   await expect(checkbox(phone, MILK)).toBeVisible();
@@ -197,29 +194,6 @@ test("says on a phone that's back online that checking off an item didn't go thr
     violations: await findViolations(phone),
   }).toEqual({ smallTargets: [], violations: [] });
 });
-
-/** Adds the items to the server's list, in that order, as another device would. */
-async function pushItems(
-  request: APIRequestContext,
-  names: readonly string[],
-): Promise<void> {
-  const mutations = names.map((name): GroceryIntent => ({
-    intent: 'AddItem',
-    mutationId: v7(),
-    itemId: v7(),
-    occurredAt: ADDED_AT,
-    device: 'other-phone',
-    name,
-    category: 'dairy',
-    quantity: 1,
-    notes: '',
-  }));
-  const pushed = await request.post(PUSH_PATH, { data: { mutations } });
-  const answer: unknown = await pushed.json();
-  expect(answer).toMatchObject({
-    results: mutations.map(() => ({ status: 'applied' })),
-  });
-}
 
 /** Every item that the server holds, deleted ones too, in the order they last changed. */
 async function readServerItems(
@@ -291,11 +265,6 @@ function checkbox(screen: Page | Locator, name: string): Locator {
 /** The same, once the item is listed under Bought. */
 function bought(screen: Page | Locator, name: string): Locator {
   return checkbox(screen.getByRole('region', { name: 'Bought' }), name);
-}
-
-/** The phone's row of the item with that name, a label around its checkbox, which a tap anywhere on it checks off. */
-function row(phone: Page, name: string): Locator {
-  return phone.locator('label', { has: checkbox(phone, name) });
 }
 
 /** The sync line while it says exactly that. The wall's tile has one too, under its open card. */

@@ -1,18 +1,15 @@
 import type { Page } from '@playwright/test';
 import { v7 } from 'uuid';
-import type { GroceryIntent } from '../../src/shared/grocery/intents.ts';
 import { expect, test } from './fixtures.ts';
+import { pushItems } from './grocery-items.ts';
 
 const EVENTS_PATH = '/api/events';
 const PULL_PATH = '/api/grocery/sync/pull';
-const PUSH_PATH = '/api/grocery/sync/push';
 // The page's first sync, and the one that its stream's opening asks for.
 const PULLS_BEFORE_THE_CHANGE = 2;
 // grocery-db.ts's name for the device's database, frozen once devices hold it.
 const DATABASE_NAME = 'homehub';
 const ITEM_NAME = 'Oat milk';
-// Fixed, so that nothing in the test reads the clock (TEST-7).
-const OCCURRED_AT = '2026-12-05T15:30:00.000Z';
 
 test("shows another device's change on an open page within seconds, through the page's one event stream", async ({
   page,
@@ -36,24 +33,11 @@ test("shows another device's change on an open page within seconds, through the 
   expect(streamTypes).toEqual(['text/event-stream']);
 
   // As another device.
-  const addItem: GroceryIntent = {
-    intent: 'AddItem',
-    mutationId: v7(),
-    itemId: v7(),
-    occurredAt: OCCURRED_AT,
-    device: 'other-phone',
-    name: ITEM_NAME,
-    category: 'dairy',
-    quantity: 1,
-    notes: '',
-  };
-  const pushed = await request.post(PUSH_PATH, {
-    data: { mutations: [addItem] },
-  });
-  const answer: unknown = await pushed.json();
+  const item = { name: ITEM_NAME, itemId: v7() };
+  const answer = await pushItems(request, [item]);
   expect(answer).toMatchObject({ results: [{ status: 'applied' }] });
 
-  await expect.poll(() => readItemName(page, addItem.itemId)).toBe(ITEM_NAME);
+  await expect.poll(() => readItemName(page, item.itemId)).toBe(ITEM_NAME);
 });
 
 /**
