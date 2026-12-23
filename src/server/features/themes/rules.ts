@@ -137,9 +137,9 @@ function describeRow(row: unknown): string {
     : 'a theme rule without a text key';
 }
 
-/** Whether a month has a day. Every month and day count, so Feb 29 does too. */
+/** Whether a month has a day, Feb 29 included. */
 function isInMonth({ month, day }: { month: number; day: number }): boolean {
-  // With no year, Temporal takes a leap year's months.
+  // A month and a day with no year, for which Temporal takes Feb 29.
   try {
     Temporal.PlainMonthDay.from({ month, day }, { overflow: 'reject' });
     return true;

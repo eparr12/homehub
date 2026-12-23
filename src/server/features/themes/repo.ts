@@ -24,9 +24,9 @@ export const ENABLED_RULES_SQL = `
   ORDER BY key`;
 
 /**
- * Creates the themes repo: the SQL for theme_rules, and no rules (ARCH-5). It
- * prepares its statement once, here, and preparing one before its table
- * exists throws, so `db` must be one that migrate() has run on.
+ * Creates the themes repo: the SQL for theme_rules, and no business rules
+ * (ARCH-5). It prepares its statement once, here, and preparing one before its
+ * table exists throws, so `db` must be one that migrate() has run on.
  */
 export function createThemesRepo(db: Database.Database): ThemesRepo {
   const selectEnabledRules = db.prepare<[]>(ENABLED_RULES_SQL);

@@ -39,7 +39,7 @@ export interface ThemesServiceDependencies {
   readonly timeZone: string;
 }
 
-/** The themes' rules, over the engine (ARCH-5). */
+/** What the themes' route asks for (ARCH-5). */
 export interface ThemesService {
   /**
    * The theme that shows now, the holidays to come and when to ask again.
