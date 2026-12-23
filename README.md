@@ -69,11 +69,13 @@ npx playwright install chromium webkit
 Then:
 
 ```sh
-npm run e2e                  # build, start a test server on 127.0.0.1:8181 and run every project
+npm run e2e                  # build, then run every project, each test with a server of its own
 npx playwright show-report   # open the last run's report, from playwright-report/
 ```
 
-The test server is the real one in production mode, with a new e2e-data/ folder for each run and a made-up login as its only allowed user, so it never touches data/. It needs port 8181 free. To run one project, add its name: `npm run e2e -- --project=iphone`.
+Each test starts a server and stops it as it ends: the real server in production mode, with a new folder in e2e-data/ for its database and a made-up login as its only allowed user, so it never touches data/. The next run deletes e2e-data/ as it starts.
+
+Playwright runs several tests at once, one in each worker, with half as many workers as the machine has logical cores. The first worker's servers listen on port 8181, the second's on 8182 and so on, so a run needs one free port for each worker from 8181 up, and a machine takes only one run at a time. `npm run e2e -- --workers=2` runs two workers. To run one project, add its name: `npm run e2e -- --project=iphone`.
 
 `npx playwright show-report` serves the report on port 9323 until you press Ctrl+C. While an earlier report is still being served there, it stops with "listen EADDRINUSE: address already in use"; `npx playwright show-report --port 9324` serves it on another port.
 
