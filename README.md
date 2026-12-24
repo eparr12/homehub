@@ -23,7 +23,7 @@ flowchart LR
     server --> db[("SQLite<br/>in a Docker volume")]
 ```
 
-A device opens `https://homehub.<tailnet>.ts.net`, and Tailscale carries the request to Tailscale Serve on the host, which adds the user's identity headers and passes it to the container on 127.0.0.1:8080. There the server refuses any request that names it by something other than one of its own names, then any /api request but the health check whose login isn't on its list, before a route answers.
+A device opens `https://homehub.<tailnet>.ts.net`, and Tailscale carries the request to Tailscale Serve on the host, which adds the user's identity headers and passes it to the container on 127.0.0.1:8080. There the server refuses any request that names it by something other than one of its own names, then any /api or /media request but the health check whose login isn't on its list, before a route answers.
 
 ## Read on
 
