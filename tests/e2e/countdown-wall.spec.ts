@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   AT_THE_LONGEST_QUOTE,
   BEFORE_THE_LONGEST_QUOTE,
+  findCuts,
   findSpills,
   IN_LINE,
   LONGEST_ANSWER,
@@ -64,6 +65,7 @@ test('shows the longest names and the longest quote whole on the open card, the 
   expect({
     page: await readOverflow(page),
     spills: await findSpills(dialog),
+    cuts: await findCuts(dialog),
     violations: await findViolations(page),
     columns: await readColumns(dialog),
     isNextBesideTheOthers:
@@ -75,6 +77,7 @@ test('shows the longest names and the longest quote whole on the open card, the 
   }).toEqual({
     page: { x: 0, y: 0 },
     spills: [],
+    cuts: [],
     violations: [],
     columns: [STACKED, STACKED, STACKED],
     isNextBesideTheOthers: true,

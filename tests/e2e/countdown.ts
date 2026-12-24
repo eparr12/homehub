@@ -137,6 +137,22 @@ export async function findSpills(box: Locator): Promise<string[]> {
   });
 }
 
+/**
+ * The texts in the box that can be cut: those whose overflow isn't visible, as
+ * truncate and a line clamp make it. The wall's card alone cuts, on purpose.
+ * findSpills misses a cut: it takes an ellipsis for meant, and a clamped text
+ * is only as tall as the lines it shows.
+ */
+export async function findCuts(box: Locator): Promise<string[]> {
+  return box
+    .locator('li > p, blockquote, figcaption')
+    .evaluateAll((texts) =>
+      texts
+        .filter((text) => getComputedStyle(text).overflow !== 'visible')
+        .map((text) => `${text.tagName.toLowerCase()} "${text.textContent}"`),
+    );
+}
+
 /** What each holiday in the box has in its columns, from the left, in the list's order. */
 export async function readColumns(box: Locator): Promise<string[]> {
   return box.locator('li').evaluateAll(

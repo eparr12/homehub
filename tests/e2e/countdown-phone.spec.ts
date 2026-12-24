@@ -1,5 +1,6 @@
 import {
   AT_THE_LONGEST_QUOTE,
+  findCuts,
   findSpills,
   IN_LINE,
   LONGEST_ANSWER,
@@ -42,11 +43,13 @@ test('shows the longest names and the longest quote whole on a page 360 px wide,
   expect({
     sideways: (await readOverflow(page)).x,
     spills: await findSpills(view),
+    cuts: await findCuts(view),
     violations: await findViolations(page),
     columns: await readColumns(view),
   }).toEqual({
     sideways: 0,
     spills: [],
+    cuts: [],
     violations: [],
     columns: [STACKED, IN_LINE, IN_LINE],
   });
