@@ -92,7 +92,7 @@ rm -r tests/e2e/screenshots
 gh run download <run-id> -n screenshots -D tests/e2e/screenshots
 ```
 
-Look at each one that Git lists before you commit it. A changed screenshot is a changed assertion, so the pull request's description says why it changed (TEST-10). One that nothing in the pull request explains is a bug to fix, never a file to commit.
+Look at each one that Git lists before you commit it. A changed screenshot is a changed assertion, so the pull request's description says why it changed (TEST-10). One that nothing in the pull request explains is a bug to fix, never a file to commit. A theme that goes leaves its three screenshots behind, and nothing notices them, so delete them with it.
 
 ## Continuous integration
 

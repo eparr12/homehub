@@ -29,8 +29,8 @@ export interface UnjudgedText {
 
 /** What axe says of a page: what's wrong, and what it couldn't tell. */
 export interface Scan {
-  readonly violations: readonly Violation[];
-  readonly unjudged: readonly UnjudgedText[];
+  readonly violations: Violation[];
+  readonly unjudged: UnjudgedText[];
 }
 
 /** A page on which axe judged every text and found nothing wrong. */
@@ -101,9 +101,7 @@ export async function findSmallTargets(
  * such as text under a button that covers it, as incomplete, and
  * themes.test.ts checks every color pair the UI draws (WEB-6).
  */
-export async function findViolations(
-  page: Page,
-): Promise<readonly Violation[]> {
+export async function findViolations(page: Page): Promise<Violation[]> {
   const { violations } = await scanPage(page);
   return violations;
 }
