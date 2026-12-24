@@ -40,6 +40,20 @@ export const ALEX_HEADERS = {
   'Tailscale-User-Name': 'Alex Example',
 } as const;
 
+/** The nth ID that countIds() gives: a UUIDv7 that sorts by `n`. */
+export function testId(n: number): string {
+  return `019ad3c2-7b00-7d1e-8f2a-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** Makes a newId that gives testId(1), testId(2) and so on, no ID twice. */
+export function countIds(): () => string {
+  let count = 0;
+  return () => {
+    count += 1;
+    return testId(count);
+  };
+}
+
 /** Creates an empty folder that's deleted when the current test finishes. */
 export function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'homehub-test-'));
@@ -77,12 +91,12 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
 
 /**
  * Builds the app on a migrated in-memory database, with a clock that reads
- * TEST_INSTANT, at home in TEST_HOME_TIME_ZONE, with no birthdays, allowing
- * ALLOWED_USERS, reporting TEST_VERSION and no photo scan yet, with a folder
- * for the photos' web versions that isn't there, and with a notifier of its
- * own, with whatever dependencies the test overrides. The notifier, the test's
- * or its own, closes when the test finishes, so that no test leaves a stream
- * held or a heartbeat running.
+ * TEST_INSTANT, the IDs of countIds(), at home in TEST_HOME_TIME_ZONE, with no
+ * birthdays, allowing ALLOWED_USERS, reporting TEST_VERSION and no photo scan
+ * yet, with a folder for the photos' web versions that isn't there, and with a
+ * notifier of its own, with whatever dependencies the test overrides. The
+ * notifier, the test's or its own, closes when the test finishes, so that no
+ * test leaves a stream held or a heartbeat running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -95,6 +109,7 @@ export async function createTestApp(
     db: await openMigratedDatabase(),
     log: captureLogs().log,
     clock: () => TEST_INSTANT,
+    newId: countIds(),
     homeTimeZone: TEST_HOME_TIME_ZONE,
     birthdays: [],
     allowedUsers: ALLOWED_USERS,

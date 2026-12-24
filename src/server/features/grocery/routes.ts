@@ -15,7 +15,7 @@ const HTTP_BAD_REQUEST = 400;
 // is a client's bug, which SYNC-9 never retries.
 const NOT_A_BATCH = `The request's body isn't a JSON batch of 1 to ${String(MAX_PUSH_MUTATIONS)} mutations.`;
 const NOT_A_VERSION =
-  "The request's query doesn't give since once, as a version in digits.";
+  "The request's query doesn't give since, or a catalogSince, once and as a version in digits.";
 
 type ResultCounts = Record<PushResult['status'], number>;
 
@@ -71,13 +71,24 @@ export function createGroceryRoutes(service: GroceryService) {
         return problem(c, HTTP_BAD_REQUEST, NOT_A_VERSION);
       }),
       (c) => {
-        const { since } = c.req.valid('query');
-        const { items, cursor, hasMore } = service.pull(since);
+        const { since, catalogSince } = c.req.valid('query');
+        const { items, cursor, hasMore, catalog } = service.pull(
+          since,
+          catalogSince,
+        );
+        // For a pull that didn't ask for the staples, both pino and JSON leave
+        // out what's undefined.
         c.set(
           'log',
-          c.get('log').child({ since, items: items.length, cursor, hasMore }),
+          c.get('log').child({
+            since,
+            items: items.length,
+            staples: catalog?.staples.length,
+            cursor,
+            hasMore,
+          }),
         );
-        return c.json({ items, cursor, hasMore }, HTTP_OK);
+        return c.json({ items, cursor, hasMore, catalog }, HTTP_OK);
       },
     );
 }

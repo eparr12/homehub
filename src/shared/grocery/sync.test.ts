@@ -445,3 +445,58 @@ describe('pullQuerySchema', () => {
     }).toThrow(TypeError);
   });
 });
+
+// The staples' cursor, by the same rules, for an app that asks for them.
+describe('pullQuerySchema, given a catalogSince', () => {
+  it.each([
+    { catalogSince: '0', version: 0 },
+    { catalogSince: '1042', version: 1042 },
+    { catalogSince: '9007199254740991', version: 9007199254740991 },
+  ])(
+    'reads catalogSince=$catalogSince as the version $version',
+    ({ catalogSince, version }) => {
+      expect(pullQuerySchema.parse({ since: '5', catalogSince })).toEqual({
+        since: 5,
+        catalogSince: version,
+      });
+    },
+  );
+
+  // Every app from before the catalog sends none, and must get the answer it
+  // knows, so a missing one is never read as 0.
+  it('takes a query without one, and adds none', () => {
+    expect(pullQuerySchema.parse({ since: '5' })).toStrictEqual({ since: 5 });
+  });
+
+  it.each([
+    { what: 'an empty one', catalogSince: '' },
+    { what: 'a space', catalogSince: ' ' },
+    { what: 'a negative one', catalogSince: '-1' },
+    { what: 'one with a plus sign', catalogSince: '+1' },
+    { what: 'a fraction', catalogSince: '1.5' },
+    { what: 'an exponent', catalogSince: '1e3' },
+    { what: 'a leading zero', catalogSince: '007' },
+    { what: 'a trailing line break', catalogSince: '5\n' },
+    { what: 'a word', catalogSince: 'latest' },
+    {
+      what: 'the first number past the largest safe integer',
+      catalogSince: '9007199254740992',
+    },
+    {
+      what: 'one given twice, which Hono hands over as an array',
+      catalogSince: ['1', '2'],
+    },
+    { what: 'a number, not text', catalogSince: 5 },
+    { what: 'null', catalogSince: null },
+  ])('refuses $what', ({ catalogSince }) => {
+    expect(
+      pullQuerySchema.safeParse({ since: '5', catalogSince }).success,
+    ).toBe(false);
+  });
+
+  it('refuses one with no since', () => {
+    expect(pullQuerySchema.safeParse({ catalogSince: '5' }).success).toBe(
+      false,
+    );
+  });
+});

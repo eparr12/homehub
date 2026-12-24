@@ -49,15 +49,23 @@ export const pushRequestSchema = z
 
 export type PushRequest = z.infer<typeof pushRequestSchema>;
 
+// A query string is text, so a version arrives as digits and comes out as a
+// number, no larger than Number.MAX_SAFE_INTEGER. One that's given twice is
+// refused, because Hono's validator hands it over as an array.
+const versionSchema = z
+  .string()
+  .regex(VERSION_DIGITS)
+  .transform(Number)
+  .pipe(z.int());
+
 /**
- * What a pull sends: since, the version the client has every change up to.
- * A query string is text, so since arrives as digits and comes out as a
- * number, no larger than Number.MAX_SAFE_INTEGER. A missing since is refused,
- * and so is a repeated one, which Hono's validator hands over as an array. A
- * field it doesn't know is dropped.
+ * What a pull sends: since, the version the client has every change of an
+ * item up to, and catalogSince, the same for the staples, from a client that
+ * asks for them too. A missing since is refused. A missing catalogSince stays
+ * missing, and never reads as 0, because a client that sends none is an app
+ * from before the staples, which can't read one. A field it doesn't know is
+ * dropped.
  */
 export const pullQuerySchema = z
-  .object({
-    since: z.string().regex(VERSION_DIGITS).transform(Number).pipe(z.int()),
-  })
+  .object({ since: versionSchema, catalogSince: versionSchema.optional() })
   .readonly();

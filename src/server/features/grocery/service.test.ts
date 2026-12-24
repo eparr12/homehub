@@ -8,7 +8,13 @@ import {
   type GroceryItem,
   groceryItemSchema,
 } from '../../../shared/grocery/item.ts';
-import { openMigratedDatabase } from '../../test-support.ts';
+import type { Staple } from '../../../shared/grocery/staples.ts';
+import { countIds, openMigratedDatabase, testId } from '../../test-support.ts';
+import {
+  type CatalogRepo,
+  type ChangedStaple,
+  createCatalogRepo,
+} from './catalog-repo.ts';
 import {
   type ChangedItem,
   createGroceryRepo,
@@ -272,6 +278,13 @@ const MARK_FROM_A_NEWER_IMAGE = {
   device: 'sam-phone',
 } as const satisfies GroceryIntent;
 
+// From a device whose clock is a day ahead.
+const MARK_EGGS_TOMORROW = {
+  ...MARK_EGGS,
+  mutationId: mutationId(23),
+  occurredAt: '2026-11-29T16:08:41.530Z',
+} as const satisfies GroceryIntent;
+
 const PUSHED_INTENTS: readonly GroceryIntent[] = [
   ADD_MILK,
   ADD_EGGS,
@@ -296,6 +309,7 @@ const PUSHED_INTENTS: readonly GroceryIntent[] = [
   MOVE_EGGS_AS_ADDED,
   DELETE_MILK_UNDER_ADD_MILKS_ID,
   MARK_FROM_A_NEWER_IMAGE,
+  MARK_EGGS_TOMORROW,
 ];
 
 const MILK = itemFrom(ADD_MILK);
@@ -326,6 +340,16 @@ const BREAD_DELETED: GroceryItem = {
   ...BREAD,
   isDeleted: true,
   updatedAt: DELETE_BREAD.occurredAt,
+};
+
+// What MARK_EGGS makes of an empty catalog.
+const EGGS_STAPLE: Staple = {
+  id: testId(1),
+  name: 'Eggs',
+  category: 'dairy',
+  purchaseCount: 1,
+  lastPurchasedAt: MARK_EGGS.occurredAt,
+  placement: 'ranked',
 };
 
 const APPLIED = { status: 'applied' } as const;
@@ -384,11 +408,13 @@ function itemFrom(add: AddItem): GroceryItem {
 async function openService(): Promise<{
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
+  readonly catalogRepo: CatalogRepo;
   readonly service: GroceryService;
   readonly notices: readonly Notice[];
 }> {
   const db = await openMigratedDatabase();
   const repo = createGroceryRepo(db);
+  const catalogRepo = createCatalogRepo(db);
   const notices: Notice[] = [];
   const onChanged = (syncVersion: number): void => {
     notices.push({ syncVersion, inTransaction: db.inTransaction });
@@ -396,10 +422,13 @@ async function openService(): Promise<{
   return {
     db,
     repo,
+    catalogRepo,
     service: createGroceryService({
       db,
       repo,
+      catalogRepo,
       clock: () => PUSHED_AT,
+      newId: countIds(),
       onChanged,
     }),
     notices,
@@ -423,6 +452,22 @@ function storeItems(
   })();
 }
 
+/** Stores `count` staples, each at a version of its own from 1, in one transaction. */
+function storeStaples(
+  db: Database.Database,
+  catalogRepo: CatalogRepo,
+  count: number,
+): void {
+  db.transaction(() => {
+    for (let n = 1; n <= count; n += 1) {
+      catalogRepo.upsert(
+        { ...EGGS_STAPLE, id: testId(n), name: `Staple ${String(n)}` },
+        n,
+      );
+    }
+  })();
+}
+
 function setSyncStateVersion(db: Database.Database, version: number): void {
   db.prepare('UPDATE sync_state SET version = ? WHERE id = 1').run(version);
 }
@@ -434,6 +479,11 @@ function syncStateVersion(db: Database.Database): unknown {
 /** Every stored item with its version, oldest change first and then by ID. */
 function storedItems(repo: GroceryRepo): readonly ChangedItem[] {
   return repo.listItemsChangedSince(0, PULL_PAGE_SIZE);
+}
+
+/** Every staple with its version, oldest change first and then by ID. */
+function storedStaples(catalogRepo: CatalogRepo): readonly ChangedStaple[] {
+  return catalogRepo.listChangedSince(0, PULL_PAGE_SIZE);
 }
 
 /** processed_mutations, row by row, as SQLite holds it. */
@@ -467,11 +517,13 @@ function rejectedRecord(id: string, reason: string): unknown {
 function groceryTables(db: Database.Database): {
   readonly syncState: unknown[];
   readonly items: unknown[];
+  readonly staples: unknown[];
   readonly mutations: unknown[];
 } {
   return {
     syncState: db.prepare('SELECT * FROM sync_state').all(),
     items: db.prepare('SELECT * FROM grocery_items ORDER BY id').all(),
+    staples: db.prepare('SELECT * FROM catalog_items ORDER BY id').all(),
     mutations: records(db),
   };
 }
@@ -695,6 +747,115 @@ describe('pull, page by page', () => {
         pages,
         arrived: itemIds(count),
       });
+    },
+  );
+});
+
+// What the staples a pull brings look like is the repo's to test. Here: which
+// ones, their cursor, and hasMore, for the app that asks for them alone.
+describe('pull, given a catalogSince', () => {
+  // Every number differs, so a cursor or a since read from the other kind
+  // shows.
+  it("answers the staples changed after it, oldest change first and then by ID, with the last one's version as their cursor", async () => {
+    const { repo, catalogRepo, service } = await openService();
+    const milk: Staple = { ...EGGS_STAPLE, id: testId(3), name: 'Milk' };
+    const bread: Staple = { ...EGGS_STAPLE, id: testId(2), name: 'Bread' };
+    catalogRepo.upsert(EGGS_STAPLE, 2);
+    catalogRepo.upsert(milk, 4);
+    catalogRepo.upsert(bread, 4);
+    repo.upsertItem({ ...NEEDED, id: itemId(1) }, 3);
+    repo.upsertItem({ ...NEEDED, id: itemId(2) }, 7);
+
+    expect(service.pull(3, 2)).toEqual({
+      items: [{ ...NEEDED, id: itemId(2) }],
+      cursor: 7,
+      hasMore: false,
+      catalog: { staples: [bread, milk], cursor: 4 },
+    });
+  });
+
+  // A device's first ask, once the app that it runs knows of the staples.
+  it('answers every staple from 0 to a device that has every item', async () => {
+    const { repo, catalogRepo, service } = await openService();
+    repo.upsertItem(NEEDED, 5);
+    catalogRepo.upsert(EGGS_STAPLE, 1);
+
+    expect(service.pull(5, 0)).toEqual({
+      items: [],
+      cursor: 5,
+      hasMore: false,
+      catalog: { staples: [EGGS_STAPLE], cursor: 1 },
+    });
+  });
+
+  it.each([
+    { what: 'at the last change', catalogSince: 3 },
+    { what: 'past the last change', catalogSince: 4 },
+  ])(
+    'answers no staples, itself as their cursor and no more, $what',
+    async ({ catalogSince }) => {
+      const { repo, catalogRepo, service } = await openService();
+      repo.upsertItem(NEEDED, 1);
+      catalogRepo.upsert(EGGS_STAPLE, 3);
+
+      expect(service.pull(1, catalogSince)).toEqual({
+        items: [],
+        cursor: 1,
+        hasMore: false,
+        catalog: { staples: [], cursor: catalogSince },
+      });
+    },
+  );
+
+  // An app from before the catalog can't read a staple, so it would pull for
+  // ever for one that waits.
+  it('answers no catalog without one, and no more though a staple waits', async () => {
+    const { repo, catalogRepo, service } = await openService();
+    repo.upsertItem(NEEDED, 1);
+    catalogRepo.upsert(EGGS_STAPLE, 3);
+
+    expect(service.pull(0)).toStrictEqual({
+      items: [NEEDED],
+      cursor: 1,
+      hasMore: false,
+    });
+  });
+
+  // A hasMore read from one kind alone passes one of the two.
+  it.each([
+    {
+      items: 501,
+      staples: 1,
+      pages: [
+        { items: 500, staples: 1, hasMore: true },
+        { items: 1, staples: 0, hasMore: false },
+      ],
+    },
+    {
+      items: 1,
+      staples: 501,
+      pages: [
+        { items: 1, staples: 500, hasMore: true },
+        { items: 0, staples: 1, hasMore: false },
+      ],
+    },
+  ])(
+    'has more while either kind has, so two pulls bring both: items $items, staples $staples',
+    async ({ items, staples, pages }) => {
+      const { db, repo, catalogRepo, service } = await openService();
+      storeItems(db, repo, items, 1);
+      storeStaples(db, catalogRepo, staples);
+
+      const first = service.pull(0, 0);
+      const second = service.pull(first.cursor, first.catalog?.cursor);
+
+      expect(
+        [first, second].map((page) => ({
+          items: page.items.length,
+          staples: page.catalog?.staples.length,
+          hasMore: page.hasMore,
+        })),
+      ).toEqual(pages);
     },
   );
 });
@@ -1055,7 +1216,9 @@ describe('push', () => {
     const service = createGroceryService({
       db,
       repo,
+      catalogRepo: createCatalogRepo(db),
       clock,
+      newId: countIds(),
       onChanged: () => undefined,
     });
 
@@ -1068,6 +1231,132 @@ describe('push', () => {
         appliedRecord(ADD_EGGS.mutationId),
         appliedRecord(MARK_EGGS.mutationId),
       ],
+    });
+  });
+});
+
+// What the catalog makes of a change is catalog.test.ts's to test. Here: that
+// the push tells it of each change, as it was and as it is, in its own
+// transaction, and of nothing else.
+describe('push, counting what we buy', () => {
+  it('counts each check-off of a push at the version of its item, as one change', async () => {
+    const { repo, catalogRepo, service, notices } = await openService();
+    service.push([ADD_MILK, ADD_EGGS], ACTOR);
+
+    const outcome = service.push([MARK_EGGS, MARK_MILK], ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      staples: storedStaples(catalogRepo),
+      notices: notices.length,
+    }).toEqual({
+      outcome: { syncVersion: 2, results: [APPLIED, APPLIED], changes: 2 },
+      items: [
+        { syncVersion: 2, item: MILK_CHECKED_OFF },
+        { syncVersion: 2, item: EGGS_CHECKED_OFF },
+      ],
+      staples: [
+        { syncVersion: 2, staple: EGGS_STAPLE },
+        {
+          syncVersion: 2,
+          staple: { ...EGGS_STAPLE, id: testId(2), name: 'Milk' },
+        },
+      ],
+      notices: 2,
+    });
+  });
+
+  it('takes the purchase along when a bought item is renamed', async () => {
+    const { catalogRepo, service } = await openService();
+    service.push([ADD_EGGS, MARK_EGGS], ACTOR);
+
+    service.push([RENAME_EGGS_AS_ADDED], ACTOR);
+
+    expect(storedStaples(catalogRepo)).toEqual([
+      {
+        syncVersion: 2,
+        staple: { ...EGGS_STAPLE, purchaseCount: 0, lastPurchasedAt: null },
+      },
+      {
+        syncVersion: 2,
+        staple: {
+          ...EGGS_STAPLE,
+          id: testId(2),
+          name: RENAME_EGGS_AS_ADDED.name,
+        },
+      },
+    ]);
+  });
+
+  it("counts a check-off from a clock that runs ahead at the push's own instant, and leaves the item its time", async () => {
+    const { repo, catalogRepo, service } = await openService();
+
+    service.push([ADD_EGGS, MARK_EGGS_TOMORROW], ACTOR);
+
+    expect({
+      item: repo.getItem(ADD_EGGS.itemId)?.purchasedAt,
+      staples: storedStaples(catalogRepo),
+    }).toEqual({
+      item: '2026-11-29T16:08:41.530Z',
+      staples: [
+        {
+          syncVersion: 1,
+          // PUSHED_AT, as the item schema spells it.
+          staple: {
+            ...EGGS_STAPLE,
+            lastPurchasedAt: '2026-11-28T16:10:02.537Z',
+          },
+        },
+      ],
+    });
+  });
+
+  // The staple was last bought a week before the eggs, because the 12 hours
+  // would hide a purchase that's counted twice.
+  it.each([
+    { what: 'a replay', earlier: [ADD_EGGS, MARK_EGGS], batch: [MARK_EGGS] },
+    {
+      what: 'a second check-off',
+      earlier: [ADD_EGGS, MARK_EGGS],
+      batch: [MARK_EGGS_AGAIN],
+    },
+    {
+      what: 'a rejected check-off',
+      earlier: [ADD_EGGS, DELETE_EGGS],
+      batch: [MARK_EGGS],
+    },
+    { what: 'an added item', earlier: [ADD_MILK], batch: [ADD_EGGS] },
+  ])('leaves the catalog as it was for $what', async ({ earlier, batch }) => {
+    const { catalogRepo, service } = await openService();
+    service.push(earlier, ACTOR);
+    const staple: Staple = {
+      ...EGGS_STAPLE,
+      name: 'EGGS',
+      purchaseCount: 4,
+      lastPurchasedAt: '2026-11-21T10:00:00.000Z',
+    };
+    catalogRepo.upsert(staple, 1);
+
+    service.push(batch, ACTOR);
+
+    expect(storedStaples(catalogRepo)).toEqual([{ syncVersion: 1, staple }]);
+  });
+
+  it('rolls the whole push back when SQLite refuses the staple', async () => {
+    const { db, service, notices } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    db.exec(`
+      CREATE TEMP TRIGGER refuse_staple BEFORE INSERT ON catalog_items
+      BEGIN
+        SELECT RAISE(ABORT, '${REFUSAL}');
+      END;`);
+    const before = groceryTables(db);
+
+    expect(() => service.push([ADD_EGGS, MARK_MILK], ACTOR)).toThrow(REFUSAL);
+    expect({ tables: groceryTables(db), notices: notices.length }).toEqual({
+      tables: before,
+      notices: 1,
     });
   });
 });

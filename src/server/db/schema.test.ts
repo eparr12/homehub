@@ -91,6 +91,18 @@ interface PhotoRow {
   readonly created_at: number;
 }
 
+// A staple as the table holds it, with its last purchase in epoch
+// milliseconds (DATA-3).
+interface StapleRow {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly purchase_count: number;
+  readonly last_purchased_at: number | null;
+  readonly placement: string;
+  readonly sync_version: number;
+}
+
 // GLOB, not LIKE: in LIKE, the underscore in sqlite_ is a wildcard.
 const USER_TABLES_SQL = `
   SELECT name, strict FROM pragma_table_list
@@ -138,12 +150,23 @@ const INSERT_PHOTO_SQL = `
     :focal_length, :aperture, :shutter, :iso, :keywords, :is_favorite,
     :is_removed, :created_at
   )`;
+const INSERT_STAPLE_SQL = `
+  INSERT INTO catalog_items (
+    id, name, category, purchase_count, last_purchased_at, placement,
+    sync_version
+  ) VALUES (
+    :id, :name, :category, :purchase_count, :last_purchased_at, :placement,
+    :sync_version
+  )`;
 // By rowid, which is the order that the migrations insert the rules in.
 const SEEDED_RULES_SQL = `
   SELECT key, name, kind, yearly_date, lead_days, trail_days, priority, enabled
   FROM theme_rules ORDER BY rowid`;
 const SEEDED_ARTWORK_SQL =
   'SELECT key, artwork FROM theme_rules ORDER BY rowid';
+
+// The migration that makes the staples catalog and fills it from the list.
+const CATALOG_MIGRATION = 6;
 
 const UPGRADED_AT = Temporal.Instant.from('2026-12-01T09:30:00Z');
 const SYNC_VERSION_BEFORE_UPGRADE = 7;
@@ -564,6 +587,39 @@ const PHOTO_PAST_THE_OTHER_LIMITS: PhotoRow = {
   created_at: 0,
 };
 
+// Bought once, in the first push of all, so its count and its version are the
+// lowest that a purchase can leave.
+const BOUGHT_ONCE: StapleRow = {
+  id: '019ad3c2-7b00-7d1e-8f2a-9e0f1a2b3c4d',
+  name: 'Eggs',
+  category: 'dairy',
+  purchase_count: 1,
+  last_purchased_at: PURCHASED_AT,
+  placement: 'ranked',
+  sync_version: 1,
+};
+
+// Its one purchase went to another name.
+const HIDDEN_AT_0: StapleRow = {
+  ...BOUGHT_ONCE,
+  purchase_count: 0,
+  last_purchased_at: null,
+  placement: 'hidden',
+};
+
+// Each value set here is past one of today's limits, which the shared schemas
+// hold. Its last purchase was at the epoch, as on a phone whose clock had been
+// reset.
+const STAPLE_PAST_THE_LIMITS: StapleRow = {
+  ...BOUGHT_ONCE,
+  id: 'NOT A UUIDV7',
+  name: 'n'.repeat(81),
+  category: 'garden',
+  purchase_count: 1_000_000,
+  last_purchased_at: 0,
+  placement: 'pinned',
+};
+
 /** An instant as the tables hold it: epoch milliseconds in UTC (DATA-3). */
 function epochMs(instant: string): number {
   return Temporal.Instant.from(instant).epochMilliseconds;
@@ -642,16 +698,54 @@ function photoRows(db: Database.Database): unknown[] {
   return db.prepare('SELECT * FROM photos ORDER BY id').all();
 }
 
+function insertStaple(db: Database.Database, staple: StapleRow): void {
+  db.prepare<StapleRow>(INSERT_STAPLE_SQL).run(staple);
+}
+
+function stapleRows(db: Database.Database): unknown[] {
+  return db.prepare('SELECT * FROM catalog_items ORDER BY id').all();
+}
+
+/** Copies the migrations numbered from `first` to `last` into `dir`. */
+function copyMigrations(dir: string, first: number, last: number): void {
+  const files = readdirSync(MIGRATIONS_DIR).toSorted();
+  for (const file of files.slice(first - 1, last)) {
+    copyFileSync(join(MIGRATIONS_DIR, file), join(dir, file));
+  }
+}
+
 /**
  * Copies every migration but the newest into `dir`, and returns the newest
  * one's number, which is the count, because the migrator refuses a gap.
  */
 function copyEarlierMigrations(dir: string): number {
-  const files = readdirSync(MIGRATIONS_DIR).toSorted();
-  for (const file of files.slice(0, -1)) {
-    copyFileSync(join(MIGRATIONS_DIR, file), join(dir, file));
-  }
-  return files.length;
+  const newest = readdirSync(MIGRATIONS_DIR).length;
+  copyMigrations(dir, 1, newest - 1);
+  return newest;
+}
+
+/**
+ * The database that the catalog's migration leaves of a list with these items,
+ * inserted in their order. The migrations before it run first and those after
+ * it never do, so that this goes on testing the one that ran on the host.
+ */
+async function fillFrom(items: readonly ItemRow[]): Promise<Database.Database> {
+  const root = makeTempDir();
+  const options = {
+    migrationsDir: join(root, 'migrations'),
+    backupsDir: join(root, 'backups'),
+    clock: () => UPGRADED_AT,
+    log: captureLogs().log,
+  };
+  mkdirSync(options.migrationsDir);
+  mkdirSync(options.backupsDir);
+  const db = openTestDatabase(':memory:');
+  copyMigrations(options.migrationsDir, 1, CATALOG_MIGRATION - 1);
+  await migrate(db, options);
+  for (const item of items) insertItem(db, item);
+  copyMigrations(options.migrationsDir, CATALOG_MIGRATION, CATALOG_MIGRATION);
+  await migrate(db, options);
+  return db;
 }
 
 describe('the migrations', () => {
@@ -661,6 +755,7 @@ describe('the migrations', () => {
     const tables = db.prepare<[], TableInfo>(USER_TABLES_SQL).all();
 
     expect(tables).toEqual([
+      { name: 'catalog_items', strict: 1 },
       { name: 'grocery_items', strict: 1 },
       { name: 'photos', strict: 1 },
       { name: 'processed_mutations', strict: 1 },
@@ -1352,5 +1447,233 @@ describe('photos', () => {
     expect(() => {
       insertPhoto(db, { ...NEWER_SAVE, sha256: FULL_PHOTO.sha256 });
     }).toThrow('UNIQUE constraint failed: photos.sha256');
+  });
+});
+
+describe('catalog_items', () => {
+  it('has exactly its columns, each with its type, NOT NULL but last_purchased_at, and none with a default', async () => {
+    const db = await openMigratedDatabase();
+
+    const columns = columnDefinitions(db, 'catalog_items');
+
+    expect(columns).toEqual([
+      'id TEXT NOT NULL PRIMARY KEY',
+      'name TEXT NOT NULL',
+      'category TEXT NOT NULL',
+      'purchase_count INTEGER NOT NULL',
+      'last_purchased_at INTEGER',
+      'placement TEXT NOT NULL',
+      'sync_version INTEGER NOT NULL',
+    ]);
+  });
+
+  // SQLite makes and names the index that keeps a name unique, and the push
+  // finds a staple's name in it.
+  it('has two indexes of its own, one on sync_version and then id, and a unique one on name', async () => {
+    const db = await openMigratedDatabase();
+
+    const tableIndexes = indexes(db, 'catalog_items');
+
+    expect(tableIndexes).toEqual([
+      {
+        name: 'catalog_items_by_sync_version',
+        unique: 0,
+        partial: 0,
+        columns: ['sync_version', 'id'],
+      },
+      {
+        name: 'sqlite_autoindex_catalog_items_2',
+        unique: 1,
+        partial: 0,
+        columns: ['name'],
+      },
+    ]);
+  });
+
+  // A limit that may grow lives in the shared schemas alone (DATA-12), so the
+  // last of these fails when a CHECK holds one.
+  it.each([
+    { what: 'a staple bought once', staple: BOUGHT_ONCE },
+    {
+      what: 'a hidden staple with a count of 0 and no time',
+      staple: HIDDEN_AT_0,
+    },
+    {
+      what: "a pinned staple past each of today's limits",
+      staple: STAPLE_PAST_THE_LIMITS,
+    },
+  ])('takes $what', async ({ staple }) => {
+    const db = await openMigratedDatabase();
+
+    insertStaple(db, staple);
+
+    expect(stapleRows(db)).toEqual([staple]);
+  });
+
+  it.each<{ what: string; staple: StapleRow; check: string }>([
+    {
+      what: 'a count of -1',
+      staple: { ...HIDDEN_AT_0, purchase_count: -1 },
+      check: 'purchase_count_at_least_0',
+    },
+    {
+      what: 'a purchase with no time',
+      staple: { ...BOUGHT_ONCE, last_purchased_at: null },
+      check: 'last_purchased_at_exactly_when_purchased',
+    },
+    {
+      what: 'a time with no purchase',
+      staple: { ...BOUGHT_ONCE, purchase_count: 0 },
+      check: 'last_purchased_at_exactly_when_purchased',
+    },
+    {
+      what: 'a placement off the list',
+      staple: { ...BOUGHT_ONCE, placement: 'archived' },
+      check: 'placement_ranked_pinned_or_hidden',
+    },
+    {
+      what: 'a sync version of 0',
+      staple: { ...BOUGHT_ONCE, sync_version: 0 },
+      check: 'sync_version_at_least_1',
+    },
+  ])('refuses $what, by $check', async ({ staple, check }) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertStaple(db, staple);
+    }).toThrow(`CHECK constraint failed: ${check}`);
+  });
+
+  it.each([
+    'id',
+    'name',
+    'category',
+    'purchase_count',
+    'placement',
+    'sync_version',
+  ])('refuses a staple without its %s', async (column) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertStaple(db, { ...BOUGHT_ONCE, [column]: null });
+    }).toThrow(`NOT NULL constraint failed: catalog_items.${column}`);
+  });
+
+  it('refuses a second staple under one ID', async () => {
+    const db = await openMigratedDatabase();
+    insertStaple(db, BOUGHT_ONCE);
+
+    expect(() => {
+      insertStaple(db, { ...BOUGHT_ONCE, name: 'Milk' });
+    }).toThrow('UNIQUE constraint failed: catalog_items.id');
+  });
+
+  it('refuses a second staple under one name in another letter case', async () => {
+    const db = await openMigratedDatabase();
+    insertStaple(db, BOUGHT_ONCE);
+
+    expect(() => {
+      insertStaple(db, { ...BOUGHT_ONCE, id: 'staple-2', name: 'eGGS' });
+    }).toThrow('UNIQUE constraint failed: catalog_items.name');
+  });
+});
+
+// What the catalog starts with: what we'd bought by then, counted from the
+// list's rows.
+describe("the catalog's migration", () => {
+  it('makes no staple of a list on which nothing was bought', async () => {
+    const db = await fillFrom([
+      NEEDED_ITEM,
+      { ...NEEDED_ITEM, id: 'item-2', name: 'Milk', is_deleted: 1 },
+    ]);
+
+    expect(stapleRows(db)).toEqual([]);
+  });
+
+  it('makes a staple of each name bought, a removed item too, and leaves the items as they were', async () => {
+    const eggs = { ...PURCHASED_DELETED_ITEM, id: 'item-1' };
+    const milk: ItemRow = {
+      ...PURCHASED_DELETED_ITEM,
+      id: 'item-2',
+      name: 'Milk',
+      purchased_at: ADDED_AT,
+      is_deleted: 0,
+      sync_version: 8,
+    };
+
+    const db = await fillFrom([eggs, milk]);
+
+    expect({ staples: stapleRows(db), items: itemRows(db) }).toEqual({
+      staples: [
+        { ...BOUGHT_ONCE, id: 'item-1', sync_version: 3 },
+        {
+          ...BOUGHT_ONCE,
+          id: 'item-2',
+          name: 'Milk',
+          last_purchased_at: ADDED_AT,
+          sync_version: 8,
+        },
+      ],
+      items: [eggs, milk],
+    });
+  });
+
+  // The third purchase comes a millisecond less than 12 hours after the second
+  // and is its trip's, and the second comes exactly 12 hours after the first.
+  // The latest is neither the first nor the last by row, by ID, by version or
+  // by when it last changed, so a staple that took its values from any other
+  // row shows, and so does a gap measured in any order but the purchases'.
+  it('counts four purchases of a name on three trips as three, and gives the staple the values of the latest', async () => {
+    const eggs: ItemRow = { ...NEEDED_ITEM, status: 'purchased' };
+    const second: ItemRow = {
+      ...eggs,
+      id: 'item-5',
+      category: 'other',
+      purchased_at: epochMs('2026-11-10T21:00:00.000Z'),
+      updated_at: epochMs('2026-11-10T21:00:00.000Z'),
+      sync_version: 2,
+    };
+    const latest: ItemRow = {
+      ...eggs,
+      id: 'item-3',
+      name: 'EGGS',
+      category: 'deli',
+      purchased_at: epochMs('2026-11-20T18:30:00.250Z'),
+      updated_at: epochMs('2026-11-20T18:30:00.250Z'),
+      sync_version: 6,
+    };
+    const third: ItemRow = {
+      ...eggs,
+      id: 'item-1',
+      name: 'eggs',
+      category: 'pantry',
+      purchased_at: epochMs('2026-11-11T08:59:59.999Z'),
+      updated_at: epochMs('2026-11-11T08:59:59.999Z'),
+      sync_version: 4,
+    };
+    // Twelve of them, and its notes changed after every other purchase.
+    const first: ItemRow = {
+      ...eggs,
+      id: 'item-2',
+      quantity: 12,
+      purchased_at: epochMs('2026-11-10T09:00:00.000Z'),
+      updated_at: epochMs('2026-11-28T09:00:00.000Z'),
+      sync_version: 9,
+    };
+    const needed: ItemRow = { ...NEEDED_ITEM, id: 'item-4', sync_version: 7 };
+
+    const db = await fillFrom([second, latest, needed, third, first]);
+
+    expect(stapleRows(db)).toEqual([
+      {
+        id: 'item-3',
+        name: 'EGGS',
+        category: 'deli',
+        purchase_count: 3,
+        last_purchased_at: epochMs('2026-11-20T18:30:00.250Z'),
+        placement: 'ranked',
+        sync_version: 6,
+      },
+    ]);
   });
 });

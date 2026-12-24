@@ -113,6 +113,7 @@ const server = serve(
       db,
       log,
       clock,
+      newId: v7,
       homeTimeZone,
       birthdays,
       allowedUsers,
