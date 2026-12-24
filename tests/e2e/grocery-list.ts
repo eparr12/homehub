@@ -18,6 +18,10 @@ export const SYNCED_JUST_NOW = 'Synced just now.';
 export interface ItemToPush {
   readonly name: string;
   readonly itemId?: string;
+  /** How many to buy: 1 when it doesn't say. */
+  readonly quantity?: number;
+  /** None when it doesn't say. */
+  readonly notes?: string;
   /** Whether it's checked off as well. */
   readonly isBought?: boolean;
 }
@@ -32,7 +36,13 @@ export async function pushItems(
   items: readonly ItemToPush[],
 ): Promise<unknown> {
   const mutations = items.flatMap(
-    ({ name, itemId = v7(), isBought = false }): GroceryIntent[] => {
+    ({
+      name,
+      itemId = v7(),
+      quantity = 1,
+      notes = '',
+      isBought = false,
+    }): GroceryIntent[] => {
       const added = { itemId, occurredAt: ADDED_AT, device: 'other-phone' };
       const add: GroceryIntent = {
         intent: 'AddItem',
@@ -40,8 +50,8 @@ export async function pushItems(
         ...added,
         name,
         category: 'dairy',
-        quantity: 1,
-        notes: '',
+        quantity,
+        notes,
       };
       if (!isBought) return [add];
       return [add, { intent: 'MarkPurchased', mutationId: v7(), ...added }];

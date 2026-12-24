@@ -29,9 +29,12 @@ for (const theme of THEMES) {
     page,
     request,
   }) => {
-    // Before the page opens, so that nothing on it moves.
+    // Before the page opens, so that nothing on it moves. Two to buy, because
+    // only two rows of one section have a line between them, and one of them
+    // with a quantity and notes, so that everything a row can show is there.
     await pushItems(request, [
       { name: TO_BUY },
+      { name: 'Yogurt', quantity: 2, notes: 'Plain' },
       { name: BOUGHT, isBought: true },
     ]);
     await openWithAnswer(page, '/', answerWith(theme), CHRISTMAS_EVE);
