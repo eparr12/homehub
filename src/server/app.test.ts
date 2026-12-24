@@ -19,6 +19,10 @@ import {
 
 // Hono's method for middleware added with use() and handlers added with all().
 const ANY_METHOD = 'ALL';
+// Its path for a use() that names none.
+const ANY_PATH = '/*';
+// Never read: no request in these tests asks for a photo.
+const NO_PHOTOS_DIR = 'no-photos';
 // Route parameters and wildcards, replaced so that a request matches its route.
 const PATH_PATTERN_PARTS = /:[^/]+|\*/g;
 
@@ -33,6 +37,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosWebDir: NO_PHOTOS_DIR,
       notifier: createChangeNotifier(),
     });
 
@@ -57,6 +62,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosWebDir: NO_PHOTOS_DIR,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -130,6 +136,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosWebDir: NO_PHOTOS_DIR,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -176,12 +183,15 @@ describe('GET /api/me', () => {
 
 describe('route registration', () => {
   // A route registered above the identity middleware would skip it, because
-  // Hono runs handlers in the order they were added (SRV-6).
-  it('answers 401 without an identity on every /api route but GET /api/health', async () => {
+  // Hono runs handlers in the order they were added (SRV-6). Left out are only
+  // the health check and what runs for every path: the middleware above the
+  // routes, and below them the web app's files, which are open.
+  it('answers 401 without an identity on every route but GET /api/health', async () => {
     const app = await createTestApp();
     const guarded = app.routes.filter(
       ({ method, path }) =>
-        path.startsWith('/api/') && !(method === 'GET' && path === HEALTH_PATH),
+        !(method === ANY_METHOD && path === ANY_PATH) &&
+        !(method === 'GET' && path === HEALTH_PATH),
     );
 
     const answers = await Promise.all(
@@ -204,6 +214,8 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/grocery/sync/pull 401');
     expect(answers).toContain('GET /api/events 401');
     expect(answers).toContain('GET /api/themes/current 401');
+    expect(answers).toContain('GET /api/photos 401');
+    expect(answers).toContain('GET /media/photos/:id/:file 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { z } from 'zod';
 import type { PhotoMetadata } from './metadata.ts';
 
 /** A photo whose files the server has made. */
@@ -19,6 +20,22 @@ export interface Photo extends PhotoMetadata {
 /** What tells whether a new file is another save of a photo. */
 export type ShownPhoto = Pick<Photo, 'id' | 'fileName' | 'isFavorite'>;
 
+/** What the photo list is made of. */
+export type ListedPhoto = Pick<
+  Photo,
+  | 'id'
+  | 'takenLocal'
+  | 'width'
+  | 'height'
+  | 'camera'
+  | 'focalLength'
+  | 'aperture'
+  | 'shutter'
+  | 'iso'
+  | 'keywords'
+  | 'isFavorite'
+>;
+
 /** The photos table's reads and writes. */
 export interface PhotosRepo {
   /**
@@ -28,6 +45,15 @@ export interface PhotosRepo {
   readonly findIdBySha256: (sha256: string) => string | undefined;
   /** The photos taken at this second that haven't been removed, by ID. */
   readonly listShownTakenAt: (takenLocal: string) => readonly ShownPhoto[];
+  /**
+   * The photos after this ID that haven't been removed, at most `limit` of
+   * them, by ID, which is the order they were added in (TS-9). Every ID comes
+   * after ''.
+   */
+  readonly listShownAfter: (
+    id: string,
+    limit: number,
+  ) => readonly ListedPhoto[];
   /** Adds a photo to the rotation. A second one of the same file throws. */
   readonly insertPhoto: (photo: Photo) => void;
   /** Takes a photo out of the rotation. Its row and its files stay. */
@@ -57,6 +83,24 @@ interface PhotoRow {
 
 type ShownPhotoRow = Pick<PhotoRow, 'id' | 'file_name' | 'is_favorite'>;
 
+type ListedPhotoRow = Pick<
+  PhotoRow,
+  | 'id'
+  | 'taken_local'
+  | 'width'
+  | 'height'
+  | 'camera'
+  | 'focal_length'
+  | 'aperture'
+  | 'shutter'
+  | 'iso'
+  | 'keywords'
+  | 'is_favorite'
+>;
+
+// The keywords column's JSON (TS-5).
+const keywordsSchema = z.array(z.string());
+
 const SELECT_ID_BY_SHA256_SQL = 'SELECT id FROM photos WHERE sha256 = ?';
 
 /**
@@ -69,6 +113,19 @@ export const SHOWN_TAKEN_AT_SQL = `
   FROM photos
   WHERE taken_local = ? AND is_removed = 0
   ORDER BY id`;
+
+/**
+ * listShownAfter's query, exported so that a test can read its plan. It starts
+ * at the ID in the primary key's own index, whose order is the list's, so
+ * nothing scans or sorts (DATA-8).
+ */
+export const SHOWN_AFTER_SQL = `
+  SELECT id, taken_local, width, height, camera, focal_length, aperture,
+    shutter, iso, keywords, is_favorite
+  FROM photos
+  WHERE id > ? AND is_removed = 0
+  ORDER BY id
+  LIMIT ?`;
 
 // A plain INSERT, never OR IGNORE or OR REPLACE, so that a second photo of one
 // file throws.
@@ -97,6 +154,9 @@ export function createPhotosRepo(db: Database.Database): PhotosRepo {
     SELECT_ID_BY_SHA256_SQL,
   );
   const selectShown = db.prepare<[string], ShownPhotoRow>(SHOWN_TAKEN_AT_SQL);
+  const selectShownAfter = db.prepare<[string, number], ListedPhotoRow>(
+    SHOWN_AFTER_SQL,
+  );
   const insertRow = db.prepare<PhotoRow>(INSERT_PHOTO_SQL);
   const removeRow = db.prepare<[string]>(REMOVE_PHOTO_SQL);
   return {
@@ -107,12 +167,30 @@ export function createPhotosRepo(db: Database.Database): PhotosRepo {
         fileName: row.file_name,
         isFavorite: row.is_favorite === 1,
       })),
+    listShownAfter: (id, limit) =>
+      selectShownAfter.all(id, limit).map(toListedPhoto),
     insertPhoto: (photo) => {
       insertRow.run(toRow(photo));
     },
     removePhoto: (id) => {
       removeRow.run(id);
     },
+  };
+}
+
+function toListedPhoto(row: ListedPhotoRow): ListedPhoto {
+  return {
+    id: row.id,
+    takenLocal: row.taken_local,
+    width: row.width,
+    height: row.height,
+    camera: row.camera,
+    focalLength: row.focal_length,
+    aperture: row.aperture,
+    shutter: row.shutter,
+    iso: row.iso,
+    keywords: keywordsSchema.parse(JSON.parse(row.keywords)),
+    isFavorite: row.is_favorite === 1,
   };
 }
 

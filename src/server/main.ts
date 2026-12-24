@@ -84,7 +84,7 @@ const webDir = existsSync(join(WEB_BUILD_DIR, SHELL_FILE))
   ? WEB_BUILD_DIR
   : undefined;
 if (webDir === undefined) {
-  log.info('no web build in dist/web, so the server answers /api alone');
+  log.info('no web build in dist/web, so the server has only /api and /media');
 }
 
 // Here, not in the app, so that shutDown can end every event stream (ARCH-6).
@@ -120,6 +120,7 @@ const server = serve(
       webDir,
       version,
       photoScan: inbox.lastScan,
+      photosWebDir: folders.web,
       notifier,
     }).fetch,
     hostname: config.value.host,

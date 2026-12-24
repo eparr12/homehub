@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type HolidayRule,
+  listRulesOn,
   resolveTheme,
   type SeasonRule,
   type ThemeAnswer,
@@ -298,6 +299,53 @@ const CONTESTS: {
       { ...SPRING, key: 'Zed' },
     ],
   },
+];
+
+// The keys of every rule whose dates hold a day, whichever of them shows.
+const RULES_ON_DAYS: {
+  readonly day: string;
+  readonly keys: readonly string[];
+  readonly why: string;
+  readonly rules?: readonly ThemeRule[];
+}[] = [
+  { day: '2026-08-01', keys: ['summer'], why: 'a day with no holiday' },
+  {
+    day: '2026-09-30',
+    keys: ['fall'],
+    why: "the day before Halloween's lead days",
+  },
+  {
+    day: '2026-10-01',
+    keys: ['fall', 'halloween'],
+    why: 'the first of them, with the season that it hides',
+  },
+  { day: '2026-07-05', keys: ['july4', 'summer'], why: "Jul 4's trail day" },
+  { day: '2026-07-06', keys: ['summer'], why: 'the day after it' },
+  {
+    day: '2026-10-15',
+    keys: ['fall', 'halloween', 'parade'],
+    why: "a day in two holidays' windows",
+    rules: [...RULES, PARADE],
+  },
+  {
+    day: '2026-12-26',
+    keys: ['newyear', 'winter'],
+    why: "New Year's first lead day, in the old year",
+  },
+  {
+    day: '2027-01-01',
+    keys: ['newyear', 'winter'],
+    why: "New Year's, in a season that began the year before",
+  },
+  { day: '2026-03-19', keys: ['winter'], why: 'the day before spring' },
+  { day: '2026-03-20', keys: ['spring'], why: "spring's first day" },
+  {
+    day: '2026-08-01',
+    keys: ['picnic', 'summer'],
+    why: "with a holiday below the season's priority",
+    rules: [...RULES, { ...PICNIC, priority: SUMMER.priority - 1 }],
+  },
+  { day: '2026-08-01', keys: [], why: 'with no rules', rules: [] },
 ];
 
 // Weekdays as Temporal's dayOfWeek counts them, 1 for Monday to 7 for Sunday.
@@ -654,6 +702,18 @@ describe("resolveTheme's upcoming", () => {
   it('lists a holiday as the rule it was given, not a copy', () => {
     expect(answerOn('2026-10-31').upcoming[0]?.rule).toBe(HALLOWEEN);
   });
+});
+
+describe('listRulesOn', () => {
+  // Sorted here, because the list promises no order.
+  it.each(RULES_ON_DAYS)(
+    'lists $keys on $day, $why',
+    ({ day, keys, rules = RULES }) => {
+      const listed = listRulesOn(rules, Temporal.PlainDate.from(day));
+
+      expect(listed.map(({ rule }) => rule.key).toSorted()).toEqual(keys);
+    },
+  );
 });
 
 describe('UPCOMING_HOLIDAYS', () => {

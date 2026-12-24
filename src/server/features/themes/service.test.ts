@@ -449,3 +449,60 @@ describe('current, with birthdays', () => {
     });
   });
 });
+
+describe('findPhotoThemes', () => {
+  // The clock stands in July, so that a photo that went by today's rules shows.
+  const clock = () => noonOn('2026-07-04');
+
+  it("finds a photo's themes by the stored rules and a birthday", async () => {
+    const db = await openMigratedDatabase();
+    const service = serviceOn(db, clock, { birthdays: [ALEX] });
+
+    expect(service.findPhotoThemes('2026-12-09T18:30:00', ['Easter'])).toEqual([
+      'birthday',
+      'christmas',
+      'easter',
+      'fall',
+    ]);
+  });
+
+  it.each([
+    {
+      by: 'day',
+      takenLocal: '2026-12-09T18:30:00',
+      keywords: [],
+      left: 'fall',
+    },
+    {
+      by: 'keyword',
+      takenLocal: '2026-08-01T12:00:00',
+      keywords: ['christmas'],
+      left: 'summer',
+    },
+  ])(
+    "counts a rule that's off for nothing, not even by its $by",
+    async ({ takenLocal, keywords, left }) => {
+      const db = await openMigratedDatabase();
+      db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'christmas'");
+      const service = serviceOn(db, clock);
+
+      expect(service.findPhotoThemes(takenLocal, keywords)).toEqual([left]);
+    },
+  );
+
+  // June 31, in a rule that has nothing to do with the photo.
+  it('throws, naming the rule, while the schema refuses one, and answers once the row is mended', async () => {
+    const db = await openMigratedDatabase();
+    const setSummer = db.prepare(
+      "UPDATE theme_rules SET yearly_date = ? WHERE key = 'summer'",
+    );
+    setSummer.run('{"type":"fixed","month":6,"day":31}');
+    const service = serviceOn(db, clock);
+    const find = () => service.findPhotoThemes('2026-12-09T18:30:00', []);
+    expect(find).toThrow('theme rule "summer" is invalid');
+
+    setSummer.run('{"type":"fixed","month":6,"day":21}');
+
+    expect(find()).toEqual(['christmas', 'fall']);
+  });
+});

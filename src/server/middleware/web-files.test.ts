@@ -17,9 +17,10 @@ const WEB_FILES = {
   'pwa-192x192.png': 'PNG',
   'assets/index-Btv5KHVt.js': 'console.log("app");',
   'assets/index-C7StvsKe.css': 'body{margin:0}',
-  // Where photos will be served from, so a test proves that /media never
-  // reaches the web folder, even for a file that's there.
-  'media/photos/1/wall.webp': 'WEBP',
+  // Under /media, but below no route of the server's, which would answer
+  // first. So a test proves that /media never reaches the web folder, even for
+  // a file that's there.
+  'media/art/pie.webp': 'WEBP',
 } as const;
 // Beside the web folder, where no request may reach it.
 const SECRET_FILE = 'secret.txt';
@@ -210,12 +211,7 @@ describe('web files', () => {
     },
   );
 
-  it.each([
-    '/api',
-    '/api/no-such-route',
-    '/media',
-    '/media/photos/1/wall.webp',
-  ])(
+  it.each(['/api', '/api/no-such-route', '/media', '/media/art/pie.webp'])(
     'answers %s with the 404 problem, never a file or index.html, even with an allowed login',
     async (path) => {
       const app = await createWebApp();

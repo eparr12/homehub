@@ -33,7 +33,7 @@ const noFile = () => Promise.resolve();
 
 /**
  * Stands in for webFiles when there's no web build, so the server answers
- * /api alone.
+ * only /api and /media.
  */
 export const noWebFiles: MiddlewareHandler<RequestEnv> = (_c, next) => next();
 

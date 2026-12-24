@@ -11,8 +11,8 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY vite.config.ts tsconfig.base.json ./
 COPY src ./src
-# Without index.html the server would answer /api alone and still report
-# healthy.
+# Without index.html the server would answer only /api and /media, and still
+# report healthy.
 RUN npm run build && test -f dist/web/index.html
 
 FROM base AS runtime

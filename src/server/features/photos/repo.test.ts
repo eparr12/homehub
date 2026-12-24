@@ -1,10 +1,12 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { openMigratedDatabase } from '../../test-support.ts';
 import {
   createPhotosRepo,
   type Photo,
   type PhotosRepo,
+  SHOWN_AFTER_SQL,
   SHOWN_TAKEN_AT_SQL,
 } from './repo.ts';
 
@@ -88,6 +90,9 @@ const BARE_ROW = {
   created_at: 1798126140000,
 };
 
+// More than any test here inserts.
+const MANY = 10;
+
 interface PlanLine {
   readonly detail: string;
 }
@@ -98,6 +103,18 @@ async function openRepo(): Promise<{
 }> {
   const db = await openMigratedDatabase();
   return { db, repo: createPhotosRepo(db) };
+}
+
+/** Inserts photo-4, photo-2, photo-1 and photo-3, in that order. */
+function insertFour(repo: PhotosRepo): void {
+  for (const n of [4, 2, 1, 3]) {
+    const digit = String(n);
+    repo.insertPhoto({
+      ...BARE_PHOTO,
+      id: `photo-${digit}`,
+      sha256: digit.repeat(64),
+    });
+  }
 }
 
 /** Every photo's row by its columns' names, by ID. */
@@ -202,6 +219,112 @@ describe("listShownTakenAt's query", () => {
       ),
       scans: plan.filter((line) => /\bSCAN\b/.test(line)),
     }).toEqual({ namesTheIndex: true, scans: [] });
+  });
+});
+
+describe('listShownAfter', () => {
+  // toStrictEqual, so that a value more, such as the lens or the file's name,
+  // fails, even one that's undefined.
+  it('lists what the photo list is made of, for a photo with everything and one with nothing', async () => {
+    const { repo } = await openRepo();
+    repo.insertPhoto(FULL_PHOTO);
+    repo.insertPhoto(BARE_PHOTO);
+
+    expect(repo.listShownAfter('', MANY)).toStrictEqual([
+      {
+        id: 'photo-1',
+        takenLocal: TAKEN_LOCAL,
+        width: 6000,
+        height: 4000,
+        camera: 'Made-up Camera',
+        focalLength: 45.5,
+        aperture: 2.8,
+        shutter: '1/250',
+        iso: 400,
+        keywords: ['fall', 'Lake'],
+        isFavorite: true,
+      },
+      {
+        id: 'photo-2',
+        takenLocal: null,
+        width: 30,
+        height: 20,
+        camera: null,
+        focalLength: null,
+        aperture: null,
+        shutter: null,
+        iso: null,
+        keywords: [],
+        isFavorite: false,
+      },
+    ]);
+  });
+
+  it.each([
+    { what: 'every photo', after: '', limit: MANY, listed: [1, 2, 3, 4] },
+    { what: 'the rest', after: 'photo-1', limit: MANY, listed: [2, 3, 4] },
+    {
+      what: 'as many as asked for',
+      after: 'photo-1',
+      limit: 2,
+      listed: [2, 3],
+    },
+    { what: 'nothing', after: 'photo-4', limit: MANY, listed: [] },
+  ])(
+    "lists $what after '$after', at most $limit, by ID and not as they were inserted",
+    async ({ after, limit, listed }) => {
+      const { repo } = await openRepo();
+      insertFour(repo);
+
+      expect(repo.listShownAfter(after, limit).map(({ id }) => id)).toEqual(
+        listed.map((n) => `photo-${String(n)}`),
+      );
+    },
+  );
+
+  // One photo would come, not two, if a removed one took a place in the page.
+  it('leaves out a photo that has been removed, and still lists as many as asked for', async () => {
+    const { repo } = await openRepo();
+    insertFour(repo);
+    repo.removePhoto('photo-2');
+
+    const photos = repo.listShownAfter('photo-1', 2);
+
+    expect(photos.map(({ id }) => id)).toEqual(['photo-3', 'photo-4']);
+  });
+
+  // The table holds the column to JSON, and only the schema to a list of texts
+  // (TS-5).
+  it('throws on keywords that are JSON and no list of texts', async () => {
+    const { db, repo } = await openRepo();
+    repo.insertPhoto(FULL_PHOTO);
+    db.prepare("UPDATE photos SET keywords = '[400]'").run();
+
+    expect(() => repo.listShownAfter('', MANY)).toThrow(z.ZodError);
+  });
+});
+
+describe("listShownAfter's query", () => {
+  // As above, only what matters of the plan: it starts at the ID in the
+  // primary key's own index, and nothing scans or sorts.
+  it("searches the primary key's index by the ID, and never scans or sorts", async () => {
+    const { db } = await openRepo();
+
+    const plan = db
+      .prepare<[string, number], PlanLine>(
+        `EXPLAIN QUERY PLAN ${SHOWN_AFTER_SQL}`,
+      )
+      .all('photo-1', MANY)
+      .map(({ detail }) => detail);
+
+    expect({
+      searchesById: plan.some((line) =>
+        line.includes('USING INDEX sqlite_autoindex_photos_1 (id>?)'),
+      ),
+      scansOrSorts: plan.filter((line) =>
+        /\bSCAN\b|\bTEMP B-TREE\b/.test(line),
+      ),
+    }).toEqual({ searchesById: true, scansOrSorts: [] });
   });
 });
 
