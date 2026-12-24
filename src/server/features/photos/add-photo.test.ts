@@ -495,7 +495,7 @@ describe('addPhoto', { timeout: EXIFTOOL_TIMEOUT_MS }, () => {
         return jpeg.subarray(0, jpeg.length / 2);
       },
       reason:
-        "It can't be read as a photo: VipsJpeg: premature end of JPEG image",
+        "It can't be read as a photo: VipsJpeg: premature end of JPEG image.",
     },
   ])(
     'refuses $what, named .jpg, and leaves no row and no file but the one in the inbox',

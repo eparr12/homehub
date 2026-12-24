@@ -99,7 +99,7 @@ export function createAddPhoto(dependencies: AddPhotoDependencies): AddPhoto {
     if (photoId !== undefined) return { status: 'duplicate', photoId };
     const versions = await makeWebVersions(bytes);
     if (!versions.ok) {
-      return refuse(`It can't be read as a photo: ${versions.error}`);
+      return refuse(`It can't be read as a photo: ${versions.error}.`);
     }
     return storePhoto(
       { bytes, sha256, name, versions: versions.value },
@@ -127,12 +127,12 @@ async function storePhoto(
   // that's written over or deleted below can be another photo's.
   await mkdir(webFolder);
   try {
-    await writeFile(original, bytes);
+    await writeToDisk(original, bytes);
     // From the server's copy, so that ExifTool never gets a name from outside
     // (SEC-5).
     const metadata = await readMetadata(original);
-    await writeFile(join(webFolder, 'wall.webp'), versions.wall);
-    await writeFile(join(webFolder, 'thumb.webp'), versions.thumb);
+    await writeToDisk(join(webFolder, 'wall.webp'), versions.wall);
+    await writeToDisk(join(webFolder, 'thumb.webp'), versions.thumb);
     const { width, height } = versions;
     const createdAt = clock();
     const photo = { ...metadata, id, sha256, fileName: name, width, height };
@@ -147,6 +147,16 @@ async function storePhoto(
       { cause: error },
     );
   }
+}
+
+/**
+ * Writes a file, and resolves only once it's on the disk, not just in the
+ * system's cache. Without the flush, a power cut could leave the photo's row
+ * with files that are empty or missing, and the same file again would only be
+ * a duplicate.
+ */
+function writeToDisk(path: string, bytes: Buffer): Promise<void> {
+  return writeFile(path, bytes, { flush: true });
 }
 
 /**
