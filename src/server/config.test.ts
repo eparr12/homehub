@@ -223,9 +223,9 @@ describe('parseConfig with HOME_TZ', () => {
 
 // Every name and birthday here is made up (GIT-7).
 describe('parseConfig with BIRTHDAYS', () => {
-  it('reads each name and day in the order written, trimmed, splitting a pair at its last "="', () => {
+  it('reads each name and day in the order written, trimmed', () => {
     const result = parseConfig({
-      BIRTHDAYS: ' Sam = 11-30 ,Mary Ann=02-29, Alex=05-14 , A=B =01-02',
+      BIRTHDAYS: ' Sam = 11-30 ,Mary Ann=02-29, Alex=05-14 ',
       ALLOWED_USERS,
     });
 
@@ -234,7 +234,6 @@ describe('parseConfig with BIRTHDAYS', () => {
       { name: 'Sam', month: 11, day: 30 },
       { name: 'Mary Ann', month: 2, day: 29 },
       { name: 'Alex', month: 5, day: 14 },
-      { name: 'A=B', month: 1, day: 2 },
     ]);
   });
 
@@ -265,6 +264,16 @@ describe('parseConfig with BIRTHDAYS', () => {
     { what: 'an empty entry after a last comma', entry: '' },
     { what: 'an entry with no "="', entry: 'Sam' },
     { what: 'a day with no name and no "="', entry: '11-30' },
+    // Split at its last "=", each of these three would be one birthday.
+    { what: 'a name with "=" in it', entry: 'A=B=01-02' },
+    {
+      what: 'two pairs with a semicolon between them',
+      entry: 'Sam=11-30;Quinn=01-20',
+    },
+    {
+      what: 'two pairs with a space between them',
+      entry: 'Sam=11-30 Quinn=01-20',
+    },
     { what: 'an entry with no name', entry: '=11-30' },
     { what: 'an entry with no day', entry: 'Sam=' },
     { what: 'a name of 30 characters', entry: `${'n'.repeat(30)}=11-30` },

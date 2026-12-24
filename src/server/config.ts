@@ -27,8 +27,8 @@ const FIXED_OFFSET_REGION = /^etc\//i;
 const EPOCH = Temporal.Instant.fromEpochMilliseconds(0);
 const INVALID_HOME_TZ = `Set HOME_TZ to the home's time zone by region and place, such as ${DEFAULT_HOME_TIME_ZONE}`;
 const ENTRY_SEPARATOR = ',';
-// A pair splits at its last "=": a login or a person's name may contain one,
-// a short name or a birthday's date can't.
+// A pair splits at its last "=": a login may contain one, a short name can't.
+// A birthday's splits at its first, as parseBirthday says.
 const PAIR_SEPARATOR = '=';
 const SHORT_NAME = /^[a-z0-9-]+$/;
 const MISSING_ALLOWED_USERS =
@@ -180,9 +180,13 @@ function parseBirthdays(value: string): Parsed<readonly Birthday[]> {
   return { ok: true, value: birthdays };
 }
 
-/** Splits "Name=MM-DD" at its last "=", unless either side is wrong. */
+/**
+ * Splits "Name=MM-DD" at its first "=", unless either side is wrong. A name
+ * holds no "=", so two pairs with no comma between them are refused. Split at
+ * the last one, they'd read as one birthday, with the first lost in its name.
+ */
 function parseBirthday(entry: string): Birthday | undefined {
-  const separator = entry.lastIndexOf(PAIR_SEPARATOR);
+  const separator = entry.indexOf(PAIR_SEPARATOR);
   if (separator === -1) return undefined;
   const name = entry.slice(0, separator).trim();
   const date = parseMonthAndDay(
