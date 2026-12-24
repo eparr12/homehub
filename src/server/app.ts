@@ -5,7 +5,11 @@ import { csrf } from 'hono/csrf';
 import { requestId } from 'hono/request-id';
 import { secureHeaders } from 'hono/secure-headers';
 import type { Logger } from 'pino';
-import { HEALTH_PATH, type HealthResponse } from '../shared/health.ts';
+import {
+  HEALTH_PATH,
+  type HealthResponse,
+  type PhotoScan,
+} from '../shared/health.ts';
 import type { MeResponse } from '../shared/me.ts';
 import type { AllowedUsers, Birthday } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
@@ -54,6 +58,11 @@ export interface AppDependencies {
   /** What GET /api/health reports as the version: the image's commit, or dev. */
   readonly version: string;
   /**
+   * The last scan of the photo inbox, for GET /api/health, or undefined before
+   * the first. main.ts makes the inbox, because its jobs scan it.
+   */
+  readonly photoScan: () => PhotoScan | undefined;
+  /**
    * Holds the event streams and tells them when a push has changed the list.
    * main.ts makes it, so that its shutdown can end every stream.
    */
@@ -71,6 +80,7 @@ export function createApp({
   devUser,
   webDir,
   version,
+  photoScan,
   notifier,
 }: AppDependencies) {
   // Once for the app, not per request: each repo prepares its statements as
@@ -87,14 +97,17 @@ export function createApp({
     timeZone: homeTimeZone,
     birthdays,
   });
-  const healthy: HealthResponse = { status: 'ok', database: 'ok', version };
-  // A status report, not Problem Details: Docker's health check and the wall's
-  // status tile read it, and it never carries the error or a path (SRV-6).
-  const unhealthy: HealthResponse = {
-    status: 'error',
-    database: 'error',
+  // A status report, not Problem Details, for a failed check too: Docker's
+  // health check and the wall's status tile read it, and it never carries the
+  // error or a path (SRV-6). The database alone decides the status.
+  const reportHealth = (
+    database: HealthResponse['database'],
+  ): HealthResponse => ({
+    status: database,
+    database,
     version,
-  };
+    photoScan: photoScan(),
+  });
   // Hono runs handlers in the order they're added, so the order is the
   // security boundary: a route added above ownHost or identity would skip it.
   return (
@@ -130,9 +143,9 @@ export function createApp({
       // request ID (SEC-3, SEC-8, OBS-5).
       .get(HEALTH_PATH, (c) => {
         const check = checkDatabase(db);
-        if (check.ok) return c.json(healthy, HTTP_OK);
+        if (check.ok) return c.json(reportHealth('ok'), HTTP_OK);
         c.get('log').error({ err: check.error }, 'database check failed');
-        return c.json(unhealthy, HTTP_SERVICE_UNAVAILABLE);
+        return c.json(reportHealth('error'), HTTP_SERVICE_UNAVAILABLE);
       })
       // Every route below needs an allowed Tailscale identity (SEC-3).
       .use('/api/*', identity({ allowedUsers, devUser }))

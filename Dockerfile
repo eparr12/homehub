@@ -21,7 +21,9 @@ FROM base AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATA_DIR=/data
 COPY package.json package-lock.json ./
 # Keeps npm's download cache, and the compile cache that it writes to /tmp,
-# out of the image.
+# out of the image. ExifTool, which comes with exiftool-vendored, is a Perl
+# program, and it runs on the base image's own Perl, so no package is installed
+# for it. The image job's smoke test proves it: there the server reads a photo.
 RUN --mount=type=cache,target=/root/.npm --mount=type=tmpfs,target=/tmp npm ci --omit=dev
 # A new volume takes its owner from the folder it's mounted on, so this is
 # what lets node write to the database volume.

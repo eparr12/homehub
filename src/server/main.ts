@@ -1,14 +1,25 @@
+import { once } from 'node:events';
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import { Server } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { pino } from 'pino';
+import { v7 } from 'uuid';
 import { createApp } from './app.ts';
 import { parseConfig } from './config.ts';
 import { openDatabase } from './db/connection.ts';
 import { MIGRATIONS_DIR, migrate } from './db/migrator.ts';
 import { createChangeNotifier } from './features/events/notifier.ts';
+import { createAddPhoto } from './features/photos/add-photo.ts';
+import { photoFolders } from './features/photos/folders.ts';
+import { createPhotoInbox, SCAN_INTERVAL_MS } from './features/photos/inbox.ts';
+import {
+  createExifTool,
+  readPhotoMetadata,
+} from './features/photos/metadata.ts';
+import { createPhotosRepo } from './features/photos/repo.ts';
+import { startJobs } from './jobs.ts';
 import { SHELL_FILE } from './middleware/web-files.ts';
 
 // Docker sends SIGKILL 10 s after SIGTERM, so shutdown has to finish first (SRV-8).
@@ -18,6 +29,7 @@ const SHUTDOWN_TIMEOUT_MS = 8_000;
 const IDLE_SWEEP_MS = 100;
 const DATABASE_FILE = 'homehub.db';
 const BACKUPS_FOLDER = 'backups';
+const PHOTOS_FOLDER = 'photos';
 // Found from this file, as migrator.ts finds its migrations: dist/web beside
 // src, where `npm run build` writes the web app.
 const WEB_BUILD_DIR = fileURLToPath(new URL('../../dist/web', import.meta.url));
@@ -78,6 +90,23 @@ if (webDir === undefined) {
 // Here, not in the app, so that shutDown can end every event stream (ARCH-6).
 const notifier = createChangeNotifier();
 
+// Here, so that shutDown can end it. It starts no process before a photo comes.
+const exiftool = createExifTool();
+const folders = photoFolders(join(dataDir, PHOTOS_FOLDER));
+const inbox = createPhotoInbox({
+  folders,
+  addPhoto: createAddPhoto({
+    db,
+    repo: createPhotosRepo(db),
+    folders,
+    readMetadata: (path) => readPhotoMetadata(exiftool, path),
+    clock,
+    newId: v7,
+  }),
+  clock,
+  log,
+});
+
 const server = serve(
   {
     fetch: createApp({
@@ -90,6 +119,7 @@ const server = serve(
       devUser,
       webDir,
       version,
+      photoScan: inbox.lastScan,
       notifier,
     }).fetch,
     hostname: config.value.host,
@@ -100,33 +130,54 @@ const server = serve(
   },
 );
 
-function shutDown(signal: NodeJS.Signals): void {
+// Once it listens, so that a server whose port is taken, perhaps by one that's
+// at work in the same folders, ends here and never touches a photo.
+await once(server, 'listening');
+const jobs = startJobs(
+  [{ name: 'photo inbox', intervalMs: SCAN_INTERVAL_MS, run: inbox.scan }],
+  log,
+);
+
+async function shutDown(signal: NodeJS.Signals): Promise<void> {
   log.info({ signal }, 'shutting down');
   setTimeout(() => {
     log.error({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'shutdown timed out');
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS).unref();
-  // Every device holds a stream, which never ends by itself, and close()
-  // below waits for every connection.
+  // Every device holds a stream, which never ends by itself, and stopServer()
+  // waits for every connection.
   notifier.close();
+  // Together, so that a photo that's half-way through has the whole timeout to
+  // finish in.
+  await Promise.all([stopServer(), jobs.stop()]);
+  // Only now that no job reads a photo, and no request or job uses the
+  // database.
+  await exiftool.end();
+  db.close();
+  log.info('database closed');
+}
+
+/** Resolves once the server has stopped, or if it wasn't running. */
+function stopServer(): Promise<void> {
   // close() closes only the connections that are idle as it's called, and
   // only then. Tailscale Serve keeps its connections and sends the devices'
   // requests down them, so a connection whose stream has just ended would go
   // on answering until the timeout. closeAllConnections() would also cut a
   // push whose answer is on its way out.
   const sweep = setInterval(closeIdleConnections, IDLE_SWEEP_MS);
-  server.close((error) => {
-    clearInterval(sweep);
-    // close() fails only when the server wasn't running, so either way no
-    // request can still be using the database.
-    if (error) {
-      log.error({ err: error }, 'server stop failed');
-      process.exitCode = 1;
-    } else {
-      log.info('server stopped');
-    }
-    db.close();
-    log.info('database closed');
+  return new Promise((resolve) => {
+    server.close((error) => {
+      clearInterval(sweep);
+      // close() fails only when the server wasn't running, so either way no
+      // request can still be using the database.
+      if (error) {
+        log.error({ err: error }, 'server stop failed');
+        process.exitCode = 1;
+      } else {
+        log.info('server stopped');
+      }
+      resolve();
+    });
   });
 }
 
@@ -136,5 +187,10 @@ function closeIdleConnections(): void {
   if (server instanceof Server) server.closeIdleConnections();
 }
 
-process.once('SIGTERM', shutDown);
-process.once('SIGINT', shutDown);
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    // Voided because an event's handler can't wait. A rejection reaches the
+    // uncaughtException handler above.
+    void shutDown(signal);
+  });
+}

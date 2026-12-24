@@ -1,6 +1,6 @@
 # How the host runs HomeHub, from a deploy folder that holds a copy of this
-# file, .env and data/backups (build-plan step 1.8). Every docker compose
-# command beside a copy acts on the one project homehub.
+# file, .env, data/backups and data/photos (build-plan step 1.8). Every docker
+# compose command beside a copy acts on the one project homehub.
 name: homehub
 
 services:
@@ -26,6 +26,10 @@ services:
       - database:/data
       # Finished backups, in the deploy folder, where they outlast the volume.
       - ./data/backups:/data/backups
+      # Photos, in the deploy folder too, because a browser on the host saves
+      # them into the inbox there. One mount for all their folders, because the
+      # server moves files between them, and a rename can't leave its mount.
+      - ./data/photos:/data/photos
     # Writable only at /data and /tmp (SEC-9).
     read_only: true
     tmpfs:
