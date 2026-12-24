@@ -66,8 +66,25 @@ export function createTestClock(): TestClock {
 }
 
 /**
- * Fakes the timers and Date, but not setImmediate, in which fake-indexeddb
- * does its work, so that Dexie still answers under fake timers (CLAUDE.md).
+ * Creates a clock that starts at startMs and runs on with the fake timers, as
+ * a device's does. Its advance() leaves the timers behind, as time leaves a
+ * page behind while its phone has frozen it.
+ */
+export function createRunningClock(startMs: number): TestClock {
+  const madeAt = Date.now();
+  let skippedMs = 0;
+  return {
+    now: () => startMs + skippedMs + (Date.now() - madeAt),
+    advance: (milliseconds) => {
+      skippedMs += milliseconds;
+    },
+  };
+}
+
+/**
+ * Fakes the timers, Date and performance, by whose now() Motion runs its
+ * animations, but not setImmediate, in which fake-indexeddb does its work, so
+ * that Dexie still answers under fake timers (CLAUDE.md).
  */
 export function fakeTimersForDexie(): void {
   vi.useFakeTimers({
@@ -77,6 +94,7 @@ export function fakeTimersForDexie(): void {
       'setInterval',
       'clearInterval',
       'Date',
+      'performance',
     ],
   });
 }

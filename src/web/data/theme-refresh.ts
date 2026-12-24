@@ -65,9 +65,9 @@ export function createThemeRequest(client: ApiClient): ThemeRequest {
  * Creates the refresher, which asks as it starts, as the page becomes visible,
  * at the answer's nextChangeAt and at least every THEME_REFRESH_MS, one
  * request at a time. It keeps each answer this version can read, for
- * useThemeKey, and after anything else the last one stays, however old it is
- * (ADR-0010). Nothing stops it for good, and it tells nobody of a refusal,
- * because the sync already says why (use-sync-status.ts).
+ * useThemeKey and useThemeAnswer, and after anything else the last one stays,
+ * however old it is (ADR-0010). Nothing stops it for good, and it tells nobody
+ * of a refusal, because the sync already says why (use-sync-status.ts).
  */
 export function createThemeRefresher({
   request,

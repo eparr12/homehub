@@ -19,7 +19,7 @@ import {
   createConnectivity,
 } from '../data/connectivity.ts';
 import type { MetaRow } from '../data/grocery-db.ts';
-import { createTestAppData } from '../data/test-app-data.ts';
+import { createTestAppData, type TestAppData } from '../data/test-app-data.ts';
 import { fakeTimersForDexie } from '../data/test-support.ts';
 import { settleUntil } from '../features/grocery/test-support.tsx';
 import {
@@ -148,6 +148,20 @@ async function keepTheme(app: AppData, key: string | null): Promise<void> {
       nextChangeAt: '2026-12-24T05:00:00.000Z',
     },
   });
+}
+
+/** A device that has kept an answer whose one upcoming holiday is Christmas. */
+async function createAppCountingToChristmas(): Promise<TestAppData> {
+  const app = createTestAppData();
+  await app.db.meta.put({
+    key: 'themeAnswer',
+    value: {
+      theme: null,
+      upcoming: [{ name: 'Christmas', date: '2026-12-25' }],
+      nextChangeAt: '2026-12-24T05:00:00.000Z',
+    },
+  });
+  return app;
 }
 
 /**
@@ -369,6 +383,23 @@ describe('/wall', () => {
       formOnTheCard: null,
     });
   });
+
+  // The two say the same, so their lists' classes tell them apart: a card with
+  // no FullContent would show the card's own countdown full screen.
+  it('counts down on the Countdown card, and in its larger open view once the card is tapped', async () => {
+    const app = await createAppCountingToChristmas();
+    await renderRoute('/wall', { app });
+    const card = screen.getByRole('region', { name: 'Countdown' });
+    await settleUntil(() => within(card).queryByText('Christmas') !== null);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Countdown' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Countdown' });
+    await settleUntil(() => within(dialog).queryByText('Christmas') !== null);
+    expect(within(dialog).getByRole('list').className).not.toBe(
+      within(card).getByRole('list').className,
+    );
+  });
 });
 
 describe('the phone layout', () => {
@@ -403,6 +434,20 @@ describe('the phone layout', () => {
         name: 'Device name',
       }).value,
     }).toEqual({ view: 'Groceries', offered: 'phone' });
+  });
+
+  it('counts down to the next holidays behind the Holidays link', async () => {
+    const app = await createAppCountingToChristmas();
+    await renderRoute('/', { app });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Holidays' }));
+    await settleUntil(() => screen.queryByText('Christmas') !== null);
+
+    const view = screen.getByRole('main');
+    expect({
+      title: within(view).getByRole('heading', { level: 1 }).textContent,
+      holidays: within(view).getAllByRole('listitem').length,
+    }).toEqual({ title: 'Holidays', holidays: 1 });
   });
 
   it('keeps the navigation when a view throws', async () => {
