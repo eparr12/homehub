@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { openMigratedDatabase } from '../../test-support.ts';
 import {
   createPhotosRepo,
@@ -290,6 +291,16 @@ describe('listShownAfter', () => {
     const photos = repo.listShownAfter('photo-1', 2);
 
     expect(photos.map(({ id }) => id)).toEqual(['photo-3', 'photo-4']);
+  });
+
+  // The table holds the column to JSON, and only the schema to a list of texts
+  // (TS-5).
+  it('throws on keywords that are JSON and no list of texts', async () => {
+    const { db, repo } = await openRepo();
+    repo.insertPhoto(FULL_PHOTO);
+    db.prepare("UPDATE photos SET keywords = '[400]'").run();
+
+    expect(() => repo.listShownAfter('', MANY)).toThrow(z.ZodError);
   });
 });
 

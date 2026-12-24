@@ -162,14 +162,18 @@ function writeFileIn(folder: string, name: string, bytes: Buffer): void {
 
 /**
  * Makes a photos folder with one photo's web versions, a third file beside
- * them, and a wall.webp outside the web folder. Returns the web folder.
+ * them, a wall.webp under the photo's ID in upper case, and one outside the
+ * web folder. Returns the web folder.
  */
 function makePhotosWebDir(): string {
   const photosDir = makeTempDir();
   const webDir = join(photosDir, 'web');
+  // Before the photo's own files, because Windows takes this folder for the
+  // photo's, where Linux makes two.
+  writeFileIn(join(webDir, FULL_ID.toUpperCase()), 'wall.webp', NEVER_SERVED);
   writeFileIn(join(webDir, FULL_ID), 'wall.webp', WALL);
   writeFileIn(join(webDir, FULL_ID), 'thumb.webp', THUMB);
-  writeFileIn(join(webDir, FULL_ID), 'notes.txt', NEVER_SERVED);
+  writeFileIn(join(webDir, FULL_ID), 'other.webp', NEVER_SERVED);
   writeFileIn(join(photosDir, 'outside'), 'wall.webp', NEVER_SERVED);
   return webDir;
 }
@@ -180,6 +184,7 @@ async function readImage(response: Response): Promise<unknown> {
     status: response.status,
     type: response.headers.get('Content-Type'),
     cacheControl: response.headers.get('Cache-Control'),
+    etag: response.headers.get('ETag'),
     bytes: Buffer.from(await response.arrayBuffer()),
   };
 }
@@ -189,6 +194,8 @@ function image(bytes: Buffer): unknown {
     status: 200,
     type: 'image/webp',
     cacheControl: 'private, max-age=31536000, immutable',
+    // None, because a browser never asks for an image again.
+    etag: null,
     bytes,
   };
 }
@@ -342,8 +349,12 @@ describe('GET /media/photos/:id/:file', () => {
   // through would answer with a file, or a 500, and not with a 404 (SEC-5).
   it.each([
     {
-      path: `${FULL_ID}/notes.txt`,
+      path: `${FULL_ID}/other.webp`,
       what: "another file in the photo's folder",
+    },
+    {
+      path: `${FULL_ID.toUpperCase()}/wall.webp`,
+      what: 'an ID in upper case',
     },
     { path: '..%2Foutside/wall.webp', what: 'an ID that leads outside' },
     {
@@ -351,8 +362,16 @@ describe('GET /media/photos/:id/:file', () => {
       what: "one that starts with a photo's",
     },
     {
+      path: `..%2Fweb%2F${FULL_ID}/wall.webp`,
+      what: "one that ends with a photo's",
+    },
+    {
       path: `${FULL_ID}/..%2F..%2Foutside%2Fwall.webp`,
       what: 'a file name that leads outside',
+    },
+    {
+      path: `${FULL_ID}/wall.webp%2F..%2Fother.webp`,
+      what: "one that starts with an image's",
     },
     { path: FULL_ID, what: 'a path that ends with the ID' },
   ])(
@@ -373,15 +392,10 @@ describe('GET /media/photos/:id/:file', () => {
     },
   );
 
-  // Windows would find the photo's folder by its ID in upper case too, so only
-  // there does the second one show that the schema refuses it.
-  it.each([
-    { id: BARE_ID, what: 'an ID with no photo' },
-    { id: FULL_ID.toUpperCase(), what: "a photo's ID in upper case" },
-  ])('answers $id with the 404 problem, $what', async ({ id }) => {
+  it('answers with the 404 problem for an ID that no photo has', async () => {
     const { app } = await openApp({ photosWebDir: makePhotosWebDir() });
 
-    const response = await get(app, `${IMAGES_PATH}/${id}/wall.webp`);
+    const response = await get(app, `${IMAGES_PATH}/${BARE_ID}/wall.webp`);
 
     expect(await readRefusal(response)).toEqual(
       refusal(response, 404, 'Not Found'),
