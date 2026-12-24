@@ -70,6 +70,27 @@ interface ThemeRuleRow {
   readonly quotes: string;
 }
 
+// A photo as the table holds it, with its keywords as their JSON text
+// (DATA-3) and NULL for whatever its file doesn't have.
+interface PhotoRow {
+  readonly id: string;
+  readonly sha256: string;
+  readonly file_name: string;
+  readonly taken_local: string | null;
+  readonly width: number;
+  readonly height: number;
+  readonly camera: string | null;
+  readonly lens: string | null;
+  readonly focal_length: number | null;
+  readonly aperture: number | null;
+  readonly shutter: string | null;
+  readonly iso: number | null;
+  readonly keywords: string;
+  readonly is_favorite: number;
+  readonly is_removed: number;
+  readonly created_at: number;
+}
+
 // GLOB, not LIKE: in LIKE, the underscore in sqlite_ is a wildcard.
 const USER_TABLES_SQL = `
   SELECT name, strict FROM pragma_table_list
@@ -80,10 +101,11 @@ const USER_TABLES_SQL = `
 const COLUMNS_SQL = `
   SELECT name, type, "notnull", dflt_value AS defaultValue, pk
   FROM pragma_table_xinfo(?)`;
-// The primary key's own index is the columns test's to check.
+// The primary key's own index is the columns test's to check. By name, because
+// SQLite promises no order.
 const INDEXES_SQL = `
   SELECT name, "unique", partial FROM pragma_index_list(?)
-  WHERE origin <> 'pk'`;
+  WHERE origin <> 'pk' ORDER BY name`;
 const INDEX_COLUMNS_SQL =
   'SELECT name FROM pragma_index_info(?) ORDER BY seqno';
 const INDEX_ORIGINS_SQL = 'SELECT origin FROM pragma_index_list(?)';
@@ -105,6 +127,16 @@ const INSERT_THEME_RULE_SQL = `
   ) VALUES (
     :key, :name, :kind, :yearly_date, :lead_days, :trail_days, :priority,
     :enabled, :artwork, :quotes
+  )`;
+const INSERT_PHOTO_SQL = `
+  INSERT INTO photos (
+    id, sha256, file_name, taken_local, width, height, camera, lens,
+    focal_length, aperture, shutter, iso, keywords, is_favorite, is_removed,
+    created_at
+  ) VALUES (
+    :id, :sha256, :file_name, :taken_local, :width, :height, :camera, :lens,
+    :focal_length, :aperture, :shutter, :iso, :keywords, :is_favorite,
+    :is_removed, :created_at
   )`;
 // By rowid, which is the order that the migrations insert the rules in.
 const SEEDED_RULES_SQL = `
@@ -449,6 +481,89 @@ const RULE_PAST_THE_LIMITS: ThemeRuleRow = {
   quotes: '[{"text":"","source":"A letter","year":1856}]',
 };
 
+// Made up, with everything a photo can have: a favorite that has been
+// removed. Its numbers are the smallest whole ones, and below 1 where a
+// fraction is allowed, so that a CHECK tightened by one refuses it.
+const FULL_PHOTO: PhotoRow = {
+  id: '01a2a4f4-3ec0-7b1d-8c2e-4f5a6b7c8d9e',
+  sha256: 'a1b2c3d4'.repeat(8),
+  file_name: 'IMG_0042.jpg',
+  taken_local: '2026-11-22T16:17:14',
+  width: 1,
+  height: 1,
+  camera: 'Example Camera',
+  lens: 'Example 50mm F1.4',
+  focal_length: 0.5,
+  aperture: 0.5,
+  shutter: '1/250',
+  iso: 1,
+  keywords: '["fall","Lake"]',
+  is_favorite: 1,
+  is_removed: 1,
+  created_at: epochMs('2026-12-23T22:10:00.000Z'),
+};
+
+// The same photo, saved again after another edit: another file, so another
+// hash.
+const NEWER_SAVE: PhotoRow = {
+  ...FULL_PHOTO,
+  id: '01a2a4f5-2920-7c2e-9d3f-5a6b7c8d9e0f',
+  sha256: 'e5f60718'.repeat(8),
+  is_removed: 0,
+  created_at: epochMs('2026-12-23T22:11:00.000Z'),
+};
+
+// From a file that says nothing of the shot. A portrait, so that a CHECK for
+// landscape photos alone refuses it.
+const BARE_PHOTO: PhotoRow = {
+  ...FULL_PHOTO,
+  taken_local: null,
+  width: 4000,
+  height: 6000,
+  camera: null,
+  lens: null,
+  focal_length: null,
+  aperture: null,
+  shutter: null,
+  iso: null,
+  keywords: '[]',
+  is_favorite: 0,
+  is_removed: 0,
+};
+
+// Each value set here is past a limit that belongs to the code that writes a
+// row.
+const PHOTO_PAST_THE_LIMITS: PhotoRow = {
+  ...FULL_PHOTO,
+  id: 'NOT A UUIDV7',
+  sha256: 'NOT A SHA-256',
+  file_name: '',
+  taken_local: 'last fall',
+  width: 1_000_000,
+  height: 1_000_000,
+  camera: 'n'.repeat(500),
+  lens: '',
+  focal_length: 9999.5,
+  aperture: 999.5,
+  shutter: 'bulb',
+  iso: 99_999_999,
+  keywords: '{"season":"fall"}',
+};
+
+// Past the limits that the photo above doesn't reach: its empty texts are
+// long here, its long one is empty, and the keywords are many. The aperture
+// alone is missing, as with a lens with no electronics, and the row is older
+// than the photo, as when a camera's clock runs ahead.
+const PHOTO_PAST_THE_OTHER_LIMITS: PhotoRow = {
+  ...FULL_PHOTO,
+  file_name: 'n'.repeat(500),
+  camera: '',
+  lens: 'n'.repeat(500),
+  aperture: null,
+  keywords: JSON.stringify(Array.from({ length: 500 }, () => 'fall')),
+  created_at: 0,
+};
+
 /** An instant as the tables hold it: epoch milliseconds in UTC (DATA-3). */
 function epochMs(instant: string): number {
   return Temporal.Instant.from(instant).epochMilliseconds;
@@ -519,6 +634,14 @@ function quotesOf(
   return quotesSchema.parse(JSON.parse(themeRule(db, key)?.quotes ?? ''));
 }
 
+function insertPhoto(db: Database.Database, photo: PhotoRow): void {
+  db.prepare<PhotoRow>(INSERT_PHOTO_SQL).run(photo);
+}
+
+function photoRows(db: Database.Database): unknown[] {
+  return db.prepare('SELECT * FROM photos ORDER BY id').all();
+}
+
 /**
  * Copies every migration but the newest into `dir`, and returns the newest
  * one's number, which is the count, because the migrator refuses a gap.
@@ -539,6 +662,7 @@ describe('the migrations', () => {
 
     expect(tables).toEqual([
       { name: 'grocery_items', strict: 1 },
+      { name: 'photos', strict: 1 },
       { name: 'processed_mutations', strict: 1 },
       { name: 'sync_state', strict: 1 },
       { name: 'theme_rules', strict: 1 },
@@ -1036,5 +1160,197 @@ describe('theme_rules', () => {
     expect(() => {
       insertThemeRule(db, { ...HOLIDAY_RULE, key: 'christmas' });
     }).toThrow('UNIQUE constraint failed: theme_rules.key');
+  });
+});
+
+describe('photos', () => {
+  it('has exactly its columns, each with its type, NOT NULL but taken_local, camera, lens, focal_length, aperture, shutter and iso, and none with a default', async () => {
+    const db = await openMigratedDatabase();
+
+    const columns = columnDefinitions(db, 'photos');
+
+    expect(columns).toEqual([
+      'id TEXT NOT NULL PRIMARY KEY',
+      'sha256 TEXT NOT NULL',
+      'file_name TEXT NOT NULL',
+      'taken_local TEXT',
+      'width INTEGER NOT NULL',
+      'height INTEGER NOT NULL',
+      'camera TEXT',
+      'lens TEXT',
+      'focal_length REAL',
+      'aperture REAL',
+      'shutter TEXT',
+      'iso INTEGER',
+      'keywords TEXT NOT NULL',
+      'is_favorite INTEGER NOT NULL',
+      'is_removed INTEGER NOT NULL',
+      'created_at INTEGER NOT NULL',
+    ]);
+  });
+
+  // SQLite makes and names the index that keeps sha256 unique.
+  it('has two indexes of its own, one on taken_local alone and a unique one on sha256', async () => {
+    const db = await openMigratedDatabase();
+
+    const tableIndexes = indexes(db, 'photos');
+
+    expect(tableIndexes).toEqual([
+      {
+        name: 'photos_by_taken_local',
+        unique: 0,
+        partial: 0,
+        columns: ['taken_local'],
+      },
+      {
+        name: 'sqlite_autoindex_photos_2',
+        unique: 1,
+        partial: 0,
+        columns: ['sha256'],
+      },
+    ]);
+  });
+
+  it('takes a photo with everything, a favorite that has been removed', async () => {
+    const db = await openMigratedDatabase();
+
+    insertPhoto(db, FULL_PHOTO);
+
+    expect(photoRows(db)).toEqual([FULL_PHOTO]);
+  });
+
+  it('takes a photo with no date, no camera values and no keywords', async () => {
+    const db = await openMigratedDatabase();
+
+    insertPhoto(db, BARE_PHOTO);
+
+    expect(photoRows(db)).toEqual([BARE_PHOTO]);
+  });
+
+  // They're two saves of one photo. The newer takes the older one's place in
+  // the rotation, and the older one keeps its row.
+  it('takes two photos with one taken_local and one file_name', async () => {
+    const db = await openMigratedDatabase();
+
+    insertPhoto(db, FULL_PHOTO);
+    insertPhoto(db, NEWER_SAVE);
+
+    expect(photoRows(db)).toEqual([FULL_PHOTO, NEWER_SAVE]);
+  });
+
+  // A limit lives in the code that writes a row alone (DATA-12), so this
+  // fails when a CHECK holds one.
+  it("takes photos past each limit that's for their writer to check", async () => {
+    const db = await openMigratedDatabase();
+
+    insertPhoto(db, PHOTO_PAST_THE_OTHER_LIMITS);
+    insertPhoto(db, PHOTO_PAST_THE_LIMITS);
+
+    expect(photoRows(db)).toEqual([
+      PHOTO_PAST_THE_OTHER_LIMITS,
+      PHOTO_PAST_THE_LIMITS,
+    ]);
+  });
+
+  it.each<{ what: string; photo: PhotoRow; check: string }>([
+    {
+      what: 'a width of 0',
+      photo: { ...FULL_PHOTO, width: 0 },
+      check: 'width_at_least_1',
+    },
+    {
+      what: 'a height of 0',
+      photo: { ...FULL_PHOTO, height: 0 },
+      check: 'height_at_least_1',
+    },
+    {
+      what: 'a focal length of 0',
+      photo: { ...FULL_PHOTO, focal_length: 0 },
+      check: 'focal_length_above_0',
+    },
+    {
+      what: 'an aperture of 0',
+      photo: { ...FULL_PHOTO, aperture: 0 },
+      check: 'aperture_above_0',
+    },
+    {
+      what: 'an ISO of 0',
+      photo: { ...FULL_PHOTO, iso: 0 },
+      check: 'iso_at_least_1',
+    },
+    {
+      // Single quotes are JSON5's, which json_valid takes only with a flag.
+      what: "keywords that aren't JSON",
+      photo: { ...FULL_PHOTO, keywords: "['fall','Lake']" },
+      check: 'keywords_is_json',
+    },
+    {
+      what: 'empty keywords',
+      photo: { ...FULL_PHOTO, keywords: '' },
+      check: 'keywords_is_json',
+    },
+    {
+      what: 'a favorite flag of 2',
+      photo: { ...FULL_PHOTO, is_favorite: 2 },
+      check: 'is_favorite_0_or_1',
+    },
+    {
+      what: 'a favorite flag of -1',
+      photo: { ...FULL_PHOTO, is_favorite: -1 },
+      check: 'is_favorite_0_or_1',
+    },
+    {
+      what: 'a removed flag of 2',
+      photo: { ...FULL_PHOTO, is_removed: 2 },
+      check: 'is_removed_0_or_1',
+    },
+    {
+      what: 'a removed flag of -1',
+      photo: { ...FULL_PHOTO, is_removed: -1 },
+      check: 'is_removed_0_or_1',
+    },
+  ])('refuses $what, by $check', async ({ photo, check }) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertPhoto(db, photo);
+    }).toThrow(`CHECK constraint failed: ${check}`);
+  });
+
+  it.each([
+    'id',
+    'sha256',
+    'file_name',
+    'width',
+    'height',
+    'keywords',
+    'is_favorite',
+    'is_removed',
+    'created_at',
+  ])('refuses a photo without its %s', async (column) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertPhoto(db, { ...FULL_PHOTO, [column]: null });
+    }).toThrow(`NOT NULL constraint failed: photos.${column}`);
+  });
+
+  it('refuses a second photo under one ID', async () => {
+    const db = await openMigratedDatabase();
+    insertPhoto(db, FULL_PHOTO);
+
+    expect(() => {
+      insertPhoto(db, { ...NEWER_SAVE, id: FULL_PHOTO.id });
+    }).toThrow('UNIQUE constraint failed: photos.id');
+  });
+
+  // One file is one photo, however often it comes.
+  it('refuses a second photo with one sha256', async () => {
+    const db = await openMigratedDatabase();
+    insertPhoto(db, FULL_PHOTO);
+
+    expect(() => {
+      insertPhoto(db, { ...NEWER_SAVE, sha256: FULL_PHOTO.sha256 });
+    }).toThrow('UNIQUE constraint failed: photos.sha256');
   });
 });
