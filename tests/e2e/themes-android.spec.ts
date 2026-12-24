@@ -1,6 +1,11 @@
 import { openWithAnswer } from './countdown.ts';
 import { expect, test } from './fixtures.ts';
-import { pushItems, saveDeviceName } from './grocery-list.ts';
+import {
+  pushItems,
+  saveDeviceName,
+  SYNCED_JUST_NOW,
+  syncLine,
+} from './grocery-list.ts';
 import { CLEAN_SCAN, scanPage } from './page-checks.ts';
 import { TEST_SHORT_NAME } from './test-server.ts';
 import {
@@ -33,6 +38,8 @@ for (const theme of THEMES) {
     await saveDeviceName(page, `${TEST_SHORT_NAME}-phone`);
 
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.key);
+    // The line has a live query of its own, which can answer after the list's.
+    await expect(syncLine(page, SYNCED_JUST_NOW)).toBeVisible();
     for (const name of [TO_BUY, BOUGHT]) {
       const checkbox = page.getByRole('checkbox', { name, exact: true });
       await expect(checkbox).toBeChecked({ checked: name === BOUGHT });

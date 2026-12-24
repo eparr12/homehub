@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { HEALTH_PATH, type HealthResponse } from '../../src/shared/health.ts';
 import { openCountdown, openWithAnswer } from './countdown.ts';
 import { expect, test } from './fixtures.ts';
+import { SYNCED_JUST_NOW } from './grocery-list.ts';
 import { CLEAN_SCAN, scanPage } from './page-checks.ts';
 import {
   answerWith,
@@ -120,7 +121,7 @@ async function openWall(page: Page, theme: Theme): Promise<Theme> {
   await openWithAnswer(page, '/wall', answerWith(theme), CHRISTMAS_EVE);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme.key);
   await expect(card(page, 'Groceries').getByRole('paragraph')).toHaveText([
-    'Synced just now.',
+    SYNCED_JUST_NOW,
     'Nothing to buy.',
   ]);
   await expect(card(page, 'Status')).toContainText('Version 0123456');
