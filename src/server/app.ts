@@ -11,6 +11,7 @@ import {
   type PhotoScan,
 } from '../shared/health.ts';
 import type { MeResponse } from '../shared/me.ts';
+import { PHOTO_IMAGES_PATH } from '../shared/photos.ts';
 import type { AllowedUsers, Birthday } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
 import type { ChangeNotifier } from './features/events/notifier.ts';
@@ -18,6 +19,12 @@ import { createEventsRoutes } from './features/events/routes.ts';
 import { createGroceryRepo } from './features/grocery/repo.ts';
 import { createGroceryRoutes } from './features/grocery/routes.ts';
 import { createGroceryService } from './features/grocery/service.ts';
+import { createPhotosRepo } from './features/photos/repo.ts';
+import {
+  createPhotoImagesRoutes,
+  createPhotosRoutes,
+} from './features/photos/routes.ts';
+import { createPhotosService } from './features/photos/service.ts';
 import { createThemesRepo } from './features/themes/repo.ts';
 import { createThemesRoutes } from './features/themes/routes.ts';
 import { createThemesService } from './features/themes/service.ts';
@@ -53,7 +60,7 @@ export interface AppDependencies {
   readonly allowedUsers: AllowedUsers;
   /** The login that a request without a login header counts as, in development only. */
   readonly devUser?: string | undefined;
-  /** The production web build to serve, or none to answer /api alone. */
+  /** The production web build to serve, or none to answer only /api and /media. */
   readonly webDir?: string | undefined;
   /** What GET /api/health reports as the version: the image's commit, or dev. */
   readonly version: string;
@@ -62,6 +69,11 @@ export interface AppDependencies {
    * the first. main.ts makes the inbox, because its jobs scan it.
    */
   readonly photoScan: () => PhotoScan | undefined;
+  /**
+   * The folder of the photos' web versions, for the images under /media. The
+   * first scan of the inbox makes it, so it may not be there yet.
+   */
+  readonly photosWebDir: string;
   /**
    * Holds the event streams and tells them when a push has changed the list.
    * main.ts makes it, so that its shutdown can end every stream.
@@ -81,6 +93,7 @@ export function createApp({
   webDir,
   version,
   photoScan,
+  photosWebDir,
   notifier,
 }: AppDependencies) {
   // Once for the app, not per request: each repo prepares its statements as
@@ -97,6 +110,13 @@ export function createApp({
     timeZone: homeTimeZone,
     birthdays,
   });
+  // The themes' function by way of here, so that neither feature imports the
+  // other (ARCH-4).
+  const photosService = createPhotosService({
+    repo: createPhotosRepo(db),
+    findPhotoThemes: themesService.findPhotoThemes,
+  });
+  const identify = identity({ allowedUsers, devUser });
   // A status report, not Problem Details, for a failed check too: Docker's
   // health check and the wall's status tile read it, and it never carries the
   // error or a path (SRV-6). The database alone decides the status.
@@ -148,7 +168,8 @@ export function createApp({
         return c.json(reportHealth('error'), HTTP_SERVICE_UNAVAILABLE);
       })
       // Every route below needs an allowed Tailscale identity (SEC-3).
-      .use('/api/*', identity({ allowedUsers, devUser }))
+      .use('/api/*', identify)
+      .use('/media/*', identify)
       .use('/api/*', bodyLimit({ maxSize: API_BODY_LIMIT_BYTES }))
       .get('/api/me', (c) => {
         const { shortName, displayName } = c.get('user');
@@ -159,8 +180,10 @@ export function createApp({
       .route('/api/grocery', createGroceryRoutes(groceryService))
       .route('/api/events', createEventsRoutes(notifier))
       .route('/api/themes', createThemesRoutes(themesService))
-      // Last, below every /api route, and open: the web app's files hold no
-      // data until the app calls /api, which needs an identity.
+      .route('/api/photos', createPhotosRoutes(photosService))
+      .route(PHOTO_IMAGES_PATH, createPhotoImagesRoutes(photosWebDir))
+      // Last, below every /api and /media route, and open: the web app's files
+      // hold no data until the app asks for some, which needs an identity.
       .use(webDir === undefined ? noWebFiles : webFiles(webDir))
   );
 }

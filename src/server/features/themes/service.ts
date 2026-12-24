@@ -1,6 +1,7 @@
 import type { Birthday } from '../../config.ts';
 import { createBirthdayRules } from './birthdays.ts';
 import { resolveTheme } from './engine.ts';
+import { createFindPhotoThemes, type FindPhotoThemes } from './photo-themes.ts';
 import type { ThemesRepo } from './repo.ts';
 import { parseStoredTheme, type ShownTheme } from './rules.ts';
 
@@ -38,13 +39,18 @@ export interface ThemesServiceDependencies {
   readonly birthdays: readonly Birthday[];
 }
 
-/** What the themes' route asks for (ARCH-5). */
+/** What the themes' route and the photos ask for (ARCH-5). */
 export interface ThemesService {
   /**
    * The theme that shows now, the holidays to come and when to ask again.
    * Throws when a rule that's on is one the schema refuses.
    */
   readonly current: () => CurrentThemes;
+  /**
+   * The keys of the themes that a photo belongs to, by the rules that
+   * current() goes by. Throws when a rule that's on is one the schema refuses.
+   */
+  readonly findPhotoThemes: FindPhotoThemes;
 }
 
 /**
@@ -59,14 +65,18 @@ export function createThemesService({
 }: ThemesServiceDependencies): ThemesService {
   // Once, because a setting can't change while the server runs.
   const birthdayRules = createBirthdayRules(birthdays);
+  const listRules = () => [
+    ...repo.listEnabledRules().map(readRule),
+    ...birthdayRules,
+  ];
+  let finder: FindPhotoThemes | undefined;
   return {
     current: () => {
       // Read and checked for every answer, not once as the server starts: a
       // rule that a migration got wrong then fails this answer alone, where
       // refusing to start would take the grocery list down for a theme.
-      const storedRules = repo.listEnabledRules().map(readRule);
       const { theme, upcoming, nextChangeAt } = resolveTheme(
-        [...storedRules, ...birthdayRules],
+        listRules(),
         clock(),
         timeZone,
       );
@@ -80,6 +90,13 @@ export function createThemesService({
           fractionalSecondDigits: INSTANT_FRACTION_DIGITS,
         }),
       };
+    },
+    findPhotoThemes: (takenLocal, keywords) => {
+      // Made for the first photo, for the reason above, then kept with the days
+      // that it works out, because only a migration changes a rule. A rule
+      // that's refused throws before there's anything to keep.
+      finder ??= createFindPhotoThemes(listRules());
+      return finder(takenLocal, keywords);
     },
   };
 }

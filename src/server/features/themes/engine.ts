@@ -103,15 +103,9 @@ export function resolveTheme<Rule extends ThemeRule>(
   timeZone: string,
 ): ThemeAnswer<Rule> {
   const today = instant.toZonedDateTimeISO(timeZone).toPlainDate();
-  const holidays = rules.filter(
-    (rule): rule is Rule & HolidayRule => rule.kind === 'holiday',
-  );
-  const seasons = rules.filter(
-    (rule): rule is Rule & SeasonRule => rule.kind === 'season',
-  );
   return {
-    theme: findTheme(holidays, seasons, today),
-    upcoming: listUpcoming(holidays, today),
+    theme: listRulesOn(rules, today).toSorted(byPrecedence)[0]?.rule,
+    upcoming: listUpcoming(rules.filter(isHoliday), today),
     // Also when tomorrow's theme is today's, because what's upcoming can
     // change at midnight too. From the date, not 24 hours on: a day has 23 or
     // 25 hours when the clocks change.
@@ -119,42 +113,56 @@ export function resolveTheme<Rule extends ThemeRule>(
   };
 }
 
-/** The winner among the holidays that show today and the current season. */
-function findTheme<Holiday extends HolidayRule, Season extends SeasonRule>(
-  holidays: readonly Holiday[],
-  seasons: readonly Season[],
-  today: Temporal.PlainDate,
-): Holiday | Season | undefined {
-  const showing = holidays
-    .flatMap((rule) => datesAround(rule, today.year))
-    .filter((holiday) => isShowing(holiday, today));
-  const season = findCurrentSeason(seasons, today);
-  const contenders: DatedRule<Holiday | Season>[] =
-    season === undefined ? showing : [...showing, season];
-  return contenders.toSorted(byPrecedence)[0]?.rule;
+/**
+ * Lists the rules whose dates hold a day, each with its own day, in no
+ * particular order: the season that the day is in and every holiday whose
+ * window holds it, whichever of them would win.
+ */
+export function listRulesOn<Rule extends ThemeRule>(
+  rules: readonly Rule[],
+  day: Temporal.PlainDate,
+): readonly DatedRule<Rule>[] {
+  const holidays = rules
+    .filter(isHoliday)
+    .flatMap((rule) => datesAround(rule, day.year))
+    .filter((holiday) => windowHolds(holiday, day));
+  const season = findSeason(rules.filter(isSeason), day);
+  return season === undefined ? holidays : [...holidays, season];
 }
 
-/** Whether today is in a holiday's window, both ends included. */
-function isShowing(
+function isHoliday<Rule extends ThemeRule>(
+  rule: Rule,
+): rule is Rule & HolidayRule {
+  return rule.kind === 'holiday';
+}
+
+function isSeason<Rule extends ThemeRule>(
+  rule: Rule,
+): rule is Rule & SeasonRule {
+  return rule.kind === 'season';
+}
+
+/** Whether a holiday's window holds a day, both ends included. */
+function windowHolds(
   { rule, date }: DatedRule<HolidayRule>,
-  today: Temporal.PlainDate,
+  day: Temporal.PlainDate,
 ): boolean {
   const firstDay = date.subtract({ days: rule.leadDays });
   const lastDay = date.add({ days: rule.trailDays });
   return (
-    Temporal.PlainDate.compare(firstDay, today) <= 0 &&
-    Temporal.PlainDate.compare(today, lastDay) <= 0
+    Temporal.PlainDate.compare(firstDay, day) <= 0 &&
+    Temporal.PlainDate.compare(day, lastDay) <= 0
   );
 }
 
-/** The season whose day came last, today's included. */
-function findCurrentSeason<Season extends SeasonRule>(
+/** The season that a day is in: the last one to have started, by that day. */
+function findSeason<Season extends SeasonRule>(
   seasons: readonly Season[],
-  today: Temporal.PlainDate,
+  day: Temporal.PlainDate,
 ): DatedRule<Season> | undefined {
   return seasons
-    .flatMap((rule) => datesAround(rule, today.year))
-    .filter(({ date }) => Temporal.PlainDate.compare(date, today) <= 0)
+    .flatMap((rule) => datesAround(rule, day.year))
+    .filter(({ date }) => Temporal.PlainDate.compare(date, day) <= 0)
     .toSorted(
       (a, b) =>
         Temporal.PlainDate.compare(b.date, a.date) ||
