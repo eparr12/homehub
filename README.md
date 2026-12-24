@@ -43,6 +43,8 @@ npm run check    # typecheck, lint, format check and unit tests
 
 The phone layout is at http://localhost:5173/ and the wall layout at http://localhost:5173/wall. Vite forwards /api and /media to the server. Develop on port 5173: port 8081 serves whatever the last build left in dist/web. Port 8080 belongs to the container that runs HomeHub on the desktop.
 
+To look at a theme on any day, name it in the address, such as http://localhost:5173/wall?theme=halloween. The page shows that theme until the address no longer names it, so a tap on a link brings today's back. The keys are default, spring, summer, fall, winter, halloween, thanksgiving, christmas, newyear, july4, easter, valentines, presidentsday, stpatricks, mothersday, memorialday, fathersday, laborday, veteransday and birthday. A color edited in src/web/styles/themes.css shows at once, without a reload. Only `npm run dev` reads the address: a production build ignores it.
+
 The server keeps its SQLite database in data/homehub.db, and saves a backup in data/backups before each migration. The data/ folder is gitignored; set DATA_DIR to use another folder.
 
 ## Try the installable app

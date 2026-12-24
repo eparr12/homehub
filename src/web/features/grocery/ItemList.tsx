@@ -120,7 +120,10 @@ function ItemRow({ item, onToggle }: ItemRowProps) {
         onChange={() => {
           onToggle(item);
         }}
-        className={`shrink-0 accent-accent ${styles.checkbox} ${FOCUS_RING} focus-visible:outline-offset-2`}
+        // Light in a dark theme too, where the browser would draw an empty box
+        // dark gray: it looks switched off, and on St. Patrick's green it's too
+        // faint for WEB-6 (CLAUDE.md).
+        className={`shrink-0 accent-accent scheme-light ${styles.checkbox} ${FOCUS_RING} focus-visible:outline-offset-2`}
       />
       <span className="min-w-0 wrap-break-word">
         {isBought ? <s>{item.name}</s> : item.name}

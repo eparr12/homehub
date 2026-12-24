@@ -112,7 +112,7 @@ function CardFace({ card, onOpen }: WallCardProps) {
       aria-labelledby={titleId}
       className={`${CARD_FRAME} ${card.placement}`}
     >
-      <h2 id={titleId} className="text-4xl font-semibold">
+      <h2 id={titleId} className="text-4xl font-semibold text-accent">
         {card.title}
       </h2>
       <Content />
@@ -145,7 +145,7 @@ function CardFallback({ card, onRetry }: CardFallbackProps) {
       aria-labelledby={titleId}
       className={`${CARD_FRAME} ${card.placement}`}
     >
-      <h2 id={titleId} className="text-4xl font-semibold">
+      <h2 id={titleId} className="text-4xl font-semibold text-accent">
         {card.title}
       </h2>
       <p className="text-2xl text-text-muted">This card stopped working.</p>
@@ -185,7 +185,7 @@ function FullScreenCard({ card, onClose }: FullScreenCardProps) {
       className="fixed inset-0 flex flex-col gap-8 bg-surface p-12 select-none"
     >
       <div className="flex items-center justify-between gap-8">
-        <h2 id={titleId} className="text-6xl font-semibold">
+        <h2 id={titleId} className="text-6xl font-semibold text-accent">
           {card.title}
         </h2>
         <div className="flex items-center gap-6 text-2xl">
