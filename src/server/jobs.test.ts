@@ -169,19 +169,27 @@ describe('stop', () => {
     expect(job.run).toHaveBeenCalledTimes(2);
   });
 
-  it('waits for the run of every job', async () => {
-    const [first, second] = [openRun(), openRun()];
-    const jobs = startJobs(
-      [scanJob(first.run), scanJob(second.run)],
-      captureLogs().log,
-    );
+  // Both orders, because a stop() that waits for one job alone passes in one.
+  it.each([
+    { last: 'first', order: [1, 0] },
+    { last: 'second', order: [0, 1] },
+  ])(
+    'waits for the run of every job when the $last is the last to end',
+    async ({ order }) => {
+      const runs = [openRun(), openRun()];
+      const jobs = startJobs(
+        runs.map(({ run }) => scanJob(run)),
+        captureLogs().log,
+      );
 
-    const stopping = jobs.stop();
-    second.end();
-    const afterOne = await hasSettled(stopping);
-    first.end();
-    const afterBoth = await hasSettled(stopping);
+      const stopping = jobs.stop();
+      const hasStopped: boolean[] = [];
+      for (const index of order) {
+        runs[index]?.end();
+        hasStopped.push(await hasSettled(stopping));
+      }
 
-    expect([afterOne, afterBoth]).toEqual([false, true]);
-  });
+      expect(hasStopped).toEqual([false, true]);
+    },
+  );
 });
