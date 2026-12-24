@@ -4,18 +4,252 @@
  * index.css maps them to Tailwind utilities. Values are #rrggbb, because
  * themes.test.ts parses them for the contrast check (WEB-6).
  *
+ * color-scheme tells the browser whether the theme is dark, for the parts that
+ * it draws itself, such as a scrollbar. --banner is what step 4.4's Shopping
+ * Mode banner is drawn on, with its words in --text.
+ *
  * The default's block is on :root too, so a theme that has no block here, such
  * as one whose rule came before its palette, shows the default's colors. It
  * stays first: a later block has the same specificity and wins by its order.
  */
 
-/* A calm neutral until step 3.3 designs the seasonal palettes. */
+/* A calm neutral, for a theme without a palette. */
 :root,
 [data-theme='default'] {
+  color-scheme: light;
   --surface: #f5f5f4;
   --surface-raised: #ffffff;
   --text: #1c1917;
   --text-muted: #57534e;
   --accent: #0f766e;
   --border: #d6d3d1;
+  --banner: #fcd34d;
+}
+
+/* New leaves, tulip pink. */
+[data-theme='spring'] {
+  color-scheme: light;
+  --surface: #dff0d3;
+  --surface-raised: #f4fbef;
+  --text: #1b2e1a;
+  --text-muted: #455c41;
+  --accent: #a62a61;
+  --border: #abd097;
+  --banner: #f7a9c6;
+}
+
+/* Sand in the sun, the sea's teal. */
+[data-theme='summer'] {
+  color-scheme: light;
+  --surface: #fce8b5;
+  --surface-raised: #fff8e4;
+  --text: #10313b;
+  --text-muted: #485a53;
+  --accent: #005f70;
+  --border: #e6c675;
+  --banner: #ffbe2e;
+}
+
+/* Oats and burnt orange. */
+[data-theme='fall'] {
+  color-scheme: light;
+  --surface: #f4dcbb;
+  --surface-raised: #fdf3e6;
+  --text: #35200f;
+  --text-muted: #65482f;
+  --accent: #9b390b;
+  --border: #d5a974;
+  --banner: #ef9a35;
+}
+
+/* Ice, the blue of deep water. */
+[data-theme='winter'] {
+  color-scheme: light;
+  --surface: #d6e7f4;
+  --surface-raised: #f3f9fd;
+  --text: #12263b;
+  --text-muted: #41586f;
+  --accent: #185892;
+  --border: #a4c3dc;
+  --banner: #8dc5ee;
+}
+
+/* A purple night, pumpkin orange. */
+[data-theme='halloween'] {
+  color-scheme: dark;
+  --surface: #160d21;
+  --surface-raised: #2a1a3d;
+  --text: #fbeedc;
+  --text-muted: #c7b5db;
+  --accent: #ff9d33;
+  --border: #7a4a86;
+  --banner: #6d2b94;
+}
+
+/* Cranberry by candlelight. */
+[data-theme='thanksgiving'] {
+  color-scheme: dark;
+  --surface: #35111a;
+  --surface-raised: #501e28;
+  --text: #fcf0dc;
+  --text-muted: #dfbfae;
+  --accent: #f0b549;
+  --border: #93573f;
+  --banner: #8a4b0c;
+}
+
+/* Evergreen, gold titles and frames. */
+[data-theme='christmas'] {
+  color-scheme: dark;
+  --surface: #0d2b20;
+  --surface-raised: #17422f;
+  --text: #fdf5e4;
+  --text-muted: #bfd2c2;
+  --accent: #f3c65b;
+  --border: #7d7a3f;
+  --banner: #a51d30;
+}
+
+/* Midnight and champagne. */
+[data-theme='newyear'] {
+  color-scheme: dark;
+  --surface: #0c1028;
+  --surface-raised: #1b2149;
+  --text: #f7f3e8;
+  --text-muted: #b8bfde;
+  --accent: #f1d48a;
+  --border: #6b6a86;
+  --banner: #5a3d9e;
+}
+
+/* Red titles on white cards, a pale blue page. */
+[data-theme='july4'] {
+  color-scheme: light;
+  --surface: #cfdef5;
+  --surface-raised: #ffffff;
+  --text: #0e2247;
+  --text-muted: #3f5377;
+  --accent: #b3202f;
+  --border: #8fabdb;
+  --banner: #f2a5ab;
+}
+
+/* Lilac and violet. */
+[data-theme='easter'] {
+  color-scheme: light;
+  --surface: #e9ddf8;
+  --surface-raised: #faf6ff;
+  --text: #2d2041;
+  --text-muted: #5a4c70;
+  --accent: #7136aa;
+  --border: #c8b0e6;
+  --banner: #fad968;
+}
+
+/* Blush pink, a rose's red. */
+[data-theme='valentines'] {
+  color-scheme: light;
+  --surface: #fbd9e0;
+  --surface-raised: #fff4f6;
+  --text: #3d0f22;
+  --text-muted: #74404f;
+  --accent: #b8123f;
+  --border: #eea9b9;
+  --banner: #f58fa6;
+}
+
+/* Parchment, navy ink, sealing wax. */
+[data-theme='presidentsday'] {
+  color-scheme: light;
+  --surface: #ece2cb;
+  --surface-raised: #fbf7ec;
+  --text: #14233f;
+  --text-muted: #4b566c;
+  --accent: #8a1f2b;
+  --border: #cbbb97;
+  --banner: #e0bf62;
+}
+
+/* Emerald and gold. */
+[data-theme='stpatricks'] {
+  color-scheme: dark;
+  --surface: #05512e;
+  --surface-raised: #0b6a3d;
+  --text: #f5fff2;
+  --text-muted: #c8ecce;
+  --accent: #ffd84a;
+  --border: #46a56b;
+  --banner: #8a5a00;
+}
+
+/* Peach and peonies. */
+[data-theme='mothersday'] {
+  color-scheme: light;
+  --surface: #ffdccb;
+  --surface-raised: #fff7f2;
+  --text: #46202f;
+  --text-muted: #7b4a58;
+  --accent: #a3286f;
+  --border: #f3b498;
+  --banner: #f8a68c;
+}
+
+/* A quiet field with poppies. */
+[data-theme='memorialday'] {
+  color-scheme: light;
+  --surface: #d6dcca;
+  --surface-raised: #f7f9f1;
+  --text: #1e2519;
+  --text-muted: #4a5443;
+  --accent: #a81f14;
+  --border: #aebba0;
+  --banner: #ef9a8b;
+}
+
+/* Walnut and denim blue. */
+[data-theme='fathersday'] {
+  color-scheme: dark;
+  --surface: #2a1c12;
+  --surface-raised: #3e2b1d;
+  --text: #faf1e4;
+  --text-muted: #d9c3ab;
+  --accent: #8ccbee;
+  --border: #7b5a3e;
+  --banner: #2c5c80;
+}
+
+/* A blueprint, safety orange. */
+[data-theme='laborday'] {
+  color-scheme: dark;
+  --surface: #12375f;
+  --surface-raised: #1c4877;
+  --text: #f2f7fc;
+  --text-muted: #bdd4ea;
+  --accent: #ffb14a;
+  --border: #5583ae;
+  --banner: #a84300;
+}
+
+/* Olive drab and bronze. */
+[data-theme='veteransday'] {
+  color-scheme: dark;
+  --surface: #2a2f1d;
+  --surface-raised: #3a4128;
+  --text: #f6f3e4;
+  --text-muted: #cfcdb0;
+  --accent: #f0b57c;
+  --border: #7d7a4a;
+  --banner: #86302b;
+}
+
+/* Party turquoise, magenta and yellow. */
+[data-theme='birthday'] {
+  color-scheme: light;
+  --surface: #b9efe8;
+  --surface-raised: #f5fffd;
+  --text: #1f1d4a;
+  --text-muted: #46466e;
+  --accent: #b0107a;
+  --border: #79d3c8;
+  --banner: #ffd84d;
 }

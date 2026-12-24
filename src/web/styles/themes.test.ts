@@ -59,8 +59,50 @@ const NAMED_COLOR = new RegExp(
 );
 
 const THEME_BLOCK = /\[data-theme='([\w-]+)'\]\s*\{([^}]*)\}/g;
-const TOKEN = /--([\w-]+)\s*:\s*([^;]*);/g;
+const DECLARATION = /([\w-]+)\s*:\s*([^;]*);/g;
 const RRGGBB = /^#[\da-f]{6}$/i;
+
+/**
+ * Every theme that has a palette, in the file's order. A palette and its rule
+ * needn't arrive together: the rule comes with a migration, and the palette
+ * with a version of the app. Until its palette is there, a theme shows the
+ * default's colors, and until its rule is there, a palette shows only in the
+ * preview (AppUpdates.tsx).
+ */
+const PALETTES = [
+  'default',
+  'spring',
+  'summer',
+  'fall',
+  'winter',
+  'halloween',
+  'thanksgiving',
+  'christmas',
+  'newyear',
+  'july4',
+  'easter',
+  'valentines',
+  'presidentsday',
+  'stpatricks',
+  'mothersday',
+  'memorialday',
+  'fathersday',
+  'laborday',
+  'veteransday',
+  'birthday',
+];
+
+/** What each theme's block sets, in this order. */
+const BLOCK_PROPERTIES = [
+  'color-scheme',
+  '--surface',
+  '--surface-raised',
+  '--text',
+  '--text-muted',
+  '--accent',
+  '--border',
+  '--banner',
+];
 
 // WCAG AA contrast minimums (WEB-6).
 const BODY_TEXT = 4.5;
@@ -68,9 +110,11 @@ const UI_PART = 3;
 
 /**
  * The text and background pairs the shell draws: text and text-muted on
- * pages, cards and the navigation; accent for the navigation's current view
- * and the focus outlines on cards and pages; and surface on text for the
- * offline badge and the wall's buttons.
+ * pages, cards and the navigation; accent on cards for the wall's titles, on
+ * the navigation for the current view, on pages for an open card's title,
+ * which is large text, and a checked box, and on all three for the focus
+ * outlines; surface on text for the offline badge and the wall's buttons; and
+ * text on banner for step 4.4's Shopping Mode banner.
  */
 const SHELL_PAIRS = [
   { text: 'text', background: 'surface', minimum: BODY_TEXT },
@@ -80,7 +124,12 @@ const SHELL_PAIRS = [
   { text: 'accent', background: 'surface-raised', minimum: BODY_TEXT },
   { text: 'surface', background: 'text', minimum: BODY_TEXT },
   { text: 'accent', background: 'surface', minimum: UI_PART },
+  { text: 'text', background: 'banner', minimum: BODY_TEXT },
 ] as const;
+
+// An empty checkbox as Chromium draws it in a light color scheme, which
+// ItemList.tsx's boxes have in every theme (CLAUDE.md).
+const EMPTY_BOX = { fill: '#ffffff', edge: '#767676' };
 
 // WCAG's relative luminance: https://www.w3.org/TR/WCAG22/#dfn-relative-luminance
 const LUMINANCE_WEIGHTS = { red: 0.2126, green: 0.7152, blue: 0.0722 };
@@ -97,8 +146,7 @@ describe('themes.css', () => {
   // So a theme with no block of its own still has every token, and any other
   // block, which has the same specificity, wins over this one by coming later.
   it("gives the default theme's tokens to :root too, in the first rule of the file", () => {
-    const css = readFileSync(THEMES_FILE, 'utf8').replaceAll(CSS_COMMENT, '');
-    const [firstSelectors = ''] = css.split('{');
+    const [firstSelectors = ''] = readThemesCss().split('{');
 
     expect(firstSelectors.split(',').map((part) => part.trim())).toEqual([
       ':root',
@@ -106,7 +154,56 @@ describe('themes.css', () => {
     ]);
   });
 
+  // A copy of the default's block that kept its :root would win over every
+  // palette above it, the default's among them.
+  it('gives :root to no other rule', () => {
+    expect(readThemesCss().match(/:root/g)).toEqual([':root']);
+  });
+
+  it('has a palette for each theme on the list, and for no other', () => {
+    expect([...THEMES.keys()]).toEqual(PALETTES);
+  });
+
+  it('gives no two themes the same surface', () => {
+    const surfaces = [...THEMES.keys()].map((theme) => token(theme, 'surface'));
+
+    const shared = surfaces.filter(
+      (surface, index) => surfaces.indexOf(surface) !== index,
+    );
+
+    expect(shared).toEqual([]);
+  });
+
   describe.each([...THEMES.keys()])('the %s theme', (theme) => {
+    // A token that's missing here, or misspelled, would quietly be the
+    // default's, because :root has it.
+    it('sets its color scheme and the seven tokens, each once, and nothing else', () => {
+      const properties = THEMES.get(theme)?.map(([property]) => property);
+
+      expect(properties).toEqual(BLOCK_PROPERTIES);
+    });
+
+    it('tells the browser that it is dark when its text is lighter than its surface, and light otherwise', () => {
+      const isDark =
+        relativeLuminance(token(theme, 'text')) >
+        relativeLuminance(token(theme, 'surface'));
+
+      expect(new Map(THEMES.get(theme)).get('color-scheme')).toBe(
+        isDark ? 'dark' : 'light',
+      );
+    });
+
+    it('shows an empty checkbox on its surface, by its fill or by its edge, at 3:1 or more (WEB-6)', () => {
+      const surface = token(theme, 'surface');
+
+      const ratio = Math.max(
+        contrastRatio(EMPTY_BOX.fill, surface),
+        contrastRatio(EMPTY_BOX.edge, surface),
+      );
+
+      expect(ratio).toBeGreaterThanOrEqual(UI_PART);
+    });
+
     it.each(SHELL_PAIRS)(
       'gives $text on $background at least $minimum:1 (WEB-6)',
       ({ text, background, minimum }) => {
@@ -209,26 +306,35 @@ function stylingValues(line: string): string[] {
   return [...arbitrary, ...properties];
 }
 
-/** Each [data-theme] block's tokens, which must all be #rrggbb. */
-function readThemes(): Map<string, Map<string, string>> {
-  const themes = new Map<string, Map<string, string>>();
-  const css = readFileSync(THEMES_FILE, 'utf8');
-  for (const [, theme = '', body = ''] of css.matchAll(THEME_BLOCK)) {
-    const tokens = new Map<string, string>();
-    for (const [, name = '', value = ''] of body.matchAll(TOKEN)) {
-      if (!RRGGBB.test(value.trim())) {
-        throw new Error(`--${name} in the ${theme} theme isn't #rrggbb`);
+/** themes.css without its comments, since a browser reads nothing there. */
+function readThemesCss(): string {
+  return readFileSync(THEMES_FILE, 'utf8').replaceAll(CSS_COMMENT, '');
+}
+
+/**
+ * What each [data-theme] block sets, as pairs of a property and its value: its
+ * color scheme, and its tokens, which must all be #rrggbb.
+ */
+function readThemes(): Map<string, [string, string][]> {
+  const themes = new Map<string, [string, string][]>();
+  const blocks = readThemesCss().matchAll(THEME_BLOCK);
+  for (const [, theme = '', body = ''] of blocks) {
+    if (themes.has(theme)) throw new Error(`The ${theme} theme has two blocks`);
+    const declarations: [string, string][] = [];
+    for (const [, property = '', value = ''] of body.matchAll(DECLARATION)) {
+      if (property.startsWith('--') && !RRGGBB.test(value.trim())) {
+        throw new Error(`${property} in the ${theme} theme isn't #rrggbb`);
       }
-      tokens.set(name, value.trim());
+      declarations.push([property, value.trim()]);
     }
-    themes.set(theme, tokens);
+    themes.set(theme, declarations);
   }
   if (themes.size === 0) throw new Error('themes.css has no [data-theme]');
   return themes;
 }
 
 function token(theme: string, name: string): string {
-  const value = THEMES.get(theme)?.get(name);
+  const value = new Map(THEMES.get(theme)).get(`--${name}`);
   if (value === undefined) {
     throw new Error(`The ${theme} theme has no --${name}`);
   }

@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Outlet, useMatch } from 'react-router';
+import { Outlet, useLocation, useMatch } from 'react-router';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useThemeKey } from '../data/use-theme-key.ts';
 import { WALL_PATH } from './paths.ts';
@@ -25,6 +25,9 @@ const TYPING_QUIET_MS = 60_000;
 
 /** The theme that themes.css always has, which index.html starts with. */
 const DEFAULT_THEME = 'default';
+
+/** What names the theme to preview in the address, as in /wall?theme=halloween. */
+const PREVIEW_PARAMETER = 'theme';
 
 /** The parts of `window` that taking a new version and setting the theme use (TS-11). */
 export interface BrowserPage {
@@ -164,16 +167,29 @@ function useUpdateChecks(
  * to the kept theme's key, and to DEFAULT_THEME when no theme shows or no
  * answer is kept yet. Until the database has been read, the page keeps what it
  * has. A key that has no palette is set as it is, and themes.css shows it in
- * the default's colors.
+ * the default's colors. A previewed theme goes before the kept one.
  */
 function useThemeAttribute(document: BrowserPage['document']): void {
-  const key = useThemeKey();
+  const keptKey = useThemeKey();
+  const previewedKey = usePreviewedKey();
+  const key = previewedKey ?? keptKey;
   useEffect(() => {
     if (key === undefined) return;
     // Not dataset.theme: ESLint's react-hooks/immutability refuses an
     // assignment through a hook's argument.
     document.documentElement.setAttribute('data-theme', key ?? DEFAULT_THEME);
   }, [document, key]);
+}
+
+/**
+ * The key of the theme that the address names in development, so that any
+ * theme can be seen on any day, or null when it names none. A production build
+ * never reads it: Vite writes false for DEV there.
+ */
+function usePreviewedKey(): string | null {
+  const { search } = useLocation();
+  if (!import.meta.env.DEV) return null;
+  return new URLSearchParams(search).get(PREVIEW_PARAMETER);
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { z } from 'zod';
 import { expect, test } from './fixtures.ts';
 import { TEST_SHORT_NAME } from './test-server.ts';
@@ -41,17 +42,21 @@ test('answers 401 to a request without a Tailscale login', async ({
 test("puts the theme that the server answers on the page's html element", async ({
   page,
 }) => {
-  const answered = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === THEME_PATH,
-  );
-
-  await page.goto('/');
-  const answer: unknown = await (await answered).json();
-  const { key } = themeAnswerSchema.parse(answer).theme;
+  const key = await openForItsTheme(page, '/');
 
   await expect(page.locator('html')).toHaveAttribute('data-theme', key);
   // What index.html starts with, which would pass without any answer.
   expect(key).not.toBe('default');
+});
+
+// The preview of a theme is for development, and this is the production build.
+// No rule has the key pi-day, so the server never answers it.
+test('shows the theme that the server answers, not the one that ?theme= names', async ({
+  page,
+}) => {
+  const key = await openForItsTheme(page, '/?theme=pi-day');
+
+  await expect(page.locator('html')).toHaveAttribute('data-theme', key);
 });
 
 test('shows "Page not found" for a path with no view', async ({ page }) => {
@@ -62,3 +67,13 @@ test('shows "Page not found" for a path with no view', async ({ page }) => {
     page.getByRole('heading', { level: 1, name: 'Page not found' }),
   ).toBeVisible();
 });
+
+/** Opens the path, and returns the key of the theme that the server answers that very page. */
+async function openForItsTheme(page: Page, path: string): Promise<string> {
+  const answered = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === THEME_PATH,
+  );
+  await page.goto(path);
+  const answer: unknown = await (await answered).json();
+  return themeAnswerSchema.parse(answer).theme.key;
+}

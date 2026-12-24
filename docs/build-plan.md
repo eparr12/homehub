@@ -765,18 +765,7 @@ Phase 3 adds the countdown and the theme engine. Target: the Christmas theme liv
 
 **Why:** every component already uses tokens (WEB-5), so a theme is just a different set of values.
 
-**Prompt:**
-
-```text
-Design token palettes for every theme key (surface, surface-raised, text,
-text-muted, accent, border, banner) in src/web/styles/themes.css, starting
-with Christmas, New Year's and Winter. Every text and background pair must
-meet WEB-6; add a Vitest test that computes the contrast ratios from the
-token values. Add a development-only switcher, /wall?theme=<key>, so I can
-preview each theme.
-```
-
-**You:** look at each theme on the UPERFECT and ask for changes until it feels right; the contrast test keeps every version readable.
+**Built:** in one pull request (#63): twenty palettes in themes.css, for the default, the ten seeded themes, and nine whose rules come in a pull request of their own, eight holidays and one that every birthday shares. Each is a color scheme and seven tokens, the last of them banner, for step 4.4. The titles of the wall's cards are in the accent, and the grocery list's checkboxes stay light in every theme. In development, `?theme=<key>` in the address shows any theme on any day. themes.test.ts holds every pair's contrast in every theme, and that an empty checkbox shows on every page.
 
 **Done when:** switching themes changes the whole app, and the contrast test passes for every theme.
 
@@ -902,8 +891,9 @@ docs/project-overview.md: a shopping_sessions table; POST
 /api/shopping/start and /api/shopping/end, which need a connection (the
 button says so when offline); the current session in every pull; a
 `changed` event on start and end; expiry 2 hours after the shopper's last
-push, computed from the clock; and the wall banner with a "We're home"
-button. Test the expiry with fixed clocks and the banner with Playwright.
+push, computed from the clock; and the wall banner, in text on the banner
+token, with a "We're home" button. Test the expiry with fixed clocks and
+the banner with Playwright.
 ```
 
 **Done when:** on a real trip, the banner appears when you leave and disappears when you tap "We're home".

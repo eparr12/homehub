@@ -18,6 +18,7 @@ import {
   ConnectivityContext,
   createConnectivity,
 } from '../data/connectivity.ts';
+import type { MetaRow } from '../data/grocery-db.ts';
 import { createTestAppData } from '../data/test-app-data.ts';
 import { fakeTimersForDexie } from '../data/test-support.ts';
 import { settleUntil } from '../features/grocery/test-support.tsx';
@@ -147,6 +148,20 @@ async function keepTheme(app: AppData, key: string | null): Promise<void> {
       nextChangeAt: '2026-12-24T05:00:00.000Z',
     },
   });
+}
+
+/**
+ * Watches the device's database, and returns a function that says whether the
+ * kept answer has been read from it.
+ */
+function watchThemeReads({ db }: AppData): () => boolean {
+  let hasBeenRead = false;
+  // Dexie hands the hook undefined for a row that isn't there.
+  db.meta.hook('reading', (row: MetaRow | undefined) => {
+    if (row?.key === 'themeAnswer') hasBeenRead = true;
+    return row;
+  });
+  return () => hasBeenRead;
 }
 
 /**
@@ -301,6 +316,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe('/wall', () => {
@@ -545,6 +561,55 @@ describe('the theme', () => {
       themes: [],
       saysWhy: true,
     });
+  });
+
+  // Each waits until the kept answer has been read, then compares the whole
+  // list, so that a kept theme that takes the page back shows.
+  it.each([
+    { path: '/', named: 'halloween', kept: 'christmas' },
+    { path: WALL_PATH, named: 'halloween', kept: 'christmas' },
+    { path: WALL_PATH, named: 'halloween', kept: null },
+    // Any key will do, and this one has no palette.
+    { path: '/', named: 'pi-day', kept: 'christmas' },
+  ])(
+    'is $named at $path?theme=$named in development (kept: $kept)',
+    async ({ path, named, kept }) => {
+      const fake = createFakePage();
+      const app = createTestAppData();
+      await keepTheme(app, kept);
+      const hasReadTheme = watchThemeReads(app);
+
+      await renderRoute(`${path}?theme=${named}`, { page: fake.page, app });
+      await settleUntil(hasReadTheme);
+
+      expect(fake.themes()).toEqual([named]);
+    },
+  );
+
+  it('is the kept one again once a link leads to a path without ?theme=', async () => {
+    const fake = createFakePage();
+    const app = createTestAppData();
+    await keepTheme(app, 'christmas');
+    const hasReadTheme = watchThemeReads(app);
+    await renderRoute('/?theme=halloween', { page: fake.page, app });
+    await settleUntil(hasReadTheme);
+
+    fireEvent.click(screen.getByRole('link', { name: 'Photos' }));
+    await settle();
+
+    expect(fake.themes()).toEqual(['halloween', 'christmas']);
+  });
+
+  it('is the kept one in a production build, whatever ?theme= names', async () => {
+    vi.stubEnv('DEV', false);
+    const fake = createFakePage();
+    const app = createTestAppData();
+    await keepTheme(app, 'christmas');
+
+    await renderRoute('/?theme=halloween', { page: fake.page, app });
+    await settleUntil(() => fake.themes().length > 0);
+
+    expect(fake.themes()).toEqual(['christmas']);
   });
 });
 
