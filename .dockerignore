@@ -11,5 +11,5 @@
 # The tests and their helpers, which neither the build nor the server needs.
 **/*.test.ts
 **/*.test.tsx
-src/server/test-support.ts
+src/server/**/test-support.ts
 src/web/test-setup.ts
