@@ -723,6 +723,8 @@ Versioning parts of docs/project-overview.md and SYNC-3 to SYNC-6:
 
 **Done when:** a full trip with no signal syncs correctly afterwards. This is the Phase 2 gate.
 
+**Result:** it held on Dec 24, 2026. In airplane mode, a phone made three changes in the store over 16 minutes. Back online 8 minutes after the last one, it sent all three in one push, and the server applied each. The first trip, on Dec 23, had signal throughout, so it proved only that changes show live. v0.2.0 is on fecc1b7 (#59), the last commit of Phase 2's work, because Phase 3 had merged by the time the gate was passed. A trip can be read back even after a deploy has emptied the container's log: a change's ID holds the time it was made, and processed_mutations the time it arrived.
+
 ## Phase 3: Holiday countdown and themes
 
 Phase 3 adds the countdown and the theme engine. Target: the Christmas theme live on the wall before Christmas.
