@@ -794,15 +794,7 @@ Phase 3 adds the countdown and the theme engine. Target: the Christmas theme liv
 
 **Why:** themes change by date, so you'll rarely see most of them by accident.
 
-**Prompt:**
-
-```text
-Add Playwright tests that open /wall, / and /holidays with an answer for
-each theme key, then screenshot each and run axe on it. Open them with
-openWithAnswer, from tests/e2e/countdown.ts, which answers GET
-/api/themes/current with the test's own answer on a clock that stands
-still, so that the countdown's days and its quote never change.
-```
+**Built:** in one pull request (#PR): 64 end-to-end tests, which open the wall, and on the Android phone the grocery list and the Holidays view, in each of the twenty themes that themes.css has. The page gets the server's answer of Christmas Eve, 2026, with the theme in Christmas's place, on a clock that stands still, so two themes' pages differ in nothing but their colors. Each is compared with a committed screenshot, and axe has to judge every text on it, for which the wall's test first hides the buttons that cover the cards. In St. Patrick's Day's theme the titles on the wall and the first holiday's days are checked to be in the accent, also on a card that stopped working, and in every theme the list's checkboxes are checked to be light. The open Countdown card has one screenshot, in Christmas's. Only CI draws and compares the 61 screenshots: one that changed fails the e2e job, which hands out the new ones to look at and commit. The threshold is 0.01, not Playwright's 0.2, at which a card could lose its background unseen.
 
 **You:** tag v0.3.0.
 
