@@ -7,6 +7,7 @@ import {
   IN_LINE,
   LONGEST_ANSWER,
   LONGEST_QUOTE,
+  openCountdown,
   openForItsHolidays,
   openWithAnswer,
   readColumns,
@@ -115,20 +116,6 @@ function card(page: Page): Locator {
 /** The quote alone, without its author. */
 function quote(screen: Locator): Locator {
   return screen.locator('blockquote');
-}
-
-/**
- * Taps the Countdown card and waits until its dialog covers the screen, as
- * wall.spec.ts does: until then it's scaled down from 0.96 (WEB-8), and so is
- * everything in it.
- */
-async function openCountdown(page: Page): Promise<Locator> {
-  const dialog = page.getByRole('dialog', { name: 'Countdown' });
-  await page.getByRole('button', { name: 'Countdown' }).tap();
-  await expect
-    .poll(() => dialog.boundingBox())
-    .toEqual({ x: 0, y: 0, ...page.viewportSize() });
-  return dialog;
 }
 
 /** Where each holiday is drawn, in the list's order. */

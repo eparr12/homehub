@@ -370,7 +370,7 @@ How it runs:
 Tests:
 
 - Vitest with a fixed clock: 9 PM on Oct 31 is still Halloween, Nov 2 is Fall, Thanksgiving week is right for 2026 and 2027, the Dec 31 to Jan 1 crossing works, and the daylight-saving change days behave.
-- Playwright stubs the theme endpoint once per theme, then takes a screenshot and runs an axe scan.
+- Playwright opens /wall, / and /holidays in every theme that themes.css has, with the server's answer of Christmas Eve, 2026, and that theme in Christmas's place, so that two themes' pages differ in nothing but their colors. It compares each page with a committed screenshot, and axe has to judge every text on it and find nothing wrong. In one dark theme it also checks what's in the accent on the wall, and in Christmas's the open Countdown card has a screenshot too. The wall runs in Chromium, and the phone as the Android one alone, as both our phones are.
 
 ## Wall kiosk setup
 
@@ -448,7 +448,7 @@ homehub/
 │       ├── components/
 │       ├── public/            # icon.svg and the PWA icons that npm run icons makes from it
 │       └── styles/            # index.css (Tailwind) and themes.css, the only file that names a color
-├── tests/e2e/                 # Playwright
+├── tests/e2e/                 # Playwright; screenshots/ holds the themes' pages as CI drew them
 ├── deploy/                    # Windows update script; NAS systemd units
 ├── Dockerfile
 ├── compose.yaml
@@ -464,9 +464,11 @@ Tests target the riskiest parts first: sync correctness, time logic and the offl
 | Shared | Vitest | Each intent's normal case and edge cases; the reducer gives the same answer on client and server |
 | Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; the Host check, identity and same-origin rules; theme dates in America/New_York |
 | Client | Vitest, fake-indexeddb, Testing Library, a stand-in for the server's sync | A change and its outbox entry save together; rebase after a pull; rejected mutations leave the outbox; loading, empty, offline and error states |
-| End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | With a phone and the wall on one server: two items that the phone checks off offline show checked on the wall within 5 s of the phone coming back, which only the browser's online event can do that soon; two that the wall adds while it can't reach the server show on the phone once the wall has tried again by itself; and an item that the phone checks off offline, once the wall has removed it, shows on the phone as a change that didn't go through, with why and a 48 px Dismiss; each theme renders and passes axe; the app installs and loads offline; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed; on the wall, an item added from the open card lists under its category and on the card once the card is closed, the open card never scrolls or spills at 1920 by 1080, on its list or an edit sheet, with the add form's controls on one line and 64 px targets, and a long list scrolls in three columns inside it, under the add form; the countdown lists the holidays that the server answers, on the wall's card, on the open card and in the phone's Holidays view, keeps the longest names and quote that the server allows inside their boxes, with no sideways scroll on a page 360 px wide and no axe violation, and on the wall moves no holiday when a longer quote takes its turn |
+| End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | With a phone and the wall on one server: two items that the phone checks off offline show checked on the wall within 5 s of the phone coming back, which only the browser's online event can do that soon; two that the wall adds while it can't reach the server show on the phone once the wall has tried again by itself; and an item that the phone checks off offline, once the wall has removed it, shows on the phone as a change that didn't go through, with why and a 48 px Dismiss; each theme looks as its committed screenshots do, on the wall and on the Android phone, with every text on them judged by axe, the list's checkboxes light in the dark themes too, and the wall's titles and the first holiday's days in the accent; the app installs and loads offline; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed; on the wall, an item added from the open card lists under its category and on the card once the card is closed, the open card never scrolls or spills at 1920 by 1080, on its list or an edit sheet, with the add form's controls on one line and 64 px targets, and a long list scrolls in three columns inside it, under the add form; the countdown lists the holidays that the server answers, on the wall's card, on the open card and in the phone's Holidays view, keeps the longest names and quote that the server allows inside their boxes, with no sideways scroll on a page 360 px wide and no axe violation, and on the wall moves no holiday when a longer quote takes its turn |
 
 The end-to-end tests run against the production build. Each test gets a server of its own, the real one in production mode, with a new data folder, so it starts with an empty database that no other test can change (TEST-8). Playwright sends the Tailscale-User-Login header itself, so the real identity check runs. A test can open a second device beside its own page, as the offline scenarios open the wall beside a phone, in a browser context of its own on the same server. A test fails when its server ends by itself, and when a page on either device logs an error, throws one or breaks the Content Security Policy, unless it causes that problem on purpose.
+
+The themes' screenshots, in tests/e2e/screenshots, are drawn and compared in CI alone, because every system's fonts draw another picture. One that changed fails the e2e job, which hands out the new ones, and a new one is committed only once it's been looked at, with the reason in the pull request (README.md, Screenshots).
 
 ## Working with Claude Code
 
@@ -519,7 +521,7 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 ### Phase 3: Holiday countdown and themes (Christmas theme live before Christmas)
 
 - [x] Rules engine with time zone handling and tests
-- [ ] Palettes, countdown card, theme tests
+- [x] Palettes, countdown card, theme tests
 
 ### Phase 4: Grocery features
 

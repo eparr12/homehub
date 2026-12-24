@@ -1,8 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 import { z } from 'zod';
+import { expect } from './fixtures.ts';
 
-// What the countdown's specs share: the answers that they open a page with, and
-// what they read of the countdown on it.
+// What the countdown's specs and the themes' share: the answers that they open
+// a page with, the open card, and what they read of the countdown on either.
 
 const THEME_PATH = '/api/themes/current';
 // What the specs read of the server's own answer: its holidays' names.
@@ -94,6 +95,20 @@ export async function openWithAnswer(
     (route) => route.fulfill({ json: answer }),
   );
   await page.goto(path);
+}
+
+/**
+ * Taps the Countdown card and waits until its dialog covers the screen, as
+ * wall.spec.ts does: until then it's scaled down from 0.96 (WEB-8), and so is
+ * everything in it.
+ */
+export async function openCountdown(page: Page): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: 'Countdown' });
+  await page.getByRole('button', { name: 'Countdown' }).tap();
+  await expect
+    .poll(() => dialog.boundingBox())
+    .toEqual({ x: 0, y: 0, ...page.viewportSize() });
+  return dialog;
 }
 
 /**

@@ -5,6 +5,8 @@ import { expect } from './fixtures.ts';
 const PULL_PATH = '/api/grocery/sync/pull';
 // The first sync's pull, and the one that the event stream's opening asks for.
 const PULLS_AS_THE_PAGE_SETTLES = 2;
+// axe's ID for its check of a text's contrast (WEB-6).
+const CONTRAST_RULE = 'color-contrast';
 
 /** How far a page overflows its viewport, in CSS pixels. */
 export interface Overflow {
@@ -18,6 +20,21 @@ export interface Violation {
   readonly help: string;
   readonly targets: readonly unknown[];
 }
+
+/** A text whose contrast axe can't judge: its element, and what's in the way. */
+export interface UnjudgedText {
+  readonly html: string;
+  readonly why: string;
+}
+
+/** What axe says of a page: what's wrong, and what it couldn't tell. */
+export interface Scan {
+  readonly violations: Violation[];
+  readonly unjudged: UnjudgedText[];
+}
+
+/** A page on which axe judged every text and found nothing wrong. */
+export const CLEAN_SCAN: Scan = { violations: [], unjudged: [] };
 
 /**
  * Waits until both pulls that a page makes as it loads are answered. From then
@@ -85,10 +102,29 @@ export async function findSmallTargets(
  * themes.test.ts checks every color pair the UI draws (WEB-6).
  */
 export async function findViolations(page: Page): Promise<Violation[]> {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.map(({ id, help, nodes }) => ({
-    id,
-    help,
-    targets: nodes.map(({ target }) => target),
-  }));
+  const { violations } = await scanPage(page);
+  return violations;
+}
+
+/**
+ * findViolations, and with them each text whose contrast axe calls incomplete,
+ * such as one under a button that covers it. A page that axe couldn't read has
+ * no violation either, so a test of a page's colors asks for both to be empty.
+ */
+export async function scanPage(page: Page): Promise<Scan> {
+  const { violations, incomplete } = await new AxeBuilder({ page }).analyze();
+  return {
+    violations: violations.map(({ id, help, nodes }) => ({
+      id,
+      help,
+      targets: nodes.map(({ target }) => target),
+    })),
+    unjudged: incomplete
+      .filter(({ id }) => id === CONTRAST_RULE)
+      .flatMap(({ nodes }) => nodes)
+      .map(({ html, any }) => ({
+        html,
+        why: any.map(({ message }) => message).join(' '),
+      })),
+  };
 }

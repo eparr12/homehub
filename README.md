@@ -81,12 +81,25 @@ Playwright runs several tests at once, one in each worker, with half as many wor
 
 `npx playwright show-report` serves the report on port 9323 until you press Ctrl+C. While an earlier report is still being served there, it stops with "listen EADDRINUSE: address already in use"; `npx playwright show-report --port 9324` serves it on another port.
 
+### Screenshots
+
+The themes' tests compare a page with a screenshot in tests/e2e/screenshots: the wall in every theme and its open Countdown card, and, on the Android phone, the grocery list and the holidays in every theme. Only CI takes and compares them, because another system's fonts draw another picture. Anywhere else, `npm run e2e` skips the comparison and runs the rest of each test.
+
+In CI, a page that looks different is written over its committed screenshot, and its test passes, so that one run brings every new one. The e2e job then fails at the next step, which lists what changed, and uploads the whole folder as an artifact named screenshots, kept for 14 days. To take the new ones, delete the folder first, because gh won't overwrite a file:
+
+```sh
+rm -r tests/e2e/screenshots
+gh run download <run-id> -n screenshots -D tests/e2e/screenshots
+```
+
+Look at each one that Git lists before you commit it. A changed screenshot is a changed assertion, so the pull request's description says why it changed (TEST-10). One that nothing in the pull request explains is a bug to fix, never a file to commit. A theme that goes leaves its three screenshots behind, and nothing notices them, so delete them with it.
+
 ## Continuous integration
 
 GitHub Actions runs .github/workflows/ci.yml on every pull request and every push to main. A pull request merges only when all three of its jobs pass:
 
 - **check**: `npm ci`, `npm run check`, which prints a coverage table when CI is set, and `npm audit --audit-level=high`.
-- **e2e**: `npm ci`, Chromium and WebKit with the system packages they need, and `npm run e2e`.
+- **e2e**: `npm ci`, Chromium and WebKit with the system packages they need, `npm run e2e`, and a step that fails when a screenshot isn't the committed one (Screenshots, above).
 - **image**: `docker build --check`, the image build with the commit as GIT_SHA, and a smoke test that starts the image through compose.yaml, as the host runs it. The test first checks that the server refuses to start with a backups folder it can't write to. Then, with a writable one, it checks that the server runs as node, that /api/health reports ok and the commit, that /api/me answers a test login and / the app, that /api/themes/current shows a theme that can next change at midnight in New York, that /api/health refuses another site's name with a 421, that the server takes a photo from its inbox, one that the image itself made, with its date, camera and keyword, and that it stops with exit code 0. On a push to main, the job then pushes the image to GHCR as `sha-` and the commit's first 7 characters, and as `main` if main still names that commit.
 
 When e2e fails, the run's Summary page lists the Playwright report under Artifacts as playwright-report, kept for 14 days. Anyone signed in to GitHub can download it, so tests use only made-up data. To open it, download it into a folder named for the run, because gh won't overwrite an existing file, such as a local report's index.html:

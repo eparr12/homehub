@@ -95,6 +95,26 @@ jobs:
       # about as long as the download.
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run e2e
+      # In CI a test writes a screenshot that changed over the committed one, or
+      # a new one beside it, and passes (playwright.config.ts). So this step is
+      # what fails when any did, with one run's list of them all.
+      - name: Compare the screenshots with the committed ones
+        id: screenshots
+        run: |
+          changed="$(git status --porcelain --untracked-files=all tests/e2e/screenshots)"
+          if [ -z "$changed" ]; then
+            echo 'Every screenshot is the committed one.'
+            exit 0
+          fi
+          echo "$changed"
+          echo "::error::The screenshots listed above aren't the committed ones. The new ones are in this run's screenshots artifact: look at each, and commit it only if its change is meant (README.md, Screenshots)."
+          exit 1
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.screenshots.outcome == 'failure'
+        with:
+          name: screenshots
+          path: tests/e2e/screenshots/
+          retention-days: 14
       # Anyone signed in to GitHub can download this report, so test data
       # stays made up (GIT-7).
       - uses: actions/upload-artifact@v7
