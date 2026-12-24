@@ -1,5 +1,6 @@
 import type { RouteObject } from 'react-router';
 import { PhoneGroceries } from '../features/grocery/PhoneGroceries.tsx';
+import { PhoneHolidays } from '../features/themes/PhoneHolidays.tsx';
 import { AppUpdates } from './AppUpdates.tsx';
 import { LayoutError } from './LayoutError.tsx';
 import { WALL_PATH } from './paths.ts';
@@ -46,11 +47,7 @@ export const routes: RouteObject[] = [
               },
               {
                 path: 'holidays',
-                element: (
-                  <PhonePlaceholder title="Holidays">
-                    The next holidays will count down here.
-                  </PhonePlaceholder>
-                ),
+                Component: PhoneHolidays,
                 ErrorBoundary: ViewError,
               },
             ],

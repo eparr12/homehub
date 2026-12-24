@@ -48,7 +48,7 @@ export interface AppData {
   readonly db: GroceryDb;
   readonly actions: GroceryActions;
   readonly sync: SyncManager;
-  /** The clock startAppData was given, which the screens read through useNow (TS-8). */
+  /** The clock startAppData was given, which the screens read through useNow and useClockStep (TS-8). */
   readonly now: Now;
 }
 
