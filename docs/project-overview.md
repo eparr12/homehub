@@ -63,7 +63,7 @@ The first release covers the wall display, grocery list, photos and holiday them
 
 - Path: the Canon's memory card in the desktop, then Lightroom on the web, then a JPG saved into HomeHub's inbox folder.
 - Landscape (3:2) photos fill the photo tile as one hero image.
-- Portrait (2:3) photos are paired side by side with another portrait that shares a tag, so nothing is cropped or letterboxed.
+- Portrait (2:3) photos are paired side by side with another portrait, one that shares a season, a holiday or a keyword with it when there is one, so nothing is cropped or letterboxed.
 - A small placard shows the camera settings (camera, focal length, aperture, shutter speed, ISO), when the file has them, and tags.
 - The day a photo was taken weights the rotation toward the current season and holiday, with nothing to tag. A keyword in the file that is a theme's key, such as christmas, adds that theme.
 - In the phone gallery, a heart marks a favorite and Remove takes a photo out of the rotation.
@@ -271,7 +271,7 @@ Photos go from a Lightroom download to the wall through one inbox folder and one
 
 1. My wife adds her photos to Lightroom on the web, in a browser on the desktop, straight from the Canon's memory card, because a photo that comes another way, such as through a phone or from someone else, can have lost its camera settings. To send one to HomeHub, she opens it there, selects Share, picks JPG (Full Size) under Download and saves it into the inbox. Original is the file as she added it, without her edits, and JPG (Small) has no date taken, so its photo would belong to no season: one photo, downloaded all three ways on Dec 23, 2026, kept its date taken in JPG (Full Size) and lost it in JPG (Small). Her plan, Lightroom Mobile, has no desktop Lightroom and so no export preset, and [Adobe's page on downloads](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html) names no setting for size or metadata. So the server takes each file as it comes, with camera settings or without.
 2. The inbox is a folder on the host: a local folder on the desktop now, bind-mounted into the container from build-plan step 5.2, and a Samba share on the NAS later, so her browser saves straight into it.
-3. Every 60 seconds the server scans the inbox and takes only files whose size hasn't changed since the previous scan, so it never grabs a half-written export. Polling works on Docker Desktop bind mounts and network shares, where file-change events are unreliable.
+3. Every 60 seconds the server scans the inbox and takes only files whose size hasn't changed since the previous scan, so it never grabs a half-written file. Polling works on Docker Desktop bind mounts and network shares, where file-change events are unreliable.
 4. For each new file, the server hashes it to skip duplicates and reads the EXIF, IPTC and XMP data with exiftool-vendored: camera, lens, focal length, aperture, shutter speed, ISO, date taken and keywords. Then sharp makes two auto-rotated WebP versions with all metadata stripped: one that fits 1920x1080 for the wall and a 400-pixel thumbnail for phones.
 5. Metadata goes into SQLite, the WebP files go into the web folder, the original is kept in originals, so that the web versions can be remade, and the photo joins the rotation. A file that fails moves to failed, with the reason logged.
 6. The browser drag-and-drop upload saves into the same inbox, so there's only one processing path.
@@ -291,7 +291,7 @@ What the server sees at /data, the folder DATA_DIR names in the container. On th
 
 Display rules:
 
-- Landscape photos fill the tile. A portrait is always shown beside a second portrait, one that shares a keyword when there is one.
+- Landscape photos fill the tile. A portrait is always shown beside a second portrait, one that shares a season, a holiday or a keyword with it when there is one.
 - The placard sits on a semi-opaque gradient, never a CSS backdrop-filter blur, which stutters on mini PC graphics. It shows what the file has, so a photo with no camera settings has no camera line.
 - A photo is four times as likely to come up while a theme or season it belongs to is the active one, and a favorite twice as likely.
 - A photo belongs to the season and the holidays whose dates held the day it was taken, by the same rules that pick the theme, and to any theme whose key is one of the file's keywords, in any letter case.
@@ -372,7 +372,7 @@ Until the mini PC arrives, the UPERFECT is a second screen on the desktop, showi
 
 HomeHub runs as one container on the desktop now and moves to the NAS later, with the same image and the same compose.yaml.
 
-**Now: the desktop.** Docker Desktop (WSL 2 backend, free for personal use) starts at sign-in, and Tailscale for Windows runs Serve. A deploy folder such as C:\HomeHub, on a local disk and never in OneDrive, holds compose.yaml, update.ps1, .env, update.log and data\backups. compose.yaml and update.ps1 are copies that reach it only by hand, so what the container may touch on the desktop never changes with a merge. The live database isn't there: it sits in a Docker volume, on the disk of Docker Desktop's Linux VM (DATA-9). Docker Desktop shares a Windows folder into that VM over a file-sharing layer; Docker's guidance is to keep bind-mounted data off it, and SQLite users report corrupted WAL databases on it. A finished backup is an ordinary file, so the backups can sit in the Windows folder. Resetting Docker Desktop deletes the volume, so data\backups is what survives. The desktop must not sleep, and after a Windows Update restart HomeHub comes back once someone signs in.
+**Now: the desktop.** Docker Desktop (WSL 2 backend, free for personal use) starts at sign-in, and Tailscale for Windows runs Serve. A deploy folder such as C:\HomeHub, on a local disk and never in OneDrive, holds compose.yaml, update.ps1, .env, update.log, data\backups and, from Phase 5, data\photos. compose.yaml and update.ps1 are copies that reach it only by hand, so what the container may touch on the desktop never changes with a merge. The live database isn't there: it sits in a Docker volume, on the disk of Docker Desktop's Linux VM (DATA-9). Docker Desktop shares a Windows folder into that VM over a file-sharing layer; Docker's guidance is to keep bind-mounted data off it, and SQLite users report corrupted WAL databases on it. A finished backup is an ordinary file, so the backups can sit in the Windows folder. Resetting Docker Desktop deletes the volume, so data\backups is what survives. The desktop must not sleep, and after a Windows Update restart HomeHub comes back once someone signs in.
 
 **Later: the NAS.** Ubuntu Server 26.04 LTS with Docker Engine and the Compose plugin, Tailscale, a Samba share for the photo inbox, mirrored data drives and a systemd timer in place of the Windows scheduled task.
 
@@ -548,7 +548,7 @@ Everything HomeHub needs is free; the only paid tool is the Claude plan I alread
 | Electricity | The desktop stays on until the NAS takes over | One more reason to finish the NAS |
 | Claude Code | Uses my existing Claude plan | Not a HomeHub running cost |
 
-Every dependency that ships in the image uses MIT, Apache-2.0 or a similarly permissive license (GEN-9); keep it that way. Some build- and test-time tools that never ship use weak copyleft licenses: lightningcss (through Tailwind and Vite), @axe-core/playwright, axe-core (through it and eslint-plugin-jsx-a11y) and ico-endec (through @vite-pwa/assets-generator) use MPL-2.0, and the libvips binaries in sharp (also through the generator) use LGPL-3.0-or-later. From step 5.2, two things ship in the image under GEN-9's exception, unchanged and beside our code: the libvips binaries that sharp loads, under LGPL-3.0-or-later, and ExifTool, which exiftool-vendored ships and the image's Perl runs, both under Perl's terms (the Artistic License or the GPL).
+Every dependency that ships in the image uses MIT, Apache-2.0 or a similarly permissive license (GEN-9); keep it that way. Some build- and test-time tools that never ship use weak copyleft licenses: lightningcss (through Tailwind and Vite), @axe-core/playwright, axe-core (through it and eslint-plugin-jsx-a11y) and ico-endec (through @vite-pwa/assets-generator) use MPL-2.0, and the libvips binaries in sharp (also through the generator) use LGPL-3.0-or-later. From step 5.2, two things ship in the image under GEN-9's exception, unchanged and beside our code: the libvips binaries that sharp loads, under LGPL-3.0-or-later, and ExifTool, under Perl's terms (the Artistic License or the GPL), which exiftool-vendored ships and the image's Perl runs.
 
 ## Sources
 

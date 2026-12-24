@@ -1,6 +1,6 @@
 # HomeHub
 
-HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us, and it will have three features: a grocery list that works with no signal in the store, a display of photos exported from Lightroom, and a countdown to the next holidays, with seasonal color themes. It's never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
+HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us, and it will have three features: a grocery list that works with no signal in the store, a display of photos saved from Lightroom, and a countdown to the next holidays, with seasonal color themes. It's never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
 
 ## What v0.1.0 holds
 
@@ -132,11 +132,11 @@ What the desktop can't do: its lock screen shows on the UPERFECT too, and after 
 From build-plan step 5.2, the server takes each JPG that lands in the host's photo inbox, C:\HomeHub\data\photos\inbox, which deploy/README.md's Setting up makes. Until then, the files wait there. To save a photo into it, on the desktop:
 
 1. Once, in the browser's settings, under Downloads, turn on the setting that asks where to save: "Ask me what to do with each download" in Edge, or "Ask where to save each file before downloading" in Chrome.
-2. Put the camera's memory card in the desktop, and add its photos at https://lightroom.adobe.com with Add. A photo that gets there another way, such as through a phone or from someone else, can have lost its camera settings.
+2. Put the camera's memory card in the desktop. At https://lightroom.adobe.com, select Add Photos, choose the photos on the card, then select Upload photos and Finish. A photo that gets there another way, such as through a phone or from someone else, can have lost its camera settings.
 3. Open the photo, select Share, and pick JPG (Full Size) under Download. Original is the file as it was added, without the edits, and JPG (Small) has no date taken, so its photo would belong to no season.
 4. Save it into the inbox: in Edge, with Save as in the download box.
 
-Nothing has to be tagged: the day a photo was taken gives it its season and holidays. How to download, in step 3, comes from Adobe's page [Download photos](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html), read on Dec 23, 2026, and build-plan step 5.2 checks a real download.
+Nothing has to be tagged: the day a photo was taken gives it its season and holidays. How to add and how to download, in steps 2 and 3, come from Adobe's pages [Add photos and videos](https://helpx.adobe.com/lightroom/web/create-albums-and-organize-photos/add-and-organize-photos/add-photos-and-videos.html) and [Download photos](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html), read on Dec 23, 2026, and build-plan step 5.2 checks a real download.
 
 ## Configure
 

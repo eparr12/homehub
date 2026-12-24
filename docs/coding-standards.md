@@ -24,7 +24,7 @@ These apply to every file in the repo.
 - **GEN-6** No dead code, commented-out code or unused dependencies; Git history keeps the old version.
 - **GEN-7** Follow the existing pattern in the codebase over personal (or model) preference, unless an ADR changes it.
 - **GEN-8 (SHOULD)** Prefer a little duplication over the wrong abstraction; extract shared code on the third use.
-- **GEN-9** Prefer the platform: use Node, web-standard APIs and existing dependencies before adding a package. A new runtime dependency needs a line in the PR saying why, an MIT, Apache-2.0 or similar permissive license, and a release in the last year. The license has one exception: a library or program that a dependency ships may be under the LGPL, or under Perl's terms (the Artistic License or the GPL), when the image runs it unchanged, as a file of its own beside the license notice from its package, and the license paragraph of docs/project-overview.md names it.
+- **GEN-9** Prefer the platform: use Node, web-standard APIs and existing dependencies before adding a package. A new runtime dependency needs a line in the PR saying why, an MIT, Apache-2.0 or similar permissive license, and a release in the last year. The license has one exception: a library or program that a dependency ships may be under the LGPL, or under Perl's terms (the Artistic License or the GPL), when the image runs it unchanged, in files of its own beside the license notice from its package, and the license paragraph of docs/project-overview.md names it.
 
 ## Git workflow and pull requests
 

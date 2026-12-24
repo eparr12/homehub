@@ -70,7 +70,7 @@ Docker Desktop, the task and Tailscale run in the session of the Windows user wh
 
 - **After a restart, the first user signs in first**, and the second switches in without signing the first out. With only the second signed in, HomeHub isn't running.
 - **The wall shows the second user's session while it's on screen**, in place of HomeHub, because until Phase 6 the UPERFECT is this desktop's second screen.
-- **The second user can read and change everything in C:\HomeHub**, .env included. By Windows' defaults, a folder under C:\ lets every signed-in user add and change files, which is also what lets them save into data\photos\inbox.
+- **The second user can read and change everything in C:\HomeHub**, .env included. By Windows' defaults, a folder under C:\ lets every signed-in user add and change files, which is also what lets them save into data\photos\inbox. That covers update.ps1, which the task runs as the first user every 5 minutes, so anything that runs in the second user's account can make itself run as the first. Issue #62 is to limit every other user to data\photos\inbox.
 
 ## The task
 

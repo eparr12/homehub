@@ -936,7 +936,7 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 - Create C:\HomeHub\data\photos\inbox. The container sees it from step 5.2, whose compose.yaml mounts data\photos; until then the photos wait there.
 - Her plan, Lightroom Mobile, has Lightroom on the web (lightroom.adobe.com) and no desktop Lightroom, so there's no export preset. In her browser, turn on the setting that asks where to save each download.
-- She puts the camera's memory card in the desktop and adds the photos from it with Lightroom's Add button. A photo that reaches Lightroom another way, such as through a phone or from someone else, can have lost its camera settings on the way.
+- She puts the camera's memory card in the desktop and adds the photos from it with Lightroom's Add Photos button. A photo that reaches Lightroom another way, such as through a phone or from someone else, can have lost its camera settings on the way.
 - To send a photo to HomeHub, she opens it, selects Share, picks JPG (Full Size) under Download, and saves it into the inbox. JPG (Small) has no date taken, and Original is without her edits.
 - Nothing needs tagging: the day a photo was taken gives it its season and holidays. A keyword in the file that is a theme's key (spring, summer, fall, winter, halloween, thanksgiving, christmas, newyear, july4, easter) adds that theme. A favorite is marked in HomeHub, from step 5.4.
 
@@ -944,7 +944,7 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 ### 5.2 Build the scanner and processor
 
-**What:** a background job that turns each new export into WebP versions and placard metadata.
+**What:** a background job that turns each new photo in the inbox into WebP versions and placard metadata.
 
 **Why:** one processing path for every way a photo arrives, and none of the work happens during a request (SRV-7).
 
@@ -992,11 +992,13 @@ docs/project-overview.md, SEC-5, SEC-6 and SRV-10:
 **Prompt:**
 
 ```text
-Add GET /api/photos (ready photos with the placard fields, keywords and
-orientation, paged) and serve /media/photos/:id/:variant.webp from
-data/photos/web with immutable caching, since IDs are never reused. The
-sync manager keeps the photo list in Dexie. In the service worker, cache
-/media with CacheFirst and an entry limit (WEB-12).
+Add GET /api/photos (ready photos that aren't removed, each with the
+placard fields, keywords, orientation, whether it's a favorite and the
+themes it belongs to, which the server works out from the day it was
+taken and its keywords; paged) and serve /media/photos/:id/:variant.webp
+from data/photos/web with immutable caching, since IDs are never reused.
+The sync manager keeps the photo list in Dexie. In the service worker,
+cache /media with CacheFirst and an entry limit (WEB-12).
 ```
 
 **Done when:** after one online visit, the photo list and recent images load in airplane mode.
@@ -1012,14 +1014,14 @@ sync manager keeps the photo list in Dexie. In the service worker, cache
 ```text
 Build the photo tile and phone gallery per the Photos requirements and
 display rules in docs/project-overview.md: landscape as hero; portraits
-always in pairs, sharing a keyword when possible; the placard (camera,
-focal length, aperture, shutter speed, ISO, keywords, each only when the
-photo has it) on a semi-opaque gradient; a photo 4 times as likely while
-a theme or season it belongs to is active, by the day it was taken or by
-a keyword, and favorites twice as likely; a 30 s opacity crossfade with
-the next image decoded before it shows. On phones, a thumbnail grid that
-opens a full-screen view, with a heart that marks a favorite and a
-Remove button.
+always in pairs, sharing a season, a holiday or a keyword when possible;
+the placard (camera, focal length, aperture, shutter speed, ISO,
+keywords, each only when the photo has it) on a semi-opaque gradient; a
+photo 4 times as likely while a theme or season it belongs to is active,
+by the day it was taken or by a keyword, and favorites twice as likely; a
+30 s opacity crossfade with the next image decoded before it shows. On
+phones, a thumbnail grid that opens a full-screen view, with a heart that
+marks a favorite and a Remove button.
 ```
 
 **You:** watch a full rotation on the UPERFECT with your wife, and adjust the pacing and placard together.
@@ -1169,12 +1171,12 @@ Phase 7 moves hosting from the desktop to the NAS without changing HomeHub's add
 ```text
 Write deploy/nas/: update.sh (the Linux version of update.ps1), a systemd
 service and timer that run it every 5 minutes, a Samba share definition
-for /srv/homehub/data/photos/inbox writable only by my desktop user, and a
-README covering folder ownership for the container's node user (uid 1000)
-and every setup command.
+for /srv/homehub/data/photos/inbox writable only by my wife's Windows user
+and mine, and a README covering folder ownership for the container's node
+user (uid 1000) and every setup command.
 ```
 
-**Done when:** Docker runs a test container, the desktop can write to the inbox share, and `tailscale status` shows the NAS.
+**Done when:** Docker runs a test container, both of our Windows users can write to the inbox share, and `tailscale status` shows the NAS.
 
 **Learn:**
 
