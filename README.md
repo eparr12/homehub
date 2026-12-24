@@ -1,16 +1,18 @@
 # HomeHub
 
-HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us, and it will have three features: a grocery list that works with no signal in the store, a display of photos saved from Lightroom, and a countdown to the next holidays, with seasonal color themes. It's never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
+HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us. It has a grocery list that works with no signal in the store, and a countdown to the next holidays, with seasonal color themes. A display of photos saved from Lightroom is being built. It's never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
 
-## What v0.1.0 holds
+## What v0.3.0 holds
 
-v0.1.0 is the walking skeleton, the release that closes Phase 1. HomeHub runs in Docker on the desktop, every merge to main deploys itself there, and the app is installed on both phones and open on the wall. It holds:
+v0.3.0 closes Phase 3, as v0.2.0 closed Phase 2. HomeHub runs in Docker on the desktop, every merge to main deploys itself there, and the app is installed on both phones and open on the wall. It holds:
 
-- **The server**, Node 26 and Hono in one Docker image. It keeps its data in SQLite and backs the database up before it applies a migration. It answers only to its own names, and its API, the health check aside, only to the Tailscale logins on its allowed list. GET /api/health reports its status, its database and its version, and GET /api/me the caller's short name. It serves the web app with a Content Security Policy that allows only its own origin.
-- **The web app**, an installable PWA that loads offline, with the phone layout at / and the wall layout at /wall. The wall's status card shows whether the server and its database answer, and the server's version. The wall's other cards, and the phone's Groceries, Photos and Holidays views, are placeholders.
-- **The checks:** unit tests in Vitest, end-to-end tests in Playwright on a wall, an iPhone and an Android phone, and CI that builds the image, starts it as the host does and, on main, pushes it.
+- **The grocery list**, on the phones and on the wall. Each device keeps its own copy, changes that first and sends the change when it can, so the list works with no signal and catches up afterwards. With signal, a change shows on the other devices within a few seconds. A change that the server turns down shows with its reason.
+- **The countdown and the themes.** The wall's Countdown card and the phones' Holidays view show the next three holidays, the days left and a quote that changes every 20 seconds. The whole app takes the colors of the season, of a holiday or of a birthday in the family, from twenty palettes. Both stay on the screen while the server can't be reached.
+- **The server**, Node 26 and Hono in one Docker image. It keeps its data in SQLite and backs the database up before it applies a migration. It answers only to its own names, and its API, the health check aside, only to the Tailscale logins on its allowed list. GET /api/health reports its status, its database, its version and its last look for photos. It serves the web app with a Content Security Policy that allows only its own origin.
+- **The web app**, an installable PWA that loads offline, with the phone layout at / and the wall layout at /wall. The wall's Status card shows whether the server and its database answer, the server's version and when it last looked for photos.
+- **The checks:** unit tests in Vitest, end-to-end tests in Playwright on a wall, an iPhone and an Android phone, with a screenshot of every theme, and CI that builds the image, starts it as the host does and, on main, pushes it.
 
-The grocery list comes in Phase 2, the holiday countdown and themes in Phase 3, more grocery features in Phase 4 and the photos in Phase 5. Each phase ends at a gate (docs/build-plan.md), and each gate gets a release: v0.1.0 for Phase 1, up to v1.0.0 when HomeHub runs on the NAS in Phase 7.
+No screen shows photos yet. The server takes them from an inbox folder and makes the versions that the screens will show, but the wall's Photos card and the phones' Photos view are still placeholders. Their screens come in Phase 5, and more grocery features in Phase 4. Each phase ends at a gate (docs/build-plan.md), and each gate gets a release: v0.1.0 for Phase 1, up to v1.0.0 when HomeHub runs on the NAS in Phase 7.
 
 ## How a request travels
 

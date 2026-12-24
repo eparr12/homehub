@@ -11,11 +11,11 @@ C:\HomeHub sits on a local disk, never in OneDrive (DATA-9). It holds:
 | compose.yaml | A copy of the repo's compose.yaml |
 | update.ps1 | A copy of the repo's deploy/update.ps1 |
 | .env | Written by hand, in step 4 below |
-| data\backups | Made by Docker at the first start. For now, the server writes a backup here only before a migration; the nightly backup comes in Phase 2. |
+| data\backups | Made by Docker at the first start. For now, the server writes a backup here only before a migration; the nightly backup isn't built yet (issue #4). |
 | data\photos | Made by Docker at the first start, with four folders that the server makes in it: inbox, where photos saved from Lightroom land; originals, each photo's own file; web, each photo's two versions for the screens; and failed, the files that couldn't be used, each with its reason beside it. |
 | update.log | Written by update.ps1 |
 
-The database isn't in this folder. It lives in the Docker volume homehub_database, on the disk of Docker Desktop's Linux VM, because SQLite's locks and write-ahead log can't be trusted in a folder shared from Windows. Resetting Docker Desktop deletes that volume, so data\backups is what survives. Until the nightly backup exists (Phase 2), that's a copy from before the last migration.
+The database isn't in this folder. It lives in the Docker volume homehub_database, on the disk of Docker Desktop's Linux VM, because SQLite's locks and write-ahead log can't be trusted in a folder shared from Windows. Resetting Docker Desktop deletes that volume, so data\backups is what survives. Until the nightly backup exists (issue #4), that's a copy from before the last migration.
 
 ## The copies come by hand
 

@@ -516,7 +516,7 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 
 - [x] Shared intents and reducer, push and pull endpoints, Dexie outbox, rebase, SSE nudge
 - [x] Phone and wall grocery screens
-- [ ] Proof: a real shopping trip with no signal syncs afterwards
+- [x] Proof: a real shopping trip with no signal syncs afterwards
 
 ### Phase 3: Holiday countdown and themes (Christmas theme live before Christmas)
 
