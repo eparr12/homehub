@@ -171,8 +171,8 @@ INSERT INTO theme_rules (
         'author', 'Joaquin Miller'
       ),
       json_object(
-        'text', 'I must go down to the seas again, to the lonely sea and the sky, and all I ask is a tall ship and a star to steer her by.',
-        'author', 'John Masefield'
+        'text', 'The fair breeze blew, the white foam flew, the furrow followed free; we were the first that ever burst into that silent sea.',
+        'author', 'Samuel Taylor Coleridge'
       ),
       json_object(
         'text', 'To strive, to seek, to find, and not to yield.',
