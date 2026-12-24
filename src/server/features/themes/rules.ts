@@ -19,6 +19,7 @@ const MAX_NTH_WEEKDAY = 4;
 const LOWERCASE_LETTERS_DIGITS_AND_HYPHENS = /^[a-z0-9-]+$/;
 
 const monthSchema = z.int().min(1).max(MONTHS_IN_A_YEAR);
+const weekdaySchema = z.int().min(1).max(SUNDAY);
 
 // The engine's YearlyDate. The engine trusts these numbers and Temporal takes
 // month 13 for December, so they're checked here, where they come in (TS-5).
@@ -30,8 +31,13 @@ const yearlyDateSchema = z
     z.object({
       type: z.literal('nthWeekday'),
       month: monthSchema,
-      weekday: z.int().min(1).max(SUNDAY),
+      weekday: weekdaySchema,
       n: z.int().min(1).max(MAX_NTH_WEEKDAY),
+    }),
+    z.object({
+      type: z.literal('lastWeekday'),
+      month: monthSchema,
+      weekday: weekdaySchema,
     }),
     z.object({ type: z.literal('easter') }),
   ])
@@ -57,6 +63,14 @@ const quotesSchema = z.array(quoteSchema).max(MAX_QUOTES).readonly();
 export type Artwork = z.infer<typeof artworkSchema>;
 
 export type Quote = z.infer<typeof quoteSchema>;
+
+/** What the screens show of a theme. */
+export interface ShownTheme {
+  readonly key: string;
+  readonly name: string;
+  readonly artwork: Artwork;
+  readonly quotes: readonly Quote[];
+}
 
 const leadOrTrailDaysSchema = z.int().min(0).max(MAX_LEAD_OR_TRAIL_DAYS);
 

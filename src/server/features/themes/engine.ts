@@ -17,6 +17,13 @@ export type YearlyDate =
       readonly weekday: number;
       readonly n: number;
     }
+  // The last of a weekday in its month, which is its fourth or its fifth. The
+  // weekday is Temporal's dayOfWeek here too.
+  | {
+      readonly type: 'lastWeekday';
+      readonly month: number;
+      readonly weekday: number;
+    }
   // Easter Sunday, the Western one.
   | { readonly type: 'easter' };
 
@@ -228,6 +235,14 @@ function dateIn(year: number, yearly: YearlyDate): Temporal.PlainDate {
       const daysToWeekday =
         (weekday - first.dayOfWeek + first.daysInWeek) % first.daysInWeek;
       return first.add({ weeks: n - 1, days: daysToWeekday });
+    }
+    case 'lastWeekday': {
+      const { month, weekday } = yearly;
+      const first = Temporal.PlainDate.from({ year, month, day: 1 });
+      const last = first.with({ day: first.daysInMonth });
+      const daysSinceWeekday =
+        (last.dayOfWeek - weekday + last.daysInWeek) % last.daysInWeek;
+      return last.subtract({ days: daysSinceWeekday });
     }
     case 'easter':
       return easterSunday(year);

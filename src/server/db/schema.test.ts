@@ -106,7 +106,7 @@ const INSERT_THEME_RULE_SQL = `
     :key, :name, :kind, :yearly_date, :lead_days, :trail_days, :priority,
     :enabled, :artwork, :quotes
   )`;
-// By rowid, which is the order that the migration inserts the rules in.
+// By rowid, which is the order that the migrations insert the rules in.
 const SEEDED_RULES_SQL = `
   SELECT key, name, kind, yearly_date, lead_days, trail_days, priority, enabled
   FROM theme_rules ORDER BY rowid`;
@@ -174,7 +174,7 @@ const REJECTED_MUTATION: MutationRow = {
   reason: 'item-deleted',
 };
 
-// The rules that the migration seeds, in its order, written out here apart
+// The rules that the migrations seed, in their order, written out here apart
 // from the SQL, so that a slip in either one fails a test.
 const SEEDED_RULES: readonly Omit<ThemeRuleRow, 'artwork' | 'quotes'>[] = [
   {
@@ -275,7 +275,97 @@ const SEEDED_RULES: readonly Omit<ThemeRuleRow, 'artwork' | 'quotes'>[] = [
     lead_days: 6,
     trail_days: 0,
     priority: 100,
-    enabled: 0,
+    enabled: 1,
+  },
+  {
+    key: 'valentines',
+    name: "Valentine's Day",
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":2,"day":14}',
+    lead_days: 6,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'presidentsday',
+    name: "Presidents' Day",
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":2,"weekday":1,"n":3}',
+    lead_days: 0,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'stpatricks',
+    name: "St. Patrick's Day",
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":3,"day":17}',
+    lead_days: 2,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'mothersday',
+    name: "Mother's Day",
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":5,"weekday":7,"n":2}',
+    lead_days: 2,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'memorialday',
+    name: 'Memorial Day',
+    kind: 'holiday',
+    yearly_date: '{"type":"lastWeekday","month":5,"weekday":1}',
+    lead_days: 2,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'fathersday',
+    name: "Father's Day",
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":6,"weekday":7,"n":3}',
+    lead_days: 2,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'laborday',
+    name: 'Labor Day',
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":9,"weekday":1,"n":1}',
+    lead_days: 2,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
+  },
+  {
+    key: 'columbusday',
+    name: 'Columbus Day',
+    kind: 'holiday',
+    yearly_date: '{"type":"nthWeekday","month":10,"weekday":1,"n":2}',
+    lead_days: 0,
+    trail_days: 0,
+    priority: 0,
+    enabled: 1,
+  },
+  {
+    key: 'veteransday',
+    name: 'Veterans Day',
+    kind: 'holiday',
+    yearly_date: '{"type":"fixed","month":11,"day":11}',
+    lead_days: 0,
+    trail_days: 0,
+    priority: 100,
+    enabled: 1,
   },
 ];
 
@@ -292,6 +382,15 @@ const SEEDED_ARTWORK = [
   { key: 'newyear', artwork: '{"type":"emoji","emoji":"\u{1F389}"}' },
   { key: 'july4', artwork: '{"type":"emoji","emoji":"\u{1F386}"}' },
   { key: 'easter', artwork: '{"type":"emoji","emoji":"\u{1F423}"}' },
+  { key: 'valentines', artwork: '{"type":"emoji","emoji":"\u{1F49D}"}' },
+  { key: 'presidentsday', artwork: '{"type":"emoji","emoji":"\u{1F3A9}"}' },
+  { key: 'stpatricks', artwork: '{"type":"emoji","emoji":"\u{1F340}"}' },
+  { key: 'mothersday', artwork: '{"type":"emoji","emoji":"\u{1F490}"}' },
+  { key: 'memorialday', artwork: '{"type":"emoji","emoji":"\u{1F33A}"}' },
+  { key: 'fathersday', artwork: '{"type":"emoji","emoji":"\u{1F454}"}' },
+  { key: 'laborday', artwork: '{"type":"emoji","emoji":"\u{1F528}"}' },
+  { key: 'columbusday', artwork: '{"type":"emoji","emoji":"\u{26F5}"}' },
+  { key: 'veteransday', artwork: '{"type":"emoji","emoji":"\u{1F985}"}' },
 ];
 
 // A rule's quotes, read loosely: which fields each one has, and what they
@@ -745,7 +844,7 @@ describe('theme_rules', () => {
     expect(origins).toEqual(['pk']);
   });
 
-  it('starts with the four seasons and six holidays, all on but Easter', async () => {
+  it('starts with the four seasons and fifteen holidays, all on', async () => {
     const db = await openMigratedDatabase();
 
     const rules = db.prepare(SEEDED_RULES_SQL).all();

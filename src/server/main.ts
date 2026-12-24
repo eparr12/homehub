@@ -39,7 +39,8 @@ if (!config.ok) {
   process.exit(1);
 }
 
-const { dataDir, allowedUsers, devUser, homeTimeZone, version } = config.value;
+const { dataDir, allowedUsers, devUser, homeTimeZone, birthdays, version } =
+  config.value;
 if (devUser !== undefined) {
   // The one setting that lets a request in without a Tailscale login. Logged
   // by its short name, because the login is an email address (SEC-7).
@@ -84,6 +85,7 @@ const server = serve(
       log,
       clock,
       homeTimeZone,
+      birthdays,
       allowedUsers,
       devUser,
       webDir,

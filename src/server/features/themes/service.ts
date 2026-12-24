@@ -1,21 +1,18 @@
+import type { Birthday } from '../../config.ts';
+import { createBirthdayRules } from './birthdays.ts';
 import { resolveTheme } from './engine.ts';
 import type { ThemesRepo } from './repo.ts';
-import { type Artwork, parseStoredTheme, type Quote } from './rules.ts';
+import { parseStoredTheme, type ShownTheme } from './rules.ts';
 
 // Exactly three, the one spelling of an instant on the wire (SRV-5):
 // Temporal's default toString() drops a whole second's fraction, and
 // nextChangeAt is always a whole second.
 const INSTANT_FRACTION_DIGITS = 3;
 
-/** What the screens show of a theme. */
-export interface ShownTheme {
-  readonly key: string;
-  readonly name: string;
-  readonly artwork: Artwork;
-  readonly quotes: readonly Quote[];
-}
-
-/** A holiday to come, today's included. */
+/**
+ * A holiday to come, today's included. Every birthday has one key, and two can
+ * have one date, so only the name tells them apart.
+ */
 export interface UpcomingTheme extends ShownTheme {
   /** Its next day, as YYYY-MM-DD in the home's time zone (SRV-5). */
   readonly date: string;
@@ -37,6 +34,8 @@ export interface ThemesServiceDependencies {
   readonly clock: () => Temporal.Instant;
   /** The home's time zone, whose dates decide the theme. */
   readonly timeZone: string;
+  /** From the settings, not the table: each is a holiday of one day. */
+  readonly birthdays: readonly Birthday[];
 }
 
 /** What the themes' route asks for (ARCH-5). */
@@ -48,20 +47,26 @@ export interface ThemesService {
   readonly current: () => CurrentThemes;
 }
 
-/** Creates the themes service: the engine's answer, over the repo's SQL. */
+/**
+ * Creates the themes service: the engine's answer, over the repo's SQL and the
+ * birthdays.
+ */
 export function createThemesService({
   repo,
   clock,
   timeZone,
+  birthdays,
 }: ThemesServiceDependencies): ThemesService {
+  // Once, because a setting can't change while the server runs.
+  const birthdayRules = createBirthdayRules(birthdays);
   return {
     current: () => {
       // Read and checked for every answer, not once as the server starts: a
       // rule that a migration got wrong then fails this answer alone, where
       // refusing to start would take the grocery list down for a theme.
-      const rules = repo.listEnabledRules().map(readRule);
+      const storedRules = repo.listEnabledRules().map(readRule);
       const { theme, upcoming, nextChangeAt } = resolveTheme(
-        rules,
+        [...storedRules, ...birthdayRules],
         clock(),
         timeZone,
       );

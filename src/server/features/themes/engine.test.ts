@@ -14,7 +14,7 @@ import {
 // works out, so no change to daylight saving can move what a test expects.
 const NEW_YORK = 'America/New_York';
 
-// The overview's nine rules, from the table under Holiday and seasonal theme
+// Nine of the rules in the overview's table, under Holiday and seasonal theme
 // engine.
 const SPRING: SeasonRule = {
   key: 'spring',
@@ -314,6 +314,22 @@ const NTH_WEEKDAYS = [
   { n: 2, weekday: 7, month: 5, date: '2026-05-10', name: '2nd Sunday' },
   // A month that starts on a Sunday.
   { n: 1, weekday: 7, month: 11, date: '2026-11-01', name: '1st Sunday' },
+];
+
+// The last of a weekday is its month's fourth or its fifth.
+const LAST_WEEKDAYS = [
+  // May's fourth Monday, then a fifth, which is the month's last day.
+  { weekday: 1, month: 5, date: '2026-05-25', name: 'Monday' },
+  { weekday: 1, month: 5, date: '2027-05-31', name: 'Monday' },
+  // Six days before the month's last day, a Sunday, as early as a last one gets.
+  { weekday: 1, month: 1, date: '2027-01-25', name: 'Monday' },
+  // A February of 29 days, on its last day and six days before it.
+  { weekday: 2, month: 2, date: '2028-02-29', name: 'Tuesday' },
+  { weekday: 3, month: 2, date: '2028-02-23', name: 'Wednesday' },
+  // A February of 28 days, which has four of each weekday.
+  { weekday: 7, month: 2, date: '2027-02-28', name: 'Sunday' },
+  // The year's last day.
+  { weekday: 5, month: 12, date: '2027-12-31', name: 'Friday' },
 ];
 
 // Mar 22 is the earliest that Easter can be and Apr 25 the latest. 1954, 1981,
@@ -651,6 +667,15 @@ describe("a rule's yearly date", () => {
     'puts the $name of month $month on $date',
     ({ n, weekday, month, date }) => {
       const yearlyDate = { type: 'nthWeekday', month, weekday, n } as const;
+
+      expect(dayIn(yearOf(date), yearlyDate)).toBe(date);
+    },
+  );
+
+  it.each(LAST_WEEKDAYS)(
+    'puts the last $name of month $month on $date',
+    ({ weekday, month, date }) => {
+      const yearlyDate = { type: 'lastWeekday', month, weekday } as const;
 
       expect(dayIn(yearOf(date), yearlyDate)).toBe(date);
     },

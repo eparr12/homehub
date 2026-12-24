@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AppType } from '../../app.ts';
+import type { Birthday } from '../../config.ts';
 import {
   ALEX_HEADERS,
   ANY_NUMBER,
@@ -19,6 +20,9 @@ const NO_IDENTITY =
 
 // 9 PM on Oct 31 in New York, when it's already Nov 1 in UTC.
 const HALLOWEEN_NIGHT = Temporal.Instant.from('2026-11-01T01:00:00Z');
+
+// Made up, on the day that a test app's clock reads.
+const SAM: Birthday = { name: 'Sam', month: 11, day: 28 };
 
 // A quote that the schema refuses, for an author of 88 characters.
 const QUOTE = 'Bring a blanket.';
@@ -120,7 +124,7 @@ describe('GET /api/themes/current', () => {
         upcoming: [
           { ...themeOf(db, 'christmas'), date: '2026-12-25' },
           { ...themeOf(db, 'newyear'), date: '2027-01-01' },
-          { ...themeOf(db, 'july4'), date: '2027-07-04' },
+          { ...themeOf(db, 'valentines'), date: '2027-02-14' },
         ],
         nextChangeAt: '2026-11-29T05:00:00.000Z',
       },
@@ -154,6 +158,17 @@ describe('GET /api/themes/current', () => {
       });
     },
   );
+
+  it('answers with whose birthday it is, under the key that every birthday shares', async () => {
+    const app = await createTestApp({ birthdays: [SAM] });
+
+    const response = await getCurrent(app);
+
+    expect(await readAnswer(response)).toMatchObject({
+      status: 200,
+      body: { theme: { key: 'birthday', name: "Sam's birthday" } },
+    });
+  });
 
   it('answers a null theme when no rule is on', async () => {
     const db = await openMigratedDatabase();
@@ -232,6 +247,17 @@ describe('GET /api/themes/current, in the log', () => {
         msg: 'request completed',
       },
     ]);
+  });
+
+  // So the log never says whose day it is (SEC-7).
+  it("puts birthday on the request line on someone's birthday, and the name on no line", async () => {
+    const { log, lines, texts } = captureLogs('debug');
+    const app = await createTestApp({ log, birthdays: [SAM] });
+
+    await getCurrent(app);
+
+    expect(lines).toMatchObject([{ theme: 'birthday', status: 200 }]);
+    expect(texts.join('')).not.toContain(SAM.name);
   });
 
   // Null, and not left out: no theme is an answer, where a request line

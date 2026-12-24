@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import type { Birthday } from '../../config.ts';
 import { openMigratedDatabase } from '../../test-support.ts';
 import { createThemesRepo } from './repo.ts';
 import {
@@ -14,7 +15,7 @@ import {
 const NEW_YORK = 'America/New_York';
 
 // Three of the seeded themes as the screens get them, written out here apart
-// from the migration.
+// from the migrations.
 const CHRISTMAS = {
   key: 'christmas',
   name: 'Christmas',
@@ -54,22 +55,44 @@ const NEW_YEAR = {
     },
   ],
 };
-const JULY_4 = {
-  key: 'july4',
-  name: '4th of July',
-  artwork: { type: 'emoji', emoji: '\u{1F386}' },
+const VALENTINES = {
+  key: 'valentines',
+  name: "Valentine's Day",
+  artwork: { type: 'emoji', emoji: '\u{1F49D}' },
   quotes: [
     {
-      text: 'We hold these truths to be self-evident, that all men are created equal.',
-      author: 'The Declaration of Independence',
+      text: 'How do I love thee? Let me count the ways.',
+      author: 'Elizabeth Barrett Browning',
     },
     {
-      text: 'O beautiful for spacious skies, for amber waves of grain.',
-      author: 'Katharine Lee Bates',
+      text: "O my Luve's like a red, red rose, that's newly sprung in June.",
+      author: 'Robert Burns',
     },
     {
-      text: 'Here once the embattled farmers stood, and fired the shot heard round the world.',
-      author: 'Ralph Waldo Emerson',
+      text: 'If I loved you less, I might be able to talk about it more.',
+      author: 'Jane Austen',
+    },
+  ],
+};
+
+// Made up, inside Christmas' lead days, and as the screens get it.
+const ALEX: Birthday = { name: 'Alex', month: 12, day: 9 };
+const ALEX_BIRTHDAY = {
+  key: 'birthday',
+  name: "Alex's birthday",
+  artwork: { type: 'emoji', emoji: '\u{1F382}' },
+  quotes: [
+    {
+      text: "The world is so full of a number of things, I'm sure we should all be as happy as kings.",
+      author: 'Robert Louis Stevenson',
+    },
+    {
+      text: 'Grow old along with me! The best is yet to be.',
+      author: 'Robert Browning',
+    },
+    {
+      text: "And only one for birthday presents, you know. There's glory for you!",
+      author: 'Lewis Carroll',
     },
   ],
 };
@@ -79,13 +102,29 @@ const RUNS = [
   '2026-12-20 christmas',
   '2026-12-26 newyear',
   '2027-01-02 winter',
+  '2027-02-08 valentines',
+  '2027-02-15 presidentsday',
+  '2027-02-16 winter',
+  '2027-03-15 stpatricks',
+  '2027-03-18 winter',
   '2027-03-20 spring',
+  '2027-03-22 easter',
+  '2027-03-29 spring',
+  '2027-05-07 mothersday',
+  '2027-05-10 spring',
+  '2027-05-29 memorialday',
+  '2027-06-01 spring',
+  '2027-06-18 fathersday',
   '2027-06-21 summer',
   '2027-06-29 july4',
   '2027-07-06 summer',
+  '2027-09-04 laborday',
+  '2027-09-07 summer',
   '2027-09-22 fall',
   '2027-10-01 halloween',
   '2027-11-01 fall',
+  '2027-11-11 veteransday',
+  '2027-11-12 fall',
   '2027-11-19 thanksgiving',
   '2027-11-26 fall',
   '2027-12-01 christmas',
@@ -100,18 +139,36 @@ function noonOn(date: Temporal.PlainDate | string): Temporal.Instant {
     .toInstant();
 }
 
-/** The service on a database's rules, in New York unless a zone is given. */
+/**
+ * The service on a database's rules, in New York unless a zone is given, and
+ * with no birthdays unless some are.
+ */
 function serviceOn(
   db: Database.Database,
   clock: () => Temporal.Instant,
-  timeZone = NEW_YORK,
+  {
+    timeZone = NEW_YORK,
+    birthdays = [],
+  }: {
+    readonly timeZone?: string;
+    readonly birthdays?: readonly Birthday[];
+  } = {},
 ): ThemesService {
-  return createThemesService({ repo: createThemesRepo(db), clock, timeZone });
+  return createThemesService({
+    repo: createThemesRepo(db),
+    clock,
+    timeZone,
+    birthdays,
+  });
 }
 
-/** The answer at noon in New York on a date. */
-function answerOn(db: Database.Database, date: string): CurrentThemes {
-  return serviceOn(db, () => noonOn(date)).current();
+/** The answer at noon in New York on a date, with the birthdays given, if any. */
+function answerOn(
+  db: Database.Database,
+  date: string,
+  birthdays: readonly Birthday[] = [],
+): CurrentThemes {
+  return serviceOn(db, () => noonOn(date), { birthdays }).current();
 }
 
 /** An answer's theme and what's upcoming, each by its key, and by its date. */
@@ -133,7 +190,7 @@ describe('current', () => {
       upcoming: [
         { ...CHRISTMAS, date: '2026-12-25' },
         { ...NEW_YEAR, date: '2027-01-01' },
-        { ...JULY_4, date: '2027-07-04' },
+        { ...VALENTINES, date: '2027-02-14' },
       ],
       nextChangeAt: '2026-12-24T05:00:00.000Z',
     });
@@ -178,7 +235,7 @@ describe('current', () => {
       const db = await openMigratedDatabase();
       const clock = () => Temporal.Instant.from('2026-11-01T01:00:00Z');
 
-      const answer = serviceOn(db, clock, timeZone).current();
+      const answer = serviceOn(db, clock, { timeZone }).current();
 
       expect([answer.theme?.key, answer.nextChangeAt]).toEqual([
         theme,
@@ -246,6 +303,7 @@ describe('current', () => {
 describe('current, as the rules change', () => {
   it("leaves out a rule that's off, and shows and lists it once it's on", async () => {
     const db = await openMigratedDatabase();
+    db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'easter'");
     const service = serviceOn(db, () => noonOn('2026-03-30'));
     const off = service.current();
 
@@ -255,17 +313,17 @@ describe('current, as the rules change', () => {
       {
         theme: 'spring',
         upcoming: [
-          'july4 2026-07-04',
-          'halloween 2026-10-31',
-          'thanksgiving 2026-11-26',
+          'mothersday 2026-05-10',
+          'memorialday 2026-05-25',
+          'fathersday 2026-06-21',
         ],
       },
       {
         theme: 'easter',
         upcoming: [
           'easter 2026-04-05',
-          'july4 2026-07-04',
-          'halloween 2026-10-31',
+          'mothersday 2026-05-10',
+          'memorialday 2026-05-25',
         ],
       },
     ]);
@@ -302,9 +360,9 @@ describe('current, as the rules change', () => {
     expect(outline(answerOn(db, '2026-08-01'))).toEqual({
       theme: null,
       upcoming: [
+        'laborday 2026-09-07',
+        'columbusday 2026-10-12',
         'halloween 2026-10-31',
-        'thanksgiving 2026-11-26',
-        'christmas 2026-12-25',
       ],
     });
   });
@@ -324,10 +382,70 @@ describe('current, as the rules change', () => {
 
   it("answers as it did when the schema refuses only a rule that's off", async () => {
     const db = await openMigratedDatabase();
+    db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'easter'");
     const before = answerOn(db, '2026-12-23');
 
     db.exec("UPDATE theme_rules SET lead_days = 366 WHERE key = 'easter'");
 
     expect(answerOn(db, '2026-12-23')).toEqual(before);
+  });
+});
+
+describe('current, with birthdays', () => {
+  it('answers with the birthday as the theme and as the first of what comes next, on its day', async () => {
+    const db = await openMigratedDatabase();
+
+    expect(answerOn(db, '2026-12-09', [ALEX])).toStrictEqual({
+      theme: ALEX_BIRTHDAY,
+      upcoming: [
+        { ...ALEX_BIRTHDAY, date: '2026-12-09' },
+        { ...CHRISTMAS, date: '2026-12-25' },
+        { ...NEW_YEAR, date: '2027-01-01' },
+      ],
+      nextChangeAt: '2026-12-10T05:00:00.000Z',
+    });
+  });
+
+  it.each(['2026-12-08', '2026-12-10'])(
+    'shows christmas on %s, a day off a birthday on Dec 9',
+    async (date) => {
+      const db = await openMigratedDatabase();
+
+      expect(answerOn(db, date, [ALEX]).theme?.key).toBe('christmas');
+    },
+  );
+
+  // At the holidays' own priority, the earlier day would win. Inside a
+  // holiday's lead days that's the birthday's all the same, so only a trail day
+  // shows that a birthday's priority is the higher one.
+  it("shows a birthday on Jul 5, the 4th of July's trail day", async () => {
+    const db = await openMigratedDatabase();
+    const birthday = { name: 'Sam', month: 7, day: 5 };
+
+    expect(answerOn(db, '2026-07-05', [birthday]).theme?.name).toBe(
+      "Sam's birthday",
+    );
+  });
+
+  it('lists two birthdays on one day by name, in the order given, and shows the first', async () => {
+    const db = await openMigratedDatabase();
+    const birthdays = [
+      { name: 'Sam', month: 8, day: 1 },
+      { name: 'Alex', month: 8, day: 1 },
+    ];
+
+    const { theme, upcoming } = answerOn(db, '2026-08-01', birthdays);
+
+    expect({
+      theme: theme?.name,
+      upcoming: upcoming.map(({ name, date }) => `${name} ${date}`),
+    }).toEqual({
+      theme: "Sam's birthday",
+      upcoming: [
+        "Sam's birthday 2026-08-01",
+        "Alex's birthday 2026-08-01",
+        'Labor Day 2026-09-07',
+      ],
+    });
   });
 });

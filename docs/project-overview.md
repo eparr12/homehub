@@ -73,7 +73,7 @@ The first release covers the wall display, grocery list, photos and holiday them
 
 - A countdown to upcoming holidays with artwork (emoji or images) and holiday quotes. No holiday lists for now.
 - Four seasonal themes that switch on calendar dates.
-- Major holidays override the season: Halloween (all of October), Thanksgiving, Christmas and New Year's, and the 4th of July.
+- Major holidays override the season: Halloween (all of October), Thanksgiving, Christmas and New Year's, and the 4th of July. Others do for a week at most, such as Valentine's Day and Easter, and each birthday in the family does on its own day.
 
 ### Access
 
@@ -302,9 +302,9 @@ Display rules:
 
 ## Holiday and seasonal theme engine
 
-Themes are data, not code: each season and holiday is a row in theme_rules, seeded by a migration, so adding one never touches the engine.
+Themes are data, not code: each season and holiday is a row in theme_rules, seeded by a migration, so a new holiday touches the engine only when its day needs a new type of date.
 
-Each rule has a key, a kind (season or holiday), a day that comes every year (a fixed date, an nth weekday or a computed one), a priority, artwork and quotes. A season starts on its day and lasts until the next one starts. Only a holiday has lead and trail days, the days before and after its own on which it can show too.
+Each rule has a key, a kind (season or holiday), a day that comes every year (a fixed date, the nth or the last of a weekday in its month, or a computed one), a priority, artwork and quotes. A season starts on its day and lasts until the next one starts. Only a holiday has lead and trail days, the days before and after its own on which it can show too.
 
 One rule wins among the current season and the holidays that can show: the higher priority, then a holiday over a season, then the earlier day, so that a holiday keeps its trail days once the next one's lead days have begun, then the key. So a holiday below the season's priority is counted down to and never shows its theme. The web app applies the winner through CSS custom properties (design tokens).
 
@@ -316,20 +316,34 @@ One rule wins among the current season and the holidays that can show: the highe
 | Christmas | Fixed: Dec 25 | 24 lead days (Dec 1 to 25) | 100 |
 | New Year's | Fixed: Jan 1 | 6 lead days (Dec 26 to Jan 1) | 100 |
 | 4th of July | Fixed: Jul 4 | 5 lead days, 1 trail day (Jun 29 to Jul 5) | 100 |
-| Easter (optional, seeded off) | Computed | 6 lead days (Mar 22 to 28 in 2027) | 100 |
+| Easter | Computed | 6 lead days (Mar 22 to 28 in 2027) | 100 |
+| Valentine's Day | Fixed: Feb 14 | 6 lead days (Feb 8 to 14) | 100 |
+| Presidents' Day | Nth weekday: 3rd Monday of February | Its own day (Feb 15 in 2027) | 100 |
+| St. Patrick's Day | Fixed: Mar 17 | 2 lead days (Mar 15 to 17) | 100 |
+| Mother's Day | Nth weekday: 2nd Sunday of May | 2 lead days (May 7 to 9 in 2027) | 100 |
+| Memorial Day | Last weekday: last Monday of May | 2 lead days (May 29 to 31 in 2027) | 100 |
+| Father's Day | Nth weekday: 3rd Sunday of June | 2 lead days (Jun 18 to 20 in 2027) | 100 |
+| Labor Day | Nth weekday: 1st Monday of September | 2 lead days (Sep 4 to 6 in 2027) | 100 |
+| Columbus Day | Nth weekday: 2nd Monday of October | None: it's only counted down to (Oct 11 in 2027) | 0 |
+| Veterans Day | Fixed: Nov 11 | Its own day | 100 |
+| Each birthday in the family | Fixed, from the BIRTHDAYS setting | Its own day | 200 |
 
-theme_rules has a row for each rule, with the columns key, name, kind, yearly_date, lead_days, trail_days, priority, enabled, artwork and quotes. yearly_date is the engine's YearlyDate as JSON, such as `{"type":"fixed","month":10,"day":31}`, artwork is a JSON object with a type, emoji for now, and quotes is a JSON list, each quote a text and its author. A rule that's off keeps its row and never reaches the engine: Easter is seeded off, and turning it on takes an UPDATE in a later migration. A season's lead_days and trail_days are NULL, and a holiday always has both, if only 0.
+theme_rules has a row for each rule, with the columns key, name, kind, yearly_date, lead_days, trail_days, priority, enabled, artwork and quotes. yearly_date is the engine's YearlyDate as JSON, such as `{"type":"fixed","month":10,"day":31}`, artwork is a JSON object with a type, emoji for now, and quotes is a JSON list, each quote a text and its author. A rule that's off keeps its row and never reaches the engine: Easter was seeded off, and a later migration's UPDATE turned it on. A season's lead_days and trail_days are NULL, and a holiday always has both, if only 0.
 
 The database refuses only what can never be right, each with a named CHECK, so that SQLite's error names the rule a write broke (DATA-12): a kind other than season or holiday, text that isn't JSON in yearly_date, artwork or quotes, lead or trail days below 0, either of them on a season or missing from a holiday, and an enabled flag other than 0 or 1. Every column is required but lead_days and trail_days, and none has a default. The JSON's shapes and whatever may grow are left to the schema that reads a row, in src/server/features/themes/rules.ts:
 
 - key: 1 to 32 lowercase letters, digits and hyphens.
 - name: 1 to 40 characters.
-- yearly_date: `fixed`, with a month from 1 to 12 and a day that the month has, Feb 29 included; `nthWeekday`, with a month, a weekday from 1 for Monday to 7 for Sunday, and n from 1 to 4; or `easter`, with no numbers.
+- yearly_date: `fixed`, with a month from 1 to 12 and a day that the month has, Feb 29 included; `nthWeekday`, with a month, a weekday from 1 for Monday to 7 for Sunday, and n from 1 to 4; `lastWeekday`, with a month and a weekday, for the last of that weekday in the month, its fourth or its fifth; or `easter`, with no numbers.
 - A holiday's lead_days and trail_days: 0 to 365 each.
 - artwork: the type `emoji`, with an emoji of 1 to 16 characters.
 - quotes: at most 20, each with a text of 1 to 280 characters and an author of 1 to 80.
 
 Every number is a whole number, never text. The priority may be any whole number, since it only orders the rules. The schema drops a field it doesn't know, in the row and in the JSON.
+
+The family's birthdays are rules that aren't in the table. The repo is public, and a migration stays in it for good, so they're a setting, BIRTHDAYS, in the host's .env, which holds the logins already (GIT-7). It's comma-separated `Name=MM-DD` pairs, such as `Alex=05-14,Sam=11-30`, both made up, and there are none when it's not set or empty. A pair splits at its last "=", and both sides are trimmed. The name keeps its letter case and has 1 to 29 characters, so that "'s birthday" after it makes 40, a holiday's longest name. The date is two digits, a hyphen and two digits, for a day that its month has, Feb 29 included, which falls on Feb 28 in a year without one. The server reads the list once, as it starts, and the host's update task replaces the container when .env changes. An entry that the server can't read stops it (SRV-9), with a message that gives the entry's position and never its text (SEC-7).
+
+createBirthdayRules, in src/server/features/themes/birthdays.ts, makes each one a holiday for the engine, beside the stored rules: named after its person, such as Alex's birthday, with no lead or trail days, and with an emoji and quotes that are the same for everyone. Its priority is 200, so it wins over every holiday, on its own day alone. Every birthday's theme has the same key, birthday, because one palette is enough and so that the log, which has the key of the theme that shows, never says whose day it is. So two upcoming birthdays share a key and can share a date, and only the name tells them apart, which step 3.4's card has to expect. To the engine, whose rules may not share a key, they're birthday-1, birthday-2 and so on, by their place in the list.
 
 How it runs:
 
@@ -343,9 +357,9 @@ How it runs:
   - an answer that it can read replaces the one it kept;
   - after a 5xx, or no answer within the sync requests' 15 s, it keeps the last one and asks again in a minute, so a device that can't reach the server keeps its last theme, also past a midnight (ADR-0010);
   - after a 4xx, or an answer that this version can't read, it keeps the last one and waits the hour. No alert shows, because the sync already says why a login is refused.
-- For every request, not once as it starts, the server reads the rules that are on and checks each one. A rule that the schema refuses makes this route alone answer 500, with the rule's key in the log and not in the answer: the grocery list keeps working, and devices keep their last theme. Refusing to start would take the list down for a theme, and skipping the rule would hide the mistake. A rule that's off is never read. After a rollback, the older image answers 500 here if it meets a newer migration's rule that it can't read, until the newer image is back.
+- For every request, not once as it starts, the server reads the stored rules that are on and checks each one. A rule that the schema refuses makes this route alone answer 500, with the rule's key in the log and not in the answer: the grocery list keeps working, and devices keep their last theme. Refusing to start would take the list down for a theme, and skipping the rule would hide the mistake. A rule that's off is never read. After a rollback, the older image answers 500 here if it meets a newer migration's rule that it can't read, until the newer image is back.
 - HOME_TZ names the home's time zone by region and place, such as America/Indiana/Indianapolis, and defaults to America/New_York. The server won't start with a name that Temporal doesn't know, one that isn't a region and a place, such as EST or -05:00, or one under Etc/, such as Etc/GMT+5 (SRV-9). Temporal would take those last three, as zones whose clocks never change.
-- The web app applies a theme by setting data-theme on the html element, to the kept answer's key, or to default when no theme shows or nothing is kept yet; each theme is one block in src/web/styles/themes.css. The block has color-scheme, dark or light, which tells the browser how to draw its own parts, such as a scrollbar, and seven tokens, CSS custom properties written as #rrggbb: surface, surface-raised, text, text-muted, accent, border and banner, which step 4.4's Shopping Mode banner is drawn on, with its words in text. The default's tokens are on :root as well, so a theme without a palette, such as one whose rule a migration brings before the app has colors for it, shows the default's. That block comes first in the file, so every other palette wins over it. That file is the only one that names a color. index.css maps the tokens to Tailwind utilities and removes Tailwind's own palette, and a test fails on a color anywhere else in src/web or vite.config.ts, or on a text and background pair below WEB-6's contrast. Nine palettes wait for their rules: valentines, presidentsday, stpatricks, mothersday, memorialday, fathersday, laborday, veteransday and birthday, which every birthday shares. Eight themes are dark: the evening holidays, halloween, thanksgiving, christmas and newyear, and stpatricks, fathersday, laborday and veteransday. The seasons, which last for months, and all the others are light. The titles of the wall's cards are in the accent. In development, `?theme=<key>` in the address, such as /wall?theme=halloween, shows that theme in place of the kept one for as long as the address names it, and a production build ignores it.
+- The web app applies a theme by setting data-theme on the html element, to the kept answer's key, or to default when no theme shows or nothing is kept yet; each theme is one block in src/web/styles/themes.css. The block has color-scheme, dark or light, which tells the browser how to draw its own parts, such as a scrollbar, and seven tokens, CSS custom properties written as #rrggbb: surface, surface-raised, text, text-muted, accent, border and banner, which step 4.4's Shopping Mode banner is drawn on, with its words in text. The default's tokens are on :root as well, so a theme without a palette, such as one whose rule a migration brings before the app has colors for it, shows the default's. That block comes first in the file, so every other palette wins over it. That file is the only one that names a color. index.css maps the tokens to Tailwind utilities and removes Tailwind's own palette, and a test fails on a color anywhere else in src/web or vite.config.ts, or on a text and background pair below WEB-6's contrast. Every theme that can show has a palette, and the birthdays share one, birthday. Columbus Day, which never shows its theme, has none. Eight themes are dark: the evening holidays, halloween, thanksgiving, christmas and newyear, and stpatricks, fathersday, laborday and veteransday. The seasons, which last for months, and all the others are light. The titles of the wall's cards are in the accent. In development, `?theme=<key>` in the address, such as /wall?theme=halloween, shows that theme in place of the kept one for as long as the address names it, and a production build ignores it.
 - Themes are never calculated in UTC. The container runs on UTC, and a UTC calculation would end Halloween at 8 PM on Halloween night. Node 26 ships full time zone data, so the slim image needs nothing extra.
 
 Tests:

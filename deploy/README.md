@@ -46,7 +46,7 @@ compose.yaml and update.ps1 reach the host only when you copy them, so what the 
    ALLOWED_USERS=alex@example.com=alex,sam@example.com=sam
    ```
 
-   Nothing else belongs in it but an optional HOME_TZ, for a home outside America/New_York's zone, because the themes follow the home's dates. It names the home's zone by region and place, such as `HOME_TZ=America/Chicago`. The server won't start with an abbreviation or an offset, such as EST, -05:00 or Etc/GMT+5, or with a zone it doesn't know. compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
+   Nothing else belongs in it but two optional settings, HOME_TZ and BIRTHDAYS. HOME_TZ is for a home outside America/New_York's zone, because the themes follow the home's dates. It names the home's zone by region and place, such as `HOME_TZ=America/Chicago`. The server won't start with an abbreviation or an offset, such as EST, -05:00 or Etc/GMT+5, or with a zone it doesn't know. BIRTHDAYS lists the family's birthdays as comma-separated `Name=MM-DD` pairs, such as `BIRTHDAYS=Alex=05-14,Sam=11-30`, which are made up: the real ones go in this file and nowhere else, because the repo is public. compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
 5. Run the script once by hand, then read its log and ask the server for its version:
 
    ```powershell
@@ -173,7 +173,7 @@ A person needs a device on the tailnet, signed in to Tailscale as themselves, an
 3. Add their pair to ALLOWED_USERS in C:\HomeHub\.env, as in Setting up's step 4, with the login as the Users page shows it. The task's next run replaces the container and logs a `new container` line.
 4. On their device, open `https://homehub.<tailnet>.ts.net/api/me`, which shows their short name. That's the check, because a device whose login isn't on the list still gets every page of the app, installs it and loads it offline; only /api/me answers it with a 401. Its grocery list says so too: "Sync has stopped: this device's Tailscale login isn't allowed to use HomeHub.", with the refused request's ID and Try again. Once the pair is on the list and the task has replaced the container, Try again on that device syncs, with no restart of the app.
 
-A line the server can't read stops HomeHub. Every run then logs a `failed: docker compose up` line in update.log, and `docker logs homehub-homehub-1 --tail 5` shows the server's `invalid configuration` lines. Each one's error field names the variable and the entry, such as `Entry 2 isn't a login=shortname pair`, never a login. Fix the line, and the next run starts HomeHub again.
+A line the server can't read stops HomeHub. Every run then logs a `failed: docker compose up` line in update.log, and `docker logs homehub-homehub-1 --tail 5` shows the server's `invalid configuration` lines. Each one's error field names the variable and the entry, such as `Entry 2 isn't a login=shortname pair`, and never gives a login or a birthday. Fix the line, and the next run starts HomeHub again.
 
 A 401 carries a requestId. The server's log line with that ID gives the reason, never the login: `login not on ALLOWED_USERS`, or `login header missing` for a tagged device or a request that didn't come through Serve. To find it, put the 401's requestId in place of this made-up one:
 

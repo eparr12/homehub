@@ -148,6 +148,7 @@ The server reads its settings from environment variables. `npm run dev` and `npm
 | --- | --- | --- |
 | `ALLOWED_USERS` | None; the server won't start without it | The Tailscale logins that may use HomeHub, each with a short name that logs and the app show instead of the email address. Write comma-separated `login=shortname` pairs, such as `alex@example.com=alex,sam@example.com=sam`. Logins match in any letter case, and a short name is lowercase letters, digits and hyphens. |
 | `HOME_TZ` | `America/New_York` | The home's time zone, whose dates the themes follow. Name it by region and place, such as `America/Chicago`: the server won't start with an abbreviation or an offset, such as EST or -05:00. |
+| `BIRTHDAYS` | None | The family's birthdays. Each is counted down to like a holiday, and shows the birthday theme on its day. Write comma-separated `Name=MM-DD` pairs, such as `Alex=05-14,Sam=11-30`: a name of at most 29 characters, then the month and the day in two digits each. The server won't start with an entry it can't read. The real ones stay in the host's .env, because this repo is public. |
 | `NODE_ENV` | `production` | `development` or `production`. Only development allows `DEV_USER`. |
 | `DEV_USER` | None | One of the logins in `ALLOWED_USERS`. In development, where no Tailscale Serve adds identity headers, a request without the Tailscale-User-Login header counts as this user. |
 | `GIT_SHA` | `dev` | The version that /api/health reports. The image sets it to the commit it was built from. |
