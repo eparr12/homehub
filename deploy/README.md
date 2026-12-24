@@ -12,6 +12,7 @@ C:\HomeHub sits on a local disk, never in OneDrive (DATA-9). It holds:
 | update.ps1 | A copy of the repo's deploy/update.ps1 |
 | .env | Written by hand, in step 4 below |
 | data\backups | Made by Docker at the first start. For now, the server writes a backup here only before a migration; the nightly backup comes in Phase 2. |
+| data\photos\inbox | Made by hand, in step 8 below. Photos saved from Lightroom land here, and nothing reads it until build-plan step 5.2, whose compose.yaml mounts data\photos. |
 | update.log | Written by update.ps1 |
 
 The database isn't in this folder. It lives in the Docker volume homehub_database, on the disk of Docker Desktop's Linux VM, because SQLite's locks and write-ahead log can't be trusted in a folder shared from Windows. Resetting Docker Desktop deletes that volume, so data\backups is what survives. Until the nightly backup exists (Phase 2), that's a copy from before the last migration.
@@ -57,6 +58,19 @@ compose.yaml and update.ps1 reach the host only when you copy them, so what the 
    The exit code is 0, the log has one line, such as `2026-11-25T17:20:10Z new container, version 7a89aa25272ef1bc0201c37e297b0f45ab22b435`, and /api/health reports the same version: the commit that main's image was built from.
 6. Register the task, below.
 7. Publish HomeHub on the tailnet: see Publishing on the tailnet.
+8. Make the photo inbox, where photos saved from Lightroom land (see Save photos from Lightroom in the root README.md):
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\HomeHub\data\photos\inbox
+   ```
+
+## Another Windows user on the host
+
+Docker Desktop, the task and Tailscale run in the session of the Windows user who set HomeHub up, as this page says of each. So a second user on the desktop, such as the one who saves photos from Lightroom, changes three things. They follow from how those three run and from Windows' defaults, and nothing has tried them yet:
+
+- **After a restart, the first user signs in first**, and the second switches in without signing the first out. With only the second signed in, HomeHub isn't running.
+- **The wall shows the second user's session while it's on screen**, in place of HomeHub, because until Phase 6 the UPERFECT is this desktop's second screen.
+- **The second user can read and change everything in C:\HomeHub**, .env included. By Windows' defaults, a folder under C:\ lets every signed-in user add and change files, which is also what lets them save into data\photos\inbox. That covers update.ps1, which the task runs as the first user every 5 minutes, so anything that runs in the second user's account can make itself run as the first. Issue #62 is to limit every other user to data\photos\inbox.
 
 ## The task
 
