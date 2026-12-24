@@ -1,5 +1,5 @@
--- The photos, a row for each one that the screens can show, with its files
--- already made. A file that can't be used gets no row.
+-- The photos, a row for each one whose files the server has made, the removed
+-- ones included. A file that can't be used gets no row.
 --
 -- As in 0002, a CHECK holds only what can never be right and has a name
 -- (DATA-12), and no column has a DEFAULT. The rest is for the code that writes
@@ -23,7 +23,8 @@ CREATE TABLE photos (
   height INTEGER NOT NULL CONSTRAINT height_at_least_1 CHECK (height >= 1),
   -- From the camera to the ISO, what the file says of the shot, each NULL when
   -- it's missing. A 0 counts as missing, such as the aperture of a lens with
-  -- no electronics, so the table refuses one.
+  -- no electronics. The table refuses one in the three numbers, and the code
+  -- that writes a row keeps one out of the shutter, which is text.
   camera TEXT,
   lens TEXT,
   -- In millimeters.
