@@ -1005,9 +1005,11 @@ marks a favorite and a Remove button.
 
 ```text
 Add POST /api/photos/upload (multipart, bodyLimit 50 MB per file, JPEG
-only, checked by its first bytes, saved into the inbox under a
-server-generated name) and a drop zone with a status for each file. The
-scanner handles the rest.
+only, checked by its first bytes) and a drop zone with a status for each
+file. The server writes each upload into the inbox under a name of its
+own, which starts with a dot until the file is whole. The photo's own name
+goes on with it as text, never as a file name or a path (SEC-5), because
+another save of a photo is told by its name. The scanner handles the rest.
 ```
 
 **You:** tag v0.5.0.

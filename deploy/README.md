@@ -106,7 +106,7 @@ Unregister-ScheduledTask -TaskName 'HomeHub update' -Confirm:$false
 
 ## What a run does
 
-update.ps1 moves into its own folder, because Task Scheduler starts it in System32 and Compose reads compose.yaml and .env from the folder it runs in. Then it runs `docker compose pull`, `docker compose up --detach --wait` and `docker image prune --force`. Compose replaces the container only when the image or .env changed, so a changed .env takes effect on the next run by itself. The prune removes every image on this machine that has no tag and that no container uses, HomeHub's or not.
+update.ps1 moves into its own folder, because Task Scheduler starts it in System32 and Compose reads compose.yaml and .env from the folder it runs in. Then it runs `docker compose pull`, `docker compose up --detach --wait` and `docker image prune --force`. Compose replaces the container only when the image, compose.yaml or .env changed, so a changed .env takes effect on the next run by itself. The prune removes every image on this machine that has no tag and that no container uses, HomeHub's or not.
 
 The script stops at the first docker command that fails, and exits with code 1. After a failed pull the container keeps running. After a failed start nothing is pruned, so the previous image is still on disk. It never runs `docker compose down` or `rm`, `--volumes`, a volume command or `docker system prune`, so it can't touch the database or the backups.
 
