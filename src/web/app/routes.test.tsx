@@ -569,6 +569,8 @@ describe('the theme', () => {
     { path: '/', named: 'halloween', kept: 'christmas' },
     { path: WALL_PATH, named: 'halloween', kept: 'christmas' },
     { path: WALL_PATH, named: 'halloween', kept: null },
+    // Any path will do, not only the two layouts' first views.
+    { path: '/photos', named: 'halloween', kept: 'christmas' },
     // Any key will do, and this one has no palette.
     { path: '/', named: 'pi-day', kept: 'christmas' },
   ])(
