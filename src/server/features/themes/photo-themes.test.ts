@@ -136,12 +136,13 @@ describe("a photo's themes, by its keywords", () => {
 describe('the themes of several photos', () => {
   // One finder for them all, as the service has. Thanksgiving is on Nov 26 in
   // 2026 and on Nov 25 in 2027.
-  it("are each photo's own, on one day and on its date a year later", () => {
+  it("are each photo's own, on one day, on another of its month and on its date a year later", () => {
     const findThemes = createFinder();
 
     const themes = [
       findThemes('2026-11-26T12:00:00', ['Winter']),
       findThemes('2026-11-26T19:45:00', []),
+      findThemes('2026-11-15T12:00:00', []),
       findThemes('2027-11-26T12:00:00', []),
       findThemes('2026-12-26T12:00:00', []),
     ];
@@ -149,6 +150,7 @@ describe('the themes of several photos', () => {
     expect(themes).toEqual([
       ['fall', 'thanksgiving', 'winter'],
       ['fall', 'thanksgiving'],
+      ['fall'],
       ['fall'],
       ['winter'],
     ]);
