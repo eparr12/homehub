@@ -7,7 +7,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import type { Logger } from 'pino';
 import { HEALTH_PATH, type HealthResponse } from '../shared/health.ts';
 import type { MeResponse } from '../shared/me.ts';
-import type { AllowedUsers } from './config.ts';
+import type { AllowedUsers, Birthday } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
 import type { ChangeNotifier } from './features/events/notifier.ts';
 import { createEventsRoutes } from './features/events/routes.ts';
@@ -44,6 +44,8 @@ export interface AppDependencies {
   readonly clock: () => Temporal.Instant;
   /** The home's time zone, whose dates decide the theme. */
   readonly homeTimeZone: string;
+  /** The family's birthdays, each a holiday of one day. */
+  readonly birthdays: readonly Birthday[];
   readonly allowedUsers: AllowedUsers;
   /** The login that a request without a login header counts as, in development only. */
   readonly devUser?: string | undefined;
@@ -64,6 +66,7 @@ export function createApp({
   log,
   clock,
   homeTimeZone,
+  birthdays,
   allowedUsers,
   devUser,
   webDir,
@@ -82,6 +85,7 @@ export function createApp({
     repo: createThemesRepo(db),
     clock,
     timeZone: homeTimeZone,
+    birthdays,
   });
   const healthy: HealthResponse = { status: 'ok', database: 'ok', version };
   // A status report, not Problem Details: Docker's health check and the wall's

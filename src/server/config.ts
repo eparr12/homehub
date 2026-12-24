@@ -28,10 +28,17 @@ const EPOCH = Temporal.Instant.fromEpochMilliseconds(0);
 const INVALID_HOME_TZ = `Set HOME_TZ to the home's time zone by region and place, such as ${DEFAULT_HOME_TIME_ZONE}`;
 const ENTRY_SEPARATOR = ',';
 // A pair splits at its last "=": a login may contain one, a short name can't.
+// A birthday's splits at its first, as parseBirthday says.
 const PAIR_SEPARATOR = '=';
 const SHORT_NAME = /^[a-z0-9-]+$/;
 const MISSING_ALLOWED_USERS =
   'Set ALLOWED_USERS to the allowed Tailscale logins, each with a short name, as comma-separated login=shortname pairs, such as alex@example.com=alex,sam@example.com=sam';
+// With "'s birthday" after it, a name of 29 characters makes one of 40, a
+// holiday's longest in features/themes/rules.ts.
+const MAX_BIRTHDAY_NAME_LENGTH = 29;
+const MONTH_AND_DAY = /^\d{2}-\d{2}$/;
+// Any leap year will do: a birthday has no year, and may be on Feb 29.
+const LEAP_YEAR = '2000';
 
 /**
  * Each allowed Tailscale login, in lowercase, and the short name that logs
@@ -39,6 +46,17 @@ const MISSING_ALLOWED_USERS =
  * would match a login such as "constructor" to an inherited property.
  */
 export type AllowedUsers = ReadonlyMap<string, string>;
+
+/**
+ * Whose birthday comes on which day of every year. A setting and never a row
+ * of theme_rules, because a migration would put the real ones in a public repo
+ * for good (GIT-7).
+ */
+export interface Birthday {
+  readonly name: string;
+  readonly month: number;
+  readonly day: number;
+}
 
 type Parsed<T> =
   | { readonly ok: true; readonly value: T }
@@ -60,6 +78,16 @@ const environmentSchema = z.object({
     .trim()
     .refine(namesRegionAndPlace, INVALID_HOME_TZ)
     .default(DEFAULT_HOME_TIME_ZONE),
+  BIRTHDAYS: z
+    .string()
+    .trim()
+    .default('')
+    .transform((value, ctx) => {
+      const birthdays = parseBirthdays(value);
+      if (birthdays.ok) return birthdays.value;
+      ctx.addIssue(birthdays.error);
+      return z.NEVER;
+    }),
   ALLOWED_USERS: z
     .string({ error: MISSING_ALLOWED_USERS })
     .trim()
@@ -74,6 +102,9 @@ const environmentSchema = z.object({
 });
 
 type Environment = z.infer<typeof environmentSchema>;
+
+// Zod counts a name's characters here as it does a holiday's in rules.ts.
+const birthdayNameSchema = z.string().min(1).max(MAX_BIRTHDAY_NAME_LENGTH);
 
 // Runs only once every variable has parsed, because DEV_USER's check needs
 // NODE_ENV and ALLOWED_USERS.
@@ -94,6 +125,7 @@ const configSchema = environmentSchema.transform((env, ctx) => {
     allowedUsers: env.ALLOWED_USERS,
     devUser: devUser.value,
     homeTimeZone: env.HOME_TZ,
+    birthdays: env.BIRTHDAYS,
     version: env.GIT_SHA,
   };
 });
@@ -105,7 +137,7 @@ export type ConfigResult = Parsed<Config>;
 /**
  * Parses the server's settings from environment variables (SRV-9). Errors
  * name the variable and an entry's position, never a value, because values
- * are email addresses and main.ts logs the error (SEC-7).
+ * are email addresses and birthdays, and main.ts logs the error (SEC-7).
  */
 export function parseConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -129,6 +161,52 @@ function namesRegionAndPlace(name: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Reads comma-separated "Name=MM-DD" pairs, in their order. None is fine. */
+function parseBirthdays(value: string): Parsed<readonly Birthday[]> {
+  if (value === '') return { ok: true, value: [] };
+  const birthdays: Birthday[] = [];
+  for (const [index, entry] of value.split(ENTRY_SEPARATOR).entries()) {
+    const birthday = parseBirthday(entry);
+    if (birthday === undefined) {
+      return rejected(
+        `Entry ${String(index + 1)} isn't a name of at most ${String(MAX_BIRTHDAY_NAME_LENGTH)} characters and a month and day, such as Alex=05-14`,
+      );
+    }
+    birthdays.push(birthday);
+  }
+  return { ok: true, value: birthdays };
+}
+
+/**
+ * Splits "Name=MM-DD" at its first "=", unless either side is wrong. A name
+ * holds no "=", so two pairs with no comma between them are refused. Split at
+ * the last one, they'd read as one birthday, with the first lost in its name.
+ */
+function parseBirthday(entry: string): Birthday | undefined {
+  const separator = entry.indexOf(PAIR_SEPARATOR);
+  if (separator === -1) return undefined;
+  const name = entry.slice(0, separator).trim();
+  const date = parseMonthAndDay(
+    entry.slice(separator + PAIR_SEPARATOR.length).trim(),
+  );
+  if (date === undefined || !birthdayNameSchema.safeParse(name).success) {
+    return undefined;
+  }
+  return { name, ...date };
+}
+
+/** Reads "MM-DD", unless the month has no such day. Feb has its 29. */
+function parseMonthAndDay(text: string): Omit<Birthday, 'name'> | undefined {
+  if (!MONTH_AND_DAY.test(text)) return undefined;
+  // Only trying a date tells whether Temporal takes it.
+  try {
+    const { month, day } = Temporal.PlainDate.from(`${LEAP_YEAR}-${text}`);
+    return { month, day };
+  } catch {
+    return undefined;
   }
 }
 

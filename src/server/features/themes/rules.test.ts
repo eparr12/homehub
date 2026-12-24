@@ -57,6 +57,14 @@ const DATES = [
     day: 'the 4th Sunday of December',
     date: { type: 'nthWeekday', month: 12, weekday: 7, n: 4 },
   },
+  {
+    day: 'the last Monday of January',
+    date: { type: 'lastWeekday', month: 1, weekday: 1 },
+  },
+  {
+    day: 'the last Sunday of December',
+    date: { type: 'lastWeekday', month: 12, weekday: 7 },
+  },
   { day: 'Easter', date: { type: 'easter' } },
 ];
 
@@ -112,6 +120,12 @@ const REFUSED_DATES = [
   { date: '{"type":"nthWeekday","month":11,"weekday":4,"n":1.5}', at: ['n'] },
   { date: '{"type":"nthWeekday","month":11,"weekday":4,"n":"4"}', at: ['n'] },
   { date: '{"type":"nthWeekday","month":11,"weekday":4}', at: ['n'] },
+  { date: '{"type":"lastWeekday","month":0,"weekday":1}', at: ['month'] },
+  { date: '{"type":"lastWeekday","month":13,"weekday":1}', at: ['month'] },
+  { date: '{"type":"lastWeekday","weekday":1}', at: ['month'] },
+  { date: '{"type":"lastWeekday","month":5,"weekday":0}', at: ['weekday'] },
+  { date: '{"type":"lastWeekday","month":5,"weekday":8}', at: ['weekday'] },
+  { date: '{"type":"lastWeekday","month":5}', at: ['weekday'] },
   { date: '{"type":"fullMoon","month":8,"day":1}', at: ['type'] },
   { date: '{"month":8,"day":1}', at: ['type'] },
 ];
@@ -163,7 +177,7 @@ describe('parseStoredTheme', () => {
     });
   });
 
-  it('takes every rule that the migration seeds, Easter included, though it is off', async () => {
+  it('takes every rule that the migrations seed', async () => {
     const db = await openMigratedDatabase();
     const rows = db.prepare('SELECT * FROM theme_rules ORDER BY key').all();
 
@@ -171,14 +185,23 @@ describe('parseStoredTheme', () => {
 
     expect(keys).toEqual([
       'christmas',
+      'columbusday',
       'easter',
       'fall',
+      'fathersday',
       'halloween',
       'july4',
+      'laborday',
+      'memorialday',
+      'mothersday',
       'newyear',
+      'presidentsday',
       'spring',
+      'stpatricks',
       'summer',
       'thanksgiving',
+      'valentines',
+      'veteransday',
       'winter',
     ]);
   });

@@ -7,16 +7,26 @@ import {
   type ThemesRepo,
 } from './repo.ts';
 
-// The seeded rules by key, without Easter, which is off.
-const RULES_ON = [
+// The seeded rules by key, all of them on.
+const SEEDED_RULES = [
   { key: 'christmas' },
+  { key: 'columbusday' },
+  { key: 'easter' },
   { key: 'fall' },
+  { key: 'fathersday' },
   { key: 'halloween' },
   { key: 'july4' },
+  { key: 'laborday' },
+  { key: 'memorialday' },
+  { key: 'mothersday' },
   { key: 'newyear' },
+  { key: 'presidentsday' },
   { key: 'spring' },
+  { key: 'stpatricks' },
   { key: 'summer' },
   { key: 'thanksgiving' },
+  { key: 'valentines' },
+  { key: 'veteransday' },
   { key: 'winter' },
 ];
 
@@ -52,10 +62,10 @@ async function openRepo(): Promise<{
 
 describe('listEnabledRules', () => {
   // toMatchObject compares the whole list, so one rule more or less fails it.
-  it('returns the nine seeded rules that are on, by key', async () => {
+  it('returns the nineteen seeded rules, by key', async () => {
     const { repo } = await openRepo();
 
-    expect(repo.listEnabledRules()).toMatchObject(RULES_ON);
+    expect(repo.listEnabledRules()).toMatchObject(SEEDED_RULES);
   });
 
   // What a row's JSON may hold is the schema's to say.
@@ -75,19 +85,15 @@ describe('listEnabledRules', () => {
     expect(repo.listEnabledRules()).toEqual([PICNIC]);
   });
 
-  it('lists a rule once it is on, and no longer once it is off', async () => {
+  it('leaves out a rule once it is off, and lists it again once it is on', async () => {
     const { db, repo } = await openRepo();
-    const before = repo.listEnabledRules();
 
-    db.exec(`
-      UPDATE theme_rules SET enabled = 1 WHERE key = 'easter';
-      UPDATE theme_rules SET enabled = 0 WHERE key = 'christmas'`);
+    db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'christmas'");
+    const withChristmasOff = repo.listEnabledRules();
+    db.exec("UPDATE theme_rules SET enabled = 1 WHERE key = 'christmas'");
 
-    expect(before).toMatchObject(RULES_ON);
-    expect(repo.listEnabledRules()).toMatchObject([
-      { key: 'easter' },
-      ...RULES_ON.slice(1),
-    ]);
+    expect(withChristmasOff).toMatchObject(SEEDED_RULES.slice(1));
+    expect(repo.listEnabledRules()).toMatchObject(SEEDED_RULES);
   });
 
   it('returns nothing when every rule is off', async () => {

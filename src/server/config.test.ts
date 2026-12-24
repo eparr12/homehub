@@ -4,7 +4,7 @@ import { parseConfig } from './config.ts';
 const ALLOWED_USERS = 'alex@example.com=alex';
 
 describe('parseConfig', () => {
-  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev and is at home in America/New_York when only ALLOWED_USERS is set', () => {
+  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev, is at home in America/New_York and has no birthdays when only ALLOWED_USERS is set', () => {
     expect(parseConfig({ ALLOWED_USERS })).toEqual({
       ok: true,
       value: {
@@ -14,6 +14,7 @@ describe('parseConfig', () => {
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
         homeTimeZone: 'America/New_York',
+        birthdays: [],
         version: 'dev',
       },
     });
@@ -37,6 +38,7 @@ describe('parseConfig', () => {
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
         homeTimeZone: 'America/New_York',
+        birthdays: [],
         version: '0123456789abcdef0123456789abcdef01234567',
       },
     });
@@ -214,6 +216,90 @@ describe('parseConfig with HOME_TZ', () => {
       assert(!result.ok);
       expect(result.error).toBe(
         "✖ Set HOME_TZ to the home's time zone by region and place, such as America/New_York\n  → at HOME_TZ",
+      );
+    },
+  );
+});
+
+// Every name and birthday here is made up (GIT-7).
+describe('parseConfig with BIRTHDAYS', () => {
+  it('reads each name and day in the order written, trimmed', () => {
+    const result = parseConfig({
+      BIRTHDAYS: ' Sam = 11-30 ,Mary Ann=02-29, Alex=05-14 ',
+      ALLOWED_USERS,
+    });
+
+    assert(result.ok);
+    expect(result.value.birthdays).toEqual([
+      { name: 'Sam', month: 11, day: 30 },
+      { name: 'Mary Ann', month: 2, day: 29 },
+      { name: 'Alex', month: 5, day: 14 },
+    ]);
+  });
+
+  it.each([
+    { what: "isn't set", value: undefined },
+    { what: 'is empty', value: '' },
+    { what: 'is only spaces', value: '  ' },
+  ])('has no birthdays when it $what', ({ value }) => {
+    const result = parseConfig({ BIRTHDAYS: value, ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.birthdays).toEqual([]);
+  });
+
+  // The basket is one character and two UTF-16 units: a name's characters are
+  // counted as the themes' schema counts a holiday's.
+  it('takes a name of 29 characters', () => {
+    const name = `\u{1F9FA}${'n'.repeat(28)}`;
+
+    const result = parseConfig({ BIRTHDAYS: `${name}=11-30`, ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.birthdays).toEqual([{ name, month: 11, day: 30 }]);
+  });
+
+  // The error says which entry, never whose birthday or when (SEC-7).
+  it.each([
+    { what: 'an empty entry after a last comma', entry: '' },
+    { what: 'an entry with no "="', entry: 'Sam' },
+    { what: 'a day with no name and no "="', entry: '11-30' },
+    // Split at its last "=", each of these three would be one birthday.
+    { what: 'a name with "=" in it', entry: 'A=B=01-02' },
+    {
+      what: 'two pairs with a semicolon between them',
+      entry: 'Sam=11-30;Quinn=01-20',
+    },
+    {
+      what: 'two pairs with a space between them',
+      entry: 'Sam=11-30 Quinn=01-20',
+    },
+    { what: 'an entry with no name', entry: '=11-30' },
+    { what: 'an entry with no day', entry: 'Sam=' },
+    { what: 'a name of 30 characters', entry: `${'n'.repeat(30)}=11-30` },
+    { what: 'a month of one digit', entry: 'Sam=5-14' },
+    { what: 'a day of one digit', entry: 'Sam=11-3' },
+    { what: 'a slash for the hyphen', entry: 'Sam=11/30' },
+    { what: 'no hyphen', entry: 'Sam=1130' },
+    { what: 'a year', entry: 'Sam=2012-11-30' },
+    // Temporal would take this one, and drop all but the day. It starts and
+    // ends as a day does, so it needs both of the pattern's anchors.
+    { what: 'a time and an offset after the day', entry: 'Sam=11-30T10-05' },
+    { what: 'month 13', entry: 'Sam=13-01' },
+    { what: 'month 0', entry: 'Sam=00-10' },
+    { what: 'day 0', entry: 'Sam=11-00' },
+    { what: 'Feb 30', entry: 'Sam=02-30' },
+  ])(
+    'rejects $what, naming the entry by its position but not its text',
+    ({ entry }) => {
+      const result = parseConfig({
+        BIRTHDAYS: `Alex=05-14,${entry}`,
+        ALLOWED_USERS,
+      });
+
+      assert(!result.ok);
+      expect(result.error).toBe(
+        "✖ Entry 2 isn't a name of at most 29 characters and a month and day, such as Alex=05-14\n  → at BIRTHDAYS",
       );
     },
   );

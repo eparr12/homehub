@@ -13,8 +13,8 @@ export interface ThemesRepo {
 /**
  * listEnabledRules's query, exported so that a test can read its plan. It
  * reads the table in its primary key's order, so nothing sorts (DATA-8). It
- * has no LIMIT (SRV-7), because the table holds a row for each theme and only
- * a migration adds one.
+ * has no LIMIT (SRV-7), because the table holds a row for each season and
+ * holiday, and only a migration adds one.
  */
 export const ENABLED_RULES_SQL = `
   SELECT key, name, kind, yearly_date, lead_days, trail_days, priority,
