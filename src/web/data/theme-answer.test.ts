@@ -1,7 +1,12 @@
 import type { InferResponseType } from 'hono/client';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient } from './api-client.ts';
-import { themeAnswerSchema } from './theme-answer.ts';
+import {
+  readHolidays,
+  readThemeQuotes,
+  type ThemeAnswer,
+  themeAnswerSchema,
+} from './theme-answer.ts';
 
 /** What the route's types say the server answers, so that the samples keep to it. */
 type ServerAnswer = InferResponseType<
@@ -159,6 +164,190 @@ describe('themeAnswerSchema without compiled parsers', () => {
         compiled.success,
         compiled.data,
       ]);
+    },
+  );
+});
+
+const VALENTINES_DAY = {
+  key: 'valentines',
+  name: "Valentine's Day",
+  artwork: { type: 'emoji', emoji: '💌' },
+  quotes: [],
+  date: '2027-02-14',
+};
+const QUOTE = {
+  text: 'I will honour Christmas in my heart, and try to keep it all the year.',
+  author: 'Charles Dickens',
+};
+
+/** ANSWER with these fields in place of its own, as a device keeps it: once the schema has read it. */
+function keptAnswer(fields: object): ThemeAnswer {
+  return themeAnswerSchema.parse({ ...ANSWER, ...fields });
+}
+
+// One thing missing or wrong in turn, in a holiday or in the theme.
+const WITHOUT_QUOTES = [
+  {
+    case: 'without a quotes key',
+    spoil: (value: object) => without(value, 'quotes'),
+  },
+  {
+    case: 'with null for its quotes',
+    spoil: (value: object) => ({ ...value, quotes: null }),
+  },
+  {
+    case: 'with text for its quotes',
+    spoil: (value: object) => ({ ...value, quotes: QUOTE.text }),
+  },
+];
+const UNUSABLE_QUOTES = [
+  { case: 'without a text', quote: without(QUOTE, 'text') },
+  { case: 'with an empty text', quote: { ...QUOTE, text: '' } },
+  { case: 'with a number for its text', quote: { ...QUOTE, text: 1843 } },
+  { case: 'without an author', quote: without(QUOTE, 'author') },
+  { case: 'with an empty author', quote: { ...QUOTE, author: '' } },
+  { case: 'with null for its author', quote: { ...QUOTE, author: null } },
+  { case: "that's only text", quote: QUOTE.text },
+  { case: "that's null", quote: null },
+];
+
+describe('readHolidays', () => {
+  it("reads each holiday's name, date, emoji and quotes from this version's answer", () => {
+    expect(readHolidays(keptAnswer(ANSWER))).toEqual([
+      {
+        name: 'Christmas',
+        date: '2026-12-25',
+        emoji: '🎄',
+        quotes: CHRISTMAS.quotes,
+      },
+      {
+        name: "New Year's",
+        date: '2027-01-01',
+        emoji: '🎉',
+        quotes: NEW_YEAR.quotes,
+      },
+    ]);
+  });
+
+  it("reads a newer server's holiday, with no emoji for its artwork of another type", () => {
+    expect(readHolidays(keptAnswer(FROM_A_NEWER_SERVER))).toEqual([
+      {
+        name: 'Pi Day',
+        date: '2027-03-14',
+        emoji: undefined,
+        quotes: [{ text: 'As easy as pie.', author: 'A saying' }],
+      },
+    ]);
+  });
+
+  it.each([
+    { case: 'without a name', holiday: without(VALENTINES_DAY, 'name') },
+    { case: 'with an empty name', holiday: { ...VALENTINES_DAY, name: '' } },
+    {
+      case: 'with a number for its name',
+      holiday: { ...VALENTINES_DAY, name: 14 },
+    },
+    { case: 'without a date', holiday: without(VALENTINES_DAY, 'date') },
+    { case: 'on Feb 30', holiday: { ...VALENTINES_DAY, date: '2027-02-30' } },
+    {
+      case: 'on Feb 29 in a year without one',
+      holiday: { ...VALENTINES_DAY, date: '2027-02-29' },
+    },
+    {
+      case: 'with an instant for its date',
+      holiday: { ...VALENTINES_DAY, date: '2027-02-14T05:00:00.000Z' },
+    },
+  ])('leaves out a holiday $case, and keeps the others', ({ holiday }) => {
+    const [christmas, newYear] = ANSWER.upcoming;
+    const answer = keptAnswer({ upcoming: [christmas, holiday, newYear] });
+
+    const names = readHolidays(answer).map(({ name }) => name);
+
+    expect(names).toEqual(['Christmas', "New Year's"]);
+  });
+
+  it.each([
+    { case: 'without artwork', holiday: without(VALENTINES_DAY, 'artwork') },
+    {
+      case: 'with an emoji in artwork of another type',
+      holiday: { ...VALENTINES_DAY, artwork: { type: 'image', emoji: '💌' } },
+    },
+    {
+      case: 'with an empty emoji',
+      holiday: { ...VALENTINES_DAY, artwork: { type: 'emoji', emoji: '' } },
+    },
+    {
+      case: 'with a number for its emoji',
+      holiday: { ...VALENTINES_DAY, artwork: { type: 'emoji', emoji: 14 } },
+    },
+  ])('keeps a holiday $case, with no emoji', ({ holiday }) => {
+    expect(readHolidays(keptAnswer({ upcoming: [holiday] }))).toEqual([
+      {
+        name: "Valentine's Day",
+        date: '2027-02-14',
+        emoji: undefined,
+        quotes: [],
+      },
+    ]);
+  });
+
+  it.each(WITHOUT_QUOTES)(
+    'keeps a holiday $case, with no quotes',
+    ({ spoil }) => {
+      const answer = keptAnswer({ upcoming: [spoil(VALENTINES_DAY)] });
+
+      expect(readHolidays(answer)).toEqual([
+        {
+          name: "Valentine's Day",
+          date: '2027-02-14',
+          emoji: '💌',
+          quotes: [],
+        },
+      ]);
+    },
+  );
+
+  it.each(UNUSABLE_QUOTES)(
+    'leaves out a quote $case, and keeps the others',
+    ({ quote }) => {
+      const [bless, happy] = CHRISTMAS.quotes;
+      const holiday = { ...VALENTINES_DAY, quotes: [bless, quote, happy] };
+
+      const [read] = readHolidays(keptAnswer({ upcoming: [holiday] }));
+
+      expect(read?.quotes).toEqual([bless, happy]);
+    },
+  );
+});
+
+describe('readThemeQuotes', () => {
+  it("reads the quotes of the theme that shows from this version's answer", () => {
+    expect(readThemeQuotes(keptAnswer(ANSWER))).toEqual(CHRISTMAS.quotes);
+  });
+
+  it("reads a newer server's, without their new field", () => {
+    expect(readThemeQuotes(keptAnswer(FROM_A_NEWER_SERVER))).toEqual([
+      { text: 'As easy as pie.', author: 'A saying' },
+    ]);
+  });
+
+  it('reads none while no theme shows', () => {
+    expect(readThemeQuotes(keptAnswer({ theme: null }))).toEqual([]);
+  });
+
+  it.each(WITHOUT_QUOTES)('reads none of a theme $case', ({ spoil }) => {
+    const answer = keptAnswer({ theme: spoil(CHRISTMAS) });
+
+    expect(readThemeQuotes(answer)).toEqual([]);
+  });
+
+  it.each(UNUSABLE_QUOTES)(
+    'leaves out a quote $case, and keeps the others',
+    ({ quote }) => {
+      const [bless, happy] = CHRISTMAS.quotes;
+      const theme = { ...CHRISTMAS, quotes: [bless, quote, happy] };
+
+      expect(readThemeQuotes(keptAnswer({ theme }))).toEqual([bless, happy]);
     },
   );
 });

@@ -5,6 +5,10 @@ import {
   WallGroceryTile,
 } from '../features/grocery/WallGroceries.tsx';
 import { StatusTile } from '../features/status/StatusTile.tsx';
+import {
+  WallCountdown,
+  WallCountdownTile,
+} from '../features/themes/WallCountdown.tsx';
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
 /**
@@ -26,7 +30,8 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
     id: 'countdown',
     title: 'Countdown',
     placement: 'row-span-2',
-    Content: CountdownPlaceholder,
+    Content: WallCountdownTile,
+    FullContent: WallCountdown,
     isExpandable: true,
   },
   {
@@ -66,10 +71,6 @@ function StatusCardContent() {
 
 function PhotosPlaceholder() {
   return <Placeholder>Photos from Lightroom will appear here.</Placeholder>;
-}
-
-function CountdownPlaceholder() {
-  return <Placeholder>The next holidays will count down here.</Placeholder>;
 }
 
 function Placeholder({ children }: { readonly children: ReactNode }) {

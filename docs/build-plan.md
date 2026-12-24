@@ -780,15 +780,7 @@ Phase 3 adds the countdown and the theme engine. Target: the Christmas theme liv
 
 **Why:** this is the holiday feature itself.
 
-**Prompt:**
-
-```text
-Build the countdown per the Holiday countdown requirements: the next 3
-holidays with days remaining (from the device's local date), their
-artwork, and one quote at a time that fades every 20 s on the wall (opacity
-only). Tapping the tile opens the full-screen focus view. Component tests
-use fake timers.
-```
+**Built:** in one pull request (#68): the next three holidays from the answer that a device keeps, each with its emoji, name, days left and date, the next one largest, on the wall's Countdown card, on the whole screen once that card is opened, and in the phone's Holidays view. The days run from the device's own date and change at its midnight, so the countdown goes on without the server. Under the holidays is one quote at a time, from the theme's quotes and then the next holiday's. Each has 20 s, on the phones too, then fades out before the next one fades in, and its turn comes from the clock, so every screen shows the same one. The end-to-end tests' openWithAnswer opens a page with an answer of the test's own, on a clock that stands still, for step 3.5 as well.
 
 **Done when:** the card is right for any date you test.
 
@@ -805,9 +797,11 @@ use fake timers.
 **Prompt:**
 
 ```text
-Add Playwright tests that stub GET /api/themes/current for each theme key,
-then screenshot /wall and / and run axe on both. Use page.clock to fix the
-countdown's days remaining.
+Add Playwright tests that open /wall, / and /holidays with an answer for
+each theme key, then screenshot each and run axe on it. Open them with
+openWithAnswer, from tests/e2e/countdown.ts, which answers GET
+/api/themes/current with the test's own answer on a clock that stands
+still, so that the countdown's days and its quote never change.
 ```
 
 **You:** tag v0.3.0.

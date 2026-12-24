@@ -16,6 +16,7 @@ import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import { createTestAppData } from './test-app-data.ts';
 import {
+  createRunningClock,
   fakeTimersForDexie,
   setUpDevice,
   TEST_DEVICE_NAME,
@@ -23,6 +24,7 @@ import {
   testId,
 } from './test-support.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
+import { useClockStep } from './use-clock-step.ts';
 import { useDevice } from './use-device.ts';
 import { useGroceryActions } from './use-grocery-actions.ts';
 import { useGroceryItems } from './use-grocery-items.ts';
@@ -30,6 +32,7 @@ import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useSyncStatus } from './use-sync-status.ts';
+import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
 import { useTryAgain } from './use-try-again.ts';
 
@@ -47,6 +50,13 @@ const TWO_MINUTES_LATER = '2026-11-28T16:12:00.000Z';
 const REFRESH_MS = 20_000;
 const JUST_BEFORE_THE_REFRESH_MS = 19_999;
 const THE_LAST_MS = 1;
+
+// useClockStep's, on a device whose clock starts 7 s into a step, so that a
+// step counted from the mount shows. CLOCK_START begins one.
+const STEP_MS = 20_000;
+const SEVEN_SECONDS_IN = '2026-11-28T16:10:07.000Z';
+const JUST_BEFORE_THE_NEXT_STEP_MS = 12_999;
+const JUST_BEFORE_A_WHOLE_STEP_MS = 19_999;
 
 // fake-indexeddb answers in setImmediate, which fakeTimersForDexie() leaves
 // real, so Dexie moves on in real turns of the event loop while no timer can
@@ -593,6 +603,28 @@ describe('useThemeKey', () => {
   });
 });
 
+describe('useThemeAnswer', () => {
+  it('is undefined until its first read, null while no answer is kept, and then each whole answer as it is kept', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useThemeAnswer);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+
+    await app.db.meta.put({ key: 'themeAnswer', value: CHRISTMAS_ANSWER });
+    await waitFor(() => {
+      expect(result.current).toEqual(CHRISTMAS_ANSWER);
+    });
+    await app.db.meta.put({ key: 'themeAnswer', value: NO_THEME_ANSWER });
+
+    await waitFor(() => {
+      expect(result.current).toEqual(NO_THEME_ANSWER);
+    });
+    expect(first).toBeUndefined();
+  });
+});
+
 describe('useGroceryActions', () => {
   it("hands back the data layer's own actions", () => {
     const app = createTestAppData();
@@ -703,6 +735,88 @@ describe('useNow', () => {
   });
 });
 
+describe('useClockStep', () => {
+  beforeEach(() => {
+    fakeTimersForDexie();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Renders the hook on a device whose clock is 7 s into a step and runs on with the timers. */
+  function renderClockStep() {
+    const clock = createRunningClock(Date.parse(SEVEN_SECONDS_IN));
+    const app = { ...createTestAppData(), now: clock.now };
+    const view = renderWithData(app, () => useClockStep(STEP_MS));
+    /** Runs the timers through these waits, one after another, and reads the step after each. */
+    const readAfter = (waits: readonly number[]) =>
+      waits.map((ms) => {
+        act(() => {
+          vi.advanceTimersByTime(ms);
+        });
+        return new Date(view.result.current).toISOString();
+      });
+    return { ...view, clock, readAfter };
+  }
+
+  it("starts at the start of the step that the data layer's clock is in", () => {
+    const { result } = renderClockStep();
+
+    expect(result.current).toBe(Date.parse(CLOCK_START));
+  });
+
+  it('moves on as each new step begins, and not a millisecond before, three steps in a row', () => {
+    const { readAfter } = renderClockStep();
+
+    const steps = readAfter([
+      JUST_BEFORE_THE_NEXT_STEP_MS,
+      THE_LAST_MS,
+      JUST_BEFORE_A_WHOLE_STEP_MS,
+      THE_LAST_MS,
+      JUST_BEFORE_A_WHOLE_STEP_MS,
+      THE_LAST_MS,
+    ]);
+
+    expect(steps).toEqual([
+      CLOCK_START,
+      '2026-11-28T16:10:20.000Z',
+      '2026-11-28T16:10:20.000Z',
+      '2026-11-28T16:10:40.000Z',
+      '2026-11-28T16:10:40.000Z',
+      '2026-11-28T16:11:00.000Z',
+    ]);
+  });
+
+  // 50 s, because after a whole number of steps a wait of one more would end
+  // on time by chance.
+  it('is back in step at the next one after its page was frozen for 50 s', () => {
+    const { clock, readAfter } = renderClockStep();
+
+    clock.advance(50_000);
+
+    // The wait from before goes on for its 13 s, to 16:11:10, and the one
+    // after it ends as the next step begins.
+    expect(readAfter([13_000, 9_999, THE_LAST_MS])).toEqual([
+      '2026-11-28T16:11:00.000Z',
+      '2026-11-28T16:11:00.000Z',
+      '2026-11-28T16:11:20.000Z',
+    ]);
+  });
+
+  it('leaves no timer once it unmounts', () => {
+    const { unmount } = renderClockStep();
+    const whileMounted = vi.getTimerCount();
+
+    unmount();
+
+    expect({ whileMounted, afterUnmount: vi.getTimerCount() }).toEqual({
+      whileMounted: 1,
+      afterUnmount: 0,
+    });
+  });
+});
+
 describe('a data hook outside an AppDataContext', () => {
   it.each<{ readonly name: string; readonly useHook: () => unknown }>([
     { name: 'useGroceryItems', useHook: useGroceryItems },
@@ -713,7 +827,9 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useTryAgain', useHook: useTryAgain },
     { name: 'useItemName', useHook: () => useItemName(MILK.id) },
     { name: 'useThemeKey', useHook: useThemeKey },
+    { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
+    { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },
   ])('$name throws an error that names the context', ({ useHook }) => {
     expect(() => renderHook(useHook)).toThrow(
       'useAppData needs an AppDataContext above it',
