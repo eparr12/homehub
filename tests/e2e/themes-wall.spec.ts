@@ -13,12 +13,14 @@ import {
   THEMES,
 } from './themes.ts';
 
-// A made-up commit, so that the Status card says the same whatever is tested,
-// and nothing on it follows the server's clock.
+// A made-up commit, and a photo check a minute before CHRISTMAS_EVE, so that the
+// Status card says the same whatever is tested, and nothing on it follows the
+// server's clock.
 const HEALTHY: HealthResponse = {
   status: 'ok',
   database: 'ok',
   version: '0123456789abcdef0123456789abcdef01234567',
+  photoScan: { finishedAt: '2026-12-24T16:59:00.000Z', failedFiles: 0 },
 };
 const CARD_TITLES = ['Photos', 'Countdown', 'Groceries', 'Status'];
 // Status has no button over it, so axe reads it as it is.
@@ -92,8 +94,8 @@ test('shows the open Countdown card as its screenshot does', async ({
   await expect(page).toHaveScreenshot('open-countdown.png');
 });
 
-// Why the themes' tests above can trust an empty scan: axe says so when it
-// can't read a page.
+// Why the themes' tests above can trust a clean scan: it names a text that axe
+// can't judge, and it reports one that's too faint.
 test("names the texts that a card's button covers, in the christmas theme, as ones that axe can't judge", async ({
   page,
 }) => {
@@ -106,6 +108,20 @@ test("names the texts that a card's button covers, in the christmas theme, as on
   for (const text of [...COVERED_CARD_TITLES, FIRST_DAYS_LEFT]) {
     expect(unjudgedHtml).toContainEqual(expect.stringContaining(`>${text}<`));
   }
+});
+
+test("reports a text that's too faint, in the christmas theme, as a violation", async ({
+  page,
+}) => {
+  await openWall(page, findTheme('christmas'));
+  // Through the element's style, which the Content Security Policy allows.
+  await page.locator('html').evaluate((html) => {
+    html.style.setProperty('--text-muted', 'var(--border)');
+  });
+
+  const { violations } = await scanPage(page);
+
+  expect(violations.map(({ id }) => id)).toEqual(['color-contrast']);
 });
 
 /**
