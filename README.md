@@ -87,7 +87,7 @@ GitHub Actions runs .github/workflows/ci.yml on every pull request and every pus
 
 - **check**: `npm ci`, `npm run check`, which prints a coverage table when CI is set, and `npm audit --audit-level=high`.
 - **e2e**: `npm ci`, Chromium and WebKit with the system packages they need, and `npm run e2e`.
-- **image**: `docker build --check`, the image build with the commit as GIT_SHA, and a smoke test that starts the image through compose.yaml, as the host runs it. The test first checks that the server refuses to start with a backups folder it can't write to. Then, with a writable one, it checks that the server runs as node, that /api/health reports ok and the commit, that /api/me answers a test login and / the app, that /api/themes/current shows a theme that can next change at midnight in New York, that /api/health refuses another site's name with a 421, and that it stops with exit code 0. On a push to main, the job then pushes the image to GHCR as `sha-` and the commit's first 7 characters, and as `main` if main still names that commit.
+- **image**: `docker build --check`, the image build with the commit as GIT_SHA, and a smoke test that starts the image through compose.yaml, as the host runs it. The test first checks that the server refuses to start with a backups folder it can't write to. Then, with a writable one, it checks that the server runs as node, that /api/health reports ok and the commit, that /api/me answers a test login and / the app, that /api/themes/current shows a theme that can next change at midnight in New York, that /api/health refuses another site's name with a 421, that the server takes a photo from its inbox, one that the image itself made, with its date, camera and keyword, and that it stops with exit code 0. On a push to main, the job then pushes the image to GHCR as `sha-` and the commit's first 7 characters, and as `main` if main still names that commit.
 
 When e2e fails, the run's Summary page lists the Playwright report under Artifacts as playwright-report, kept for 14 days. Anyone signed in to GitHub can download it, so tests use only made-up data. To open it, download it into a folder named for the run, because gh won't overwrite an existing file, such as a local report's index.html:
 
@@ -131,14 +131,16 @@ What the desktop can't do: its lock screen shows on the UPERFECT too, and after 
 
 ## Save photos from Lightroom
 
-From build-plan step 5.2, the server takes each JPG that lands in the host's photo inbox, C:\HomeHub\data\photos\inbox, which deploy/README.md's Setting up makes. Until then, the files wait there. To save a photo into it, on the desktop:
+The server takes each JPG that lands in the host's photo inbox, C:\HomeHub\data\photos\inbox, within about two minutes. To save a photo into it, on the desktop:
 
 1. Once, in the browser's settings, under Downloads, turn on the setting that asks where to save: "Ask me what to do with each download" in Edge, or "Ask where to save each file before downloading" in Chrome.
 2. Put the camera's memory card in the desktop. At https://lightroom.adobe.com, select Add Photos, choose the photos on the card, then select Upload photos and Finish. A photo that gets there another way, such as through a phone or from someone else, can have lost its camera settings.
 3. Open the photo, select Share, and pick JPG (Full Size) under Download. Original is the file as it was added, without the edits, and JPG (Small) has no date taken, so its photo would belong to no season.
 4. Save it into the inbox: in Edge, with Save as in the download box.
 
-Nothing has to be tagged: the day a photo was taken gives it its season and holidays. How to add and how to download, in steps 2 and 3, come from Adobe's pages [Add photos and videos](https://helpx.adobe.com/lightroom/web/create-albums-and-organize-photos/add-and-organize-photos/add-photos-and-videos.html) and [Download photos](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html), read on Dec 23, 2026, and build-plan step 5.2 checks a real download.
+The photo leaves the inbox as the server takes it, and the wall's status card says when the server last looked, such as Photos checked Wed 7:45 PM. A file that can't be used goes into data\photos\failed, with the reason in a text file beside it, such as `IMG_0042.CR3 - why.txt`, and the card counts it until someone deletes it there. A photo that's saved again, edited or not, doesn't show twice: the newer save takes the older one's place.
+
+Nothing has to be tagged: the day a photo was taken gives it its season and holidays. How to add and how to download, in steps 2 and 3, come from Adobe's pages [Add photos and videos](https://helpx.adobe.com/lightroom/web/create-albums-and-organize-photos/add-and-organize-photos/add-photos-and-videos.html) and [Download photos](https://helpx.adobe.com/lightroom/web/share-your-work/review-and-download/download-photos.html), read on Dec 23, 2026. A real download that day, a JPG (Full Size), kept the date taken and the camera's own time, with no offset from UTC.
 
 ## Configure
 
@@ -163,4 +165,4 @@ DEV_USER=alex@example.com
 
 With it, `npm run dev:server` answers http://127.0.0.1:8081/api/me with `{"shortName":"alex","displayName":"alex"}`.
 
-In production, the image and compose.yaml both set `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=8080` and `DATA_DIR=/data`, and compose.yaml's values win over .env, so nothing in it can change them. Compose publishes the port on 127.0.0.1:8080 only (SEC-2), mounts a Docker volume that holds the database at /data, and mounts the deploy folder's data/backups at /data/backups.
+In production, the image and compose.yaml both set `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=8080` and `DATA_DIR=/data`, and compose.yaml's values win over .env, so nothing in it can change them. Compose publishes the port on 127.0.0.1:8080 only (SEC-2), mounts a Docker volume that holds the database at /data, and mounts the deploy folder's data/backups at /data/backups and its data/photos at /data/photos.

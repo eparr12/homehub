@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HealthResponse } from '../../../shared/health.ts';
+import type { HealthResponse, PhotoScan } from '../../../shared/health.ts';
 import type { Problem } from '../../../shared/problem.ts';
 import { ApiClientContext, createApiClient } from '../../data/api-client.ts';
 import { HEALTH_REFRESH_MS } from '../../data/use-server-health.ts';
@@ -29,6 +29,11 @@ const NO_VERSION: Omit<HealthResponse, 'version'> = {
   status: 'ok',
   database: 'ok',
 };
+// 7:45 PM of a Wednesday in New York.
+const PHOTO_SCAN: PhotoScan = {
+  finishedAt: '2026-12-24T00:45:07.250Z',
+  failedFiles: 0,
+};
 // What app.onError answers: JSON, but not a health report.
 const SERVER_PROBLEM: Problem = {
   type: 'about:blank',
@@ -53,6 +58,13 @@ const answerDatabaseFailed: typeof fetch = () =>
   Promise.resolve(
     Response.json(DATABASE_FAILED, { status: HTTP_SERVICE_UNAVAILABLE }),
   );
+/** A healthy server that has scanned for photos, with this in place. */
+const answerScanned =
+  (change: Partial<PhotoScan> = {}): typeof fetch =>
+  () =>
+    Promise.resolve(
+      Response.json({ ...HEALTHY, photoScan: { ...PHOTO_SCAN, ...change } }),
+    );
 const neverAnswer: typeof fetch = () => new Promise<Response>(() => undefined);
 const noAnswer: typeof fetch = () =>
   Promise.reject(new TypeError('Failed to fetch'));
@@ -86,6 +98,9 @@ async function advance(ms = 0): Promise<void> {
 
 const statusText = () => screen.getByRole('status').textContent;
 const versionText = () => screen.queryByText(/^Version /)?.textContent ?? null;
+/** Each line that the tile has about photos, from the top. */
+const photoTexts = () =>
+  screen.queryAllByText(/photo/i).map((line) => line.textContent);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -93,6 +108,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe('StatusTile', () => {
@@ -155,6 +171,54 @@ describe('StatusTile', () => {
     await advance();
 
     expect(versionText()).toBeNull();
+  });
+
+  it.each([
+    { zone: 'America/New_York', text: 'Photos checked Wed 7:45 PM' },
+    { zone: 'Pacific/Auckland', text: 'Photos checked Thu 1:45 PM' },
+  ])(
+    "shows when the photos were last checked, on a device's own clock in $zone",
+    async ({ zone, text }) => {
+      vi.stubEnv('TZ', zone);
+      renderTile(answerScanned());
+
+      await advance();
+
+      expect(photoTexts()).toEqual([text]);
+    },
+  );
+
+  it.each([
+    { failedFiles: 1, text: "1 photo couldn't be used" },
+    { failedFiles: 12, text: "12 photos couldn't be used" },
+  ])(
+    'says under it how many photos failed, for $failedFiles',
+    async ({ failedFiles, text }) => {
+      renderTile(answerScanned({ failedFiles }));
+
+      await advance();
+
+      expect(photoTexts()).toEqual([
+        expect.stringMatching(/^Photos checked /),
+        text,
+      ]);
+    },
+  );
+
+  it("says that the photos haven't been checked while the server has no scan", async () => {
+    renderTile(answerHealthy);
+
+    await advance();
+
+    expect(photoTexts()).toEqual(['Photos not checked yet']);
+  });
+
+  it('says nothing about photos until the server answers', async () => {
+    renderTile(neverAnswer);
+
+    await advance();
+
+    expect(photoTexts()).toEqual([]);
   });
 
   it('reads /api/health again 60 seconds after each answer', async () => {

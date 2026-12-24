@@ -932,30 +932,7 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 **Why:** one processing path for every way a photo arrives, and none of the work happens during a request (SRV-7).
 
-**Prompt (plan mode):**
-
-```text
-Implement the photo pipeline per the Photo pipeline section of
-docs/project-overview.md, SEC-5, SEC-6 and SRV-10:
-- a new migration: photos (id, sha256 unique, taken_at, width, height,
-  orientation, camera, lens, focal length, aperture, shutter, iso,
-  keywords as JSON, status, error, created_at), with room for a favorite
-  and for a removed photo, which step 5.4 sets
-- every camera field may be missing: a file with a date and no camera
-  settings is an ordinary photo
-- a job every 60 s that scans data/photos/inbox and takes files whose size
-  hasn't changed since the last scan; skips duplicates by SHA-256
-- exiftool-vendored (one shared instance, ended on shutdown) for EXIF,
-  IPTC and XMP fields; sharp to auto-rotate and write wall.webp (inside
-  1920x1080, no enlargement) and thumb.webp (400 px) with metadata
-  stripped and an input pixel limit
-- keep the original in photos/originals; a file that fails goes to
-  photos/failed with the reason logged
-- compose.yaml, which I copy to the host, mounts ./data/photos at
-  /data/photos, and the image gains perl, which ExifTool needs
-- tests with small fixture JPEGs generated in the test, including keywords
-  and a missing-EXIF case
-```
+**Built:** in four pull requests, with ADR-0011 recording why the server looks into the inbox by itself: the photos table (#66); a photo's metadata, read with ExifTool, and its two web versions, made with sharp (#67); addPhoto, which makes a photo of one file, or answers that it has it already or why the file can't be used (#69); and the inbox (#72). That one is a job that scans the inbox every minute, takes each JPG that has stopped changing, moves it into the failed folder before anything reads it, and deletes it from there once it's a photo. A file that can't be used stays there with its reason beside it, and the wall's status card says when the photos were last checked and how many files couldn't be used. compose.yaml mounts data/photos, and the image job's smoke test has the server take a photo. Four things differ from the plan. The table has no status and no error, because only a photo that can be shown gets a row. It has taken_local, the date and time on the camera's own clock, in place of an instant, taken_at. It has no orientation, because its width and height are those of the photo as it's seen, upright. And the image gains no perl package, because ExifTool runs on the Perl that the base image has.
 
 **Check:** the job can't overlap itself (SRV-10); no GPS data reaches the WebP files or the API (SEC-6); and a corrupt file fails cleanly without stopping the job.
 
@@ -976,11 +953,12 @@ docs/project-overview.md, SEC-5, SEC-6 and SRV-10:
 **Prompt:**
 
 ```text
-Add GET /api/photos (ready photos that aren't removed, each with the
-placard fields, keywords, orientation, whether it's a favorite and the
-themes it belongs to, which the server works out from the day it was
-taken and its keywords; paged) and serve /media/photos/:id/:variant.webp
-from data/photos/web with immutable caching, since IDs are never reused.
+Add GET /api/photos (the photos that aren't removed, each with the
+placard fields, keywords, its orientation, which comes from its width and
+height, whether it's a favorite and the themes it belongs to, which the
+server works out from the day it was taken and its keywords; paged) and
+serve /media/photos/:id/:variant.webp from data/photos/web with immutable
+caching, since IDs are never reused.
 The sync manager keeps the photo list in Dexie. In the service worker,
 cache /media with CacheFirst and an entry limit (WEB-12).
 ```
@@ -1027,9 +1005,11 @@ marks a favorite and a Remove button.
 
 ```text
 Add POST /api/photos/upload (multipart, bodyLimit 50 MB per file, JPEG
-only, checked by its first bytes, saved into the inbox under a
-server-generated name) and a drop zone with a status for each file. The
-scanner handles the rest.
+only, checked by its first bytes) and a drop zone with a status for each
+file. The server writes each upload into the inbox under a name of its
+own, which starts with a dot until the file is whole. The photo's own name
+goes on with it as text, never as a file name or a path (SEC-5), because
+another save of a photo is told by its name. The scanner handles the rest.
 ```
 
 **You:** tag v0.5.0.

@@ -12,7 +12,7 @@ C:\HomeHub sits on a local disk, never in OneDrive (DATA-9). It holds:
 | update.ps1 | A copy of the repo's deploy/update.ps1 |
 | .env | Written by hand, in step 4 below |
 | data\backups | Made by Docker at the first start. For now, the server writes a backup here only before a migration; the nightly backup comes in Phase 2. |
-| data\photos\inbox | Made by hand, in step 8 below. Photos saved from Lightroom land here, and nothing reads it until build-plan step 5.2, whose compose.yaml mounts data\photos. |
+| data\photos | Made by Docker at the first start, with four folders that the server makes in it: inbox, where photos saved from Lightroom land; originals, each photo's own file; web, each photo's two versions for the screens; and failed, the files that couldn't be used, each with its reason beside it. |
 | update.log | Written by update.ps1 |
 
 The database isn't in this folder. It lives in the Docker volume homehub_database, on the disk of Docker Desktop's Linux VM, because SQLite's locks and write-ahead log can't be trusted in a folder shared from Windows. Resetting Docker Desktop deletes that volume, so data\backups is what survives. Until the nightly backup exists (Phase 2), that's a copy from before the last migration.
@@ -58,11 +58,14 @@ compose.yaml and update.ps1 reach the host only when you copy them, so what the 
    The exit code is 0, the log has one line, such as `2026-11-25T17:20:10Z new container, version 7a89aa25272ef1bc0201c37e297b0f45ab22b435`, and /api/health reports the same version: the commit that main's image was built from.
 6. Register the task, below.
 7. Publish HomeHub on the tailnet: see Publishing on the tailnet.
-8. Make the photo inbox, where photos saved from Lightroom land (see Save photos from Lightroom in the root README.md):
+8. Check the photo inbox, where photos saved from Lightroom land (see Save photos from Lightroom in the root README.md). The server made it as it started, and looks into it every minute:
 
    ```powershell
-   New-Item -ItemType Directory -Force C:\HomeHub\data\photos\inbox
+   Get-ChildItem C:\HomeHub\data\photos
+   curl.exe http://127.0.0.1:8080/api/health
    ```
+
+   The first lists four folders: failed, inbox, originals and web. The second has a photoScan, with finishedAt, the time of the last look in UTC, less than two minutes ago, and failedFiles, which is 0.
 
 ## Another Windows user on the host
 
@@ -103,7 +106,7 @@ Unregister-ScheduledTask -TaskName 'HomeHub update' -Confirm:$false
 
 ## What a run does
 
-update.ps1 moves into its own folder, because Task Scheduler starts it in System32 and Compose reads compose.yaml and .env from the folder it runs in. Then it runs `docker compose pull`, `docker compose up --detach --wait` and `docker image prune --force`. Compose replaces the container only when the image or .env changed, so a changed .env takes effect on the next run by itself. The prune removes every image on this machine that has no tag and that no container uses, HomeHub's or not.
+update.ps1 moves into its own folder, because Task Scheduler starts it in System32 and Compose reads compose.yaml and .env from the folder it runs in. Then it runs `docker compose pull`, `docker compose up --detach --wait` and `docker image prune --force`. Compose replaces the container only when the image, compose.yaml or .env changed, so a changed .env takes effect on the next run by itself. The prune removes every image on this machine that has no tag and that no container uses, HomeHub's or not.
 
 The script stops at the first docker command that fails, and exits with code 1. After a failed pull the container keeps running. After a failed start nothing is pruned, so the previous image is still on disk. It never runs `docker compose down` or `rm`, `--volumes`, a volume command or `docker system prune`, so it can't touch the database or the backups.
 
@@ -129,6 +132,21 @@ update.log gets a line only for a new container, with its version, or for a fail
 
   End a run that started more than 15 minutes ago, and everything under it, with `taskkill /T /F /PID <id>`, using its ProcessId. A younger run may only be slow, so leave it alone.
 - **The script doesn't start at all.** A PowerShell older than 7.4 refuses it over its #Requires line, and a broken copy stops at the parser. Either way PowerShell prints the error and exits with 1 before the script writes anything, so update.log gets no line, and the task's last result is still 0. So when a merge doesn't arrive, the log has no new line and no run hangs (above), the script isn't starting: run step 5's command by hand to see why.
+
+## When a photo doesn't show up
+
+Give it two minutes, then look in this order:
+
+1. **The wall's status card.** "Photos checked" and a time a minute or two ago means that the server looks into the inbox. An older time, or "Photos not checked yet", means that it can't, and the log's `job failed` lines say why (step 4).
+2. **data\photos\failed.** A file that can't be used is there, with the reason in a text file beside it, such as `IMG_0042.CR3 - why.txt`. The status card counts such files, so delete each one with its reason once you've read it. After "HomeHub couldn't process it", or with no reason at all, as when the server stopped halfway through, move the file back into the inbox, and the server tries it again.
+3. **data\photos\inbox.** Once a JPG has stopped changing, it waits there for a minute or two. Anything else, such as a download that never finished, goes to failed once it has stood still for an hour. A JPG that stays longer is held open by another program, and the log has a `photo left in the inbox` line for it every minute.
+4. **The log.** It names each file. A deploy starts an empty log, so for an older photo look in the folders.
+
+   ```powershell
+   docker logs homehub-homehub-1 | Select-String 'photo'
+   ```
+
+   The lines are `photo added`, `photo already added` for a file that the server has already, even if its photo has been removed, `photo refused` and `photo failed`, each of these two with the reason, `photo left in the inbox`, and `job failed` when the server couldn't look at all.
 
 ## Rolling back
 
