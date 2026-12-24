@@ -78,10 +78,10 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
 /**
  * Builds the app on a migrated in-memory database, with a clock that reads
  * TEST_INSTANT, at home in TEST_HOME_TIME_ZONE, with no birthdays, allowing
- * ALLOWED_USERS, reporting TEST_VERSION and with a notifier of its own, with
- * whatever dependencies the test overrides. The notifier, the test's or its
- * own, closes when the test finishes, so that no test leaves a stream held or
- * a heartbeat running.
+ * ALLOWED_USERS, reporting TEST_VERSION and no photo scan yet, and with a
+ * notifier of its own, with whatever dependencies the test overrides. The
+ * notifier, the test's or its own, closes when the test finishes, so that no
+ * test leaves a stream held or a heartbeat running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -98,6 +98,7 @@ export async function createTestApp(
     birthdays: [],
     allowedUsers: ALLOWED_USERS,
     version: TEST_VERSION,
+    photoScan: () => undefined,
     ...overrides,
     notifier,
   });

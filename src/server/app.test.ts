@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { HEALTH_PATH, healthResponseSchema } from '../shared/health.ts';
+import {
+  HEALTH_PATH,
+  healthResponseSchema,
+  type PhotoScan,
+} from '../shared/health.ts';
 import { createApp } from './app.ts';
 import { createChangeNotifier } from './features/events/notifier.ts';
 import {
@@ -28,6 +32,7 @@ describe('GET /api/health', () => {
       birthdays: [],
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      photoScan: () => undefined,
       notifier: createChangeNotifier(),
     });
 
@@ -51,6 +56,7 @@ describe('GET /api/health', () => {
       birthdays: [],
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      photoScan: () => undefined,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -67,6 +73,51 @@ describe('GET /api/health', () => {
     });
   });
 
+  it('reports the last photo scan as it is at each request, and stays ok with photos that failed', async () => {
+    let photoScan: PhotoScan | undefined;
+    const app = await createTestApp({ photoScan: () => photoScan });
+
+    const beforeTheFirst = await app.request('/api/health');
+    photoScan = { finishedAt: '2026-12-24T15:02:07.250Z', failedFiles: 0 };
+    const afterOne = await app.request('/api/health');
+    photoScan = { finishedAt: '2026-12-24T15:03:07.880Z', failedFiles: 3 };
+    const afterTwo = await app.request('/api/health');
+
+    const ok = { status: 'ok', database: 'ok', version: TEST_VERSION };
+    expect(await beforeTheFirst.json()).toEqual(ok);
+    expect(await afterOne.json()).toEqual({
+      ...ok,
+      photoScan: { finishedAt: '2026-12-24T15:02:07.250Z', failedFiles: 0 },
+    });
+    expect(await afterTwo.json()).toEqual({
+      ...ok,
+      photoScan: { finishedAt: '2026-12-24T15:03:07.880Z', failedFiles: 3 },
+    });
+    expect([beforeTheFirst.status, afterOne.status, afterTwo.status]).toEqual([
+      200, 200, 200,
+    ]);
+  });
+
+  it('reports the last photo scan in its 503 too', async () => {
+    const db = await openMigratedDatabase();
+    const photoScan = {
+      finishedAt: '2026-12-24T15:02:07.250Z',
+      failedFiles: 0,
+    };
+    const app = await createTestApp({ db, photoScan: () => photoScan });
+    db.close();
+
+    const response = await app.request('/api/health');
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      status: 'error',
+      database: 'error',
+      version: TEST_VERSION,
+      photoScan,
+    });
+  });
+
   it('logs a failed database check once', async () => {
     const db = await openMigratedDatabase();
     const { log, lines } = captureLogs();
@@ -78,6 +129,7 @@ describe('GET /api/health', () => {
       birthdays: [],
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
+      photoScan: () => undefined,
       notifier: createChangeNotifier(),
     });
     db.close();

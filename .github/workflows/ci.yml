@@ -133,12 +133,16 @@ jobs:
       # one with a runtime package in devDependencies passes check and e2e,
       # then exits as it starts. The server must first refuse a backups folder
       # that it can't write to, such as one that Docker makes for root, then
-      # start with a writable one, and last stop cleanly while it holds an
-      # event stream, which nothing else runs main.ts's shutdown against.
+      # start with a writable one, take a photo from its inbox, which nothing
+      # else does with the image's own Perl and libvips, and last stop cleanly
+      # while it holds an event stream, which nothing else runs main.ts's
+      # shutdown against.
       - name: Smoke test
         id: smoke
         run: |
           echo 'ALLOWED_USERS=ci@example.com=ci' > .env
+          # Before anything starts, because Docker would make them for root.
+          install -d -m 0777 data/photos data/photos/inbox
           # The server has to refuse a backups folder that it can't write to.
           install -d -m 0555 data/backups
           if docker compose up --detach --wait --wait-timeout 30 --pull never; then
@@ -150,6 +154,25 @@ jobs:
           docker compose logs | grep --count "EACCES: permission denied, access '/data/backups'"
           docker compose down
           chmod 0777 data/backups
+          # A photo for the server to find, made up here by the image's own
+          # sharp, with a date, a camera and one keyword for ExifTool to read.
+          docker compose run --rm --pull never homehub node --eval '
+            const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/">
+              <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
+                  <dc:subject><rdf:Bag><rdf:li>fall</rdf:li></rdf:Bag></dc:subject>
+                </rdf:Description>
+              </rdf:RDF>
+            </x:xmpmeta>`;
+            const color = { r: 200, g: 100, b: 100 };
+            require("sharp")({ create: { width: 3000, height: 2000, channels: 3, background: color } })
+              .withExif({
+                IFD0: { Model: "Smoke test" },
+                IFD2: { DateTimeOriginal: "2026:11:22 16:17:14" },
+              })
+              .withXmp(xmp)
+              .toFile("/data/photos/inbox/smoke.jpg");
+          '
           docker compose up --detach --wait --wait-timeout 60 --pull never
           test "$(docker compose exec -T homehub id -un)" = node
           curl --fail --silent --show-error http://127.0.0.1:8080/api/health |
@@ -164,6 +187,13 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8080/ | grep --quiet '<div id="root">'
           # The real server reads the Host from the header, unlike app.request() (SEC-3).
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header 'Host: attacker.example' http://127.0.0.1:8080/api/health)" = 421
+          # The second scan takes the photo, a minute after the first. This
+          # takes sharp, ExifTool on the image's Perl, and a folder that the
+          # server can write to. --count, for the reason above.
+          timeout 90 bash -c 'until docker compose logs | grep --count "\"takenLocal\":\"2026-11-22T16:17:14\",\"camera\":\"Smoke test\",\"keywords\":1,.*\"msg\":\"photo added\"" > /dev/null; do sleep 1; done'
+          test -s data/photos/web/*/wall.webp
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/health |
+            jq --exit-status '.photoScan.failedFiles == 0'
           # A deploy stops the server while every device holds an event
           # stream, and Tailscale Serve keeps sending the devices' requests
           # down the connections it has. So curl holds a stream and, once it
