@@ -2,6 +2,7 @@ import type { ApiClient } from './api-client.ts';
 import type { Log } from './app-data.ts';
 import type { GroceryDb } from './grocery-db.ts';
 import type { Now } from './now.ts';
+import { createRefresher, type Refresher } from './refresher.ts';
 import {
   settle,
   SYNC_REQUEST_TIMEOUT_MS,
@@ -41,12 +42,6 @@ export interface ThemeRefresherDependencies {
   readonly logError: Log;
 }
 
-/** What keeps the device's copy of the server's answer up to date. */
-export interface ThemeRefresher {
-  /** Listens to the page and asks at once. */
-  readonly start: () => void;
-}
-
 /**
  * Creates the request for GET /api/themes/current over the client from
  * main.tsx. It settles as the sync's requests do, so a request that fails is
@@ -75,28 +70,7 @@ export function createThemeRefresher({
   page,
   now,
   logError,
-}: ThemeRefresherDependencies): ThemeRefresher {
-  let wait: ReturnType<typeof setTimeout> | undefined;
-  let isAsking = false;
-
-  // Every request starts here, so a hidden page and a request that's still out
-  // hold the others back. A wait that ends on a hidden page isn't started
-  // again, because the page asks as soon as it shows.
-  function ask(): void {
-    if (page.document.visibilityState !== 'visible' || isAsking) return;
-    clearTimeout(wait);
-    // Voided because nothing awaits it: run() never rejects, since refresh()
-    // catches what a request or a write throws.
-    void run();
-  }
-
-  async function run(): Promise<void> {
-    isAsking = true;
-    const waitMs = await refresh();
-    isAsking = false;
-    wait = setTimeout(ask, waitMs);
-  }
-
+}: ThemeRefresherDependencies): Refresher {
   /** Asks once, keeps an answer it can read, and says how long to wait before the next request. */
   async function refresh(): Promise<number> {
     try {
@@ -118,12 +92,7 @@ export function createThemeRefresher({
     }
   }
 
-  return {
-    start: () => {
-      page.document.addEventListener('visibilitychange', ask);
-      ask();
-    },
-  };
+  return createRefresher({ refresh, page });
 }
 
 /** The time from nowMs to the answer's next change, held between the two waits. */

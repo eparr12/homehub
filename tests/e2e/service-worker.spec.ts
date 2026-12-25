@@ -27,6 +27,12 @@ const THEME_URL = `${ANY_TEST_SERVER_ORIGIN}${THEME_PATH}`;
 const THEME_UNREACHABLE = new RegExp(
   `^console error at ${THEME_URL}: Failed to load resource: `,
 );
+// And the photo list's, which each page makes as it loads too.
+const PHOTOS_PATH = '/api/photos';
+const PHOTOS_URL = `${ANY_TEST_SERVER_ORIGIN}${PHOTOS_PATH}`;
+const PHOTOS_UNREACHABLE = new RegExp(
+  `^console error at ${PHOTOS_URL}: Failed to load resource: `,
+);
 const EVENTS_PATH = '/api/events';
 const PULL_PATH = '/api/grocery/sync/pull';
 // The first sync's pull, and the one that the event stream's opening asks for.
@@ -49,6 +55,10 @@ test.beforeEach(async ({ page }) => {
     'requestfinished',
     (request) => pathOf(request.url()) === THEME_PATH,
   );
+  const photosAnswered = page.waitForEvent(
+    'requestfinished',
+    (request) => pathOf(request.url()) === PHOTOS_PATH,
+  );
   let finishedPulls = 0;
   page.on('requestfinished', (request) => {
     if (pathOf(request.url()) === PULL_PATH) finishedPulls += 1;
@@ -68,8 +78,10 @@ test.beforeEach(async ({ page }) => {
   // WebKit the worker can be ready before the first sync is done, so the
   // page settles first: the first sync's pull opens the event stream, whose
   // opening asks for a second pull. A navigation ends an open stream quietly,
-  // and a cut network leaves it open. The theme's answer has to be in as well.
+  // and a cut network leaves it open. The theme's answer and the photo list
+  // have to be in as well.
   await themeAnswered;
+  await photosAnswered;
   await streamAnswered;
   await expect
     .poll(() => finishedPulls)
@@ -110,6 +122,7 @@ test('loads the app offline after one visit', async ({
   expectProblem(HEALTH_UNREACHABLE);
   expectProblem(SYNC_UNREACHABLE);
   expectProblem(THEME_UNREACHABLE);
+  expectProblem(PHOTOS_UNREACHABLE);
   await context.setOffline(true);
   // In a page of its own, opened offline, so that the server has answered none
   // of its requests.
@@ -126,9 +139,9 @@ test('loads the app offline after one visit', async ({
     notFromWorker.push(response.url());
   });
 
-  // The new page's sync and its theme's request fail at once. Going to /wall
-  // while either still waits would cancel it, which WebKit logs as the
-  // beforeEach says.
+  // The new page's sync, its theme's request and its photo list's fail at once.
+  // Going to /wall while one still waits would cancel it, which WebKit logs as
+  // the beforeEach says.
   const syncFailed = offlinePage.waitForEvent('requestfailed', (request) =>
     SYNC_REQUEST.test(request.url()),
   );
@@ -136,11 +149,16 @@ test('loads the app offline after one visit', async ({
     'requestfailed',
     (request) => pathOf(request.url()) === THEME_PATH,
   );
+  const photosFailed = offlinePage.waitForEvent(
+    'requestfailed',
+    (request) => pathOf(request.url()) === PHOTOS_PATH,
+  );
 
   await offlinePage.goto('/');
   await expect(views(offlinePage)).toBeVisible();
   await syncFailed;
   await themeFailed;
+  await photosFailed;
   await offlinePage.goto('/wall');
 
   await expect(
