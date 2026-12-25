@@ -52,6 +52,7 @@ test('keeps the photos that are on the wall and those that are next, each asked 
   await expect.poll(() => readSlide(page)).toEqual(first);
   // The worker puts an image into the cache once it has answered with it.
   await expect.poll(() => findCached(page, wallVersions)).toEqual(both);
+  const online = await fetchImages(page, both);
   await context.setOffline(true);
   // The app has to know before the next turn, which looks for the last two.
   await expect(page.getByText('Offline', { exact: true })).toBeVisible();
@@ -61,10 +62,12 @@ test('keeps the photos that are on the wall and those that are next, each asked 
   await expect.poll(() => readSlide(page)).toEqual(first);
 
   expect({
+    online,
     offline: await fetchImages(page, both),
     askedByWorker: askedByWorker.toSorted(),
     kept: await findCached(page, wallVersions),
   }).toEqual({
+    online: both.map(() => IMAGE),
     offline: both.map(() => IMAGE),
     askedByWorker: both,
     kept: both,
