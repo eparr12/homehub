@@ -75,6 +75,11 @@ const ADDED: AddPhotoResult = {
   photo: PHOTO,
   replaced: ['photo-1'],
 };
+const RETURNED: AddPhotoResult = {
+  status: 'returned',
+  photoId: 'photo-1',
+  replaced: ['photo-3'],
+};
 const DUPLICATE: AddPhotoResult = { status: 'duplicate', photoId: 'photo-1' };
 const REFUSED: AddPhotoResult = { status: 'refused', reason: REFUSAL };
 
@@ -100,7 +105,10 @@ function createClock(start: string) {
 }
 
 /** Makes the next call of one of Node's file functions fail with this code. */
-function failOnce(call: typeof rename | typeof stat, code: string): void {
+function failOnce(
+  call: typeof rename | typeof rm | typeof stat,
+  code: string,
+): void {
   const error = Object.assign(new Error(`${code}, by the test`), { code });
   vi.mocked(call).mockRejectedValueOnce(error);
   onTestFinished(() => {
@@ -122,6 +130,7 @@ function createInboxOver(folders: PhotoFolders, addPhoto = answer(ADDED)) {
   return createPhotoInbox({
     folders,
     addPhoto,
+    onChanged: () => undefined,
     clock: () => SCANNED_AT,
     log: captureLogs().log,
   });
@@ -138,11 +147,15 @@ async function setUp({
   const folders = photoFolders(join(makeTempDir(), 'photos'));
   await makeFolders(folders);
   const addPhotoSpy = vi.fn(addPhoto);
+  const told: number[] = [];
   // From debug up, so that a line at any level shows.
   const { log, lines } = captureLogs('debug');
   const inbox = createPhotoInbox({
     folders,
     addPhoto: addPhotoSpy,
+    onChanged: () => {
+      told.push(addPhotoSpy.mock.calls.length);
+    },
     clock,
     log,
   });
@@ -150,6 +163,8 @@ async function setUp({
     folders,
     inbox,
     lines,
+    /** How many files addPhoto had been given each time onChanged was told. */
+    told,
     /** Saves a file into the inbox, as if at that time. */
     save: async (name: string, { text = 'a photo', at = SAVED_AT } = {}) => {
       const path = join(folders.inbox, name);
@@ -367,10 +382,11 @@ describe('taking a file', () => {
     ]);
   });
 
-  it('deletes a file whose photo the server has already', async () => {
-    const { folders, save, scan } = await setUp({
-      addPhoto: answer(DUPLICATE),
-    });
+  it.each([
+    { what: 'whose photo the server has already', result: DUPLICATE },
+    { what: 'that put its photo back', result: RETURNED },
+  ])('deletes a file $what', async ({ result }) => {
+    const { folders, save, scan } = await setUp({ addPhoto: answer(result) });
     await save('IMG_0042.jpg');
 
     await scan(2);
@@ -578,6 +594,62 @@ describe('a whole scan', () => {
   });
 });
 
+describe('telling onChanged', () => {
+  // The third scan finds nothing new.
+  it.each([
+    { what: 'two new photos', first: ADDED, second: ADDED },
+    { what: 'two put back', first: RETURNED, second: RETURNED },
+    { what: 'a new one, then one it has', first: ADDED, second: DUPLICATE },
+    { what: 'a refused one, then a new one', first: REFUSED, second: ADDED },
+  ])(
+    'tells once, after the last of two files: $what',
+    async ({ first, second }) => {
+      const { save, scan, told } = await setUp({
+        addPhoto: ({ name }) =>
+          Promise.resolve(name === 'IMG_0042.jpg' ? first : second),
+      });
+      await save('IMG_0042.jpg');
+      await save('IMG_0043.jpg', { at: A_MINUTE_LATER });
+
+      await scan(3);
+
+      expect(told).toEqual([2]);
+    },
+  );
+
+  it.each([
+    { what: 'a photo that it has already', addPhoto: answer(DUPLICATE) },
+    { what: 'a refused file', addPhoto: answer(REFUSED) },
+    {
+      what: 'a file that addPhoto fails on',
+      addPhoto: () => Promise.reject(new Error('the disk is full')),
+    },
+  ])('tells nobody of $what', async ({ addPhoto }) => {
+    const { save, scan, told, given } = await setUp({ addPhoto });
+    await save('IMG_0042.jpg');
+
+    await scan(3);
+
+    expect({ given: given(), told }).toEqual({
+      given: ['IMG_0042.jpg'],
+      told: [],
+    });
+  });
+
+  // The photo is in the rotation by then, whatever becomes of its file.
+  it("tells of a new photo also when the scan fails, because its file can't be deleted", async () => {
+    const { save, scan, told } = await setUp();
+    await save('IMG_0042.jpg');
+    await scan();
+    failOnce(rm, 'EBUSY');
+
+    const scanning = scan();
+
+    await expect(scanning).rejects.toMatchObject({ code: 'EBUSY' });
+    expect(told).toEqual([1]);
+  });
+});
+
 describe('lastScan', () => {
   // Temporal's own spelling drops the last digit of each of these times.
   it('answers nothing before the first scan, and then when each one ended, with three fraction digits', async () => {
@@ -655,6 +727,17 @@ describe('the log', () => {
         file: 'IMG_0042 (1).JPG',
         photoId: 'photo-1',
         msg: 'photo already added',
+      },
+    },
+    {
+      what: 'a photo that comes back',
+      addPhoto: answer(RETURNED),
+      line: {
+        level: 'info',
+        file: 'IMG_0042 (1).JPG',
+        photoId: 'photo-1',
+        replaced: ['photo-3'],
+        msg: 'photo put back',
       },
     },
     {

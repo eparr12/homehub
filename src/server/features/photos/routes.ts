@@ -5,7 +5,7 @@ import { etag } from 'hono/etag';
 import { validator } from 'hono/validator';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/grocery/fields.ts';
-import { PHOTO_VERSIONS } from '../../../shared/photos.ts';
+import { PHOTO_VERSIONS, photoChangeSchema } from '../../../shared/photos.ts';
 import { problem } from '../../middleware/errors.ts';
 import type { IdentifiedEnv } from '../../middleware/identity.ts';
 import type { PhotosService } from './service.ts';
@@ -14,9 +14,11 @@ const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 
-// One fixed sentence, which echoes nothing from the request.
+// One fixed sentence each, which echoes nothing from the request.
 const NOT_AN_ID =
   "The request's query gives an after that isn't one photo's ID.";
+const NOT_A_CHANGE =
+  "The request's body isn't JSON with isFavorite, isRemoved or both, each true or false.";
 
 // The browser asks each time, and gets a 304 while the page is the one it has.
 const CHECK_EACH_TIME = 'private, no-cache';
@@ -25,6 +27,7 @@ const CHECK_EACH_TIME = 'private, no-cache';
 const CACHE_FOREVER = 'private, max-age=31536000, immutable';
 
 const listQuerySchema = z.object({ after: idSchema.optional() });
+const photoParamsSchema = z.object({ id: idSchema });
 
 // All that a request can name on the disk (SEC-5).
 const imageParamsSchema = z.object({
@@ -33,29 +36,56 @@ const imageParamsSchema = z.object({
 });
 
 /**
- * The photo list's route, for app.ts to mount at /api/photos below identity,
- * so that every request has a user (SEC-3). A device asks for the whole list
- * each time, page after page, so nothing here tells it what has changed.
+ * The photo list's route and the one that changes a photo, for app.ts to mount
+ * at /api/photos below identity and the body limit, so that every request has a
+ * user (SEC-3) and a capped body (SEC-5). A device asks for the whole list each
+ * time, page after page: an event tells it that something has changed, and
+ * nothing tells it what.
  */
 export function createPhotosRoutes(service: PhotosService) {
-  return new Hono<IdentifiedEnv>().get(
-    '/',
-    // On this route alone, because it reads a whole body before it answers,
-    // and an event stream has no end.
-    etag(),
-    validator('query', (query, c) => {
-      const request = listQuerySchema.safeParse(query);
-      if (request.success) return request.data;
-      return problem(c, HTTP_BAD_REQUEST, NOT_AN_ID);
-    }),
-    (c) => {
-      const { photos, next } = service.list(c.req.valid('query').after);
-      c.set('log', c.get('log').child({ photos: photos.length }));
-      return c.json({ photos, next }, HTTP_OK, {
-        'Cache-Control': CHECK_EACH_TIME,
-      });
-    },
-  );
+  return new Hono<IdentifiedEnv>()
+    .get(
+      '/',
+      // On this route alone, because it reads a whole body before it answers,
+      // and an event stream has no end.
+      etag(),
+      validator('query', (query, c) => {
+        const request = listQuerySchema.safeParse(query);
+        if (request.success) return request.data;
+        return problem(c, HTTP_BAD_REQUEST, NOT_AN_ID);
+      }),
+      (c) => {
+        const { photos, next } = service.list(c.req.valid('query').after);
+        c.set('log', c.get('log').child({ photos: photos.length }));
+        return c.json({ photos, next }, HTTP_OK, {
+          'Cache-Control': CHECK_EACH_TIME,
+        });
+      },
+    )
+    .patch(
+      '/:id',
+      validator('param', (params, c) => {
+        const photo = photoParamsSchema.safeParse(params);
+        if (photo.success) return photo.data;
+        return problem(c, HTTP_NOT_FOUND);
+      }),
+      // As for the push, the validator hands over an empty object for a body
+      // whose Content-Type isn't JSON, which the schema refuses (SEC-4), and
+      // throws a 400 for JSON that doesn't parse, which app.onError answers.
+      validator('json', (body, c) => {
+        const change = photoChangeSchema.safeParse(body);
+        if (change.success) return change.data;
+        return problem(c, HTTP_BAD_REQUEST, NOT_A_CHANGE);
+      }),
+      (c) => {
+        const { id } = c.req.valid('param');
+        const flags = service.change(id, c.req.valid('json'));
+        if (flags === undefined) return problem(c, HTTP_NOT_FOUND);
+        // How the photo stands now, beside its ID in the line's path (OBS-7).
+        c.set('log', c.get('log').child(flags));
+        return c.json(flags, HTTP_OK);
+      },
+    );
 }
 
 /**

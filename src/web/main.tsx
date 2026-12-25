@@ -53,6 +53,10 @@ const appData = startAppData({
     isOffline: connectivity.isOffline,
     createImage: () => new Image(),
   }),
+  // The refresher below, which needs this data layer's database.
+  onPhotosChanged: () => {
+    photoRefresher.askNow();
+  },
 });
 // Beside the data layer, not inside it: the theme waits on no sync, and
 // app-data.test.ts holds the whole list of requests that a start makes.
@@ -64,13 +68,14 @@ createThemeRefresher({
   logError: console.error,
 }).start();
 // Beside the data layer too: a photo that fails holds up no grocery list.
-createPhotoRefresher({
+const photoRefresher = createPhotoRefresher({
   request: createPhotosRequest(apiClient),
   db: appData.db,
   thumbnails: createPhotoThumbnails({ caches: window.caches, fetch }),
   page: window,
   logError: console.error,
-}).start();
+});
+photoRefresher.start();
 
 createRoot(rootElement).render(
   <StrictMode>

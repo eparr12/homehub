@@ -115,6 +115,7 @@ const inbox = createPhotoInbox({
     clock,
     newId: v7,
   }),
+  onChanged: notifier.notifyPhotosChanged,
   clock,
   log,
 });

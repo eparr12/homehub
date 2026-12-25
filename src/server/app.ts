@@ -85,8 +85,9 @@ export interface AppDependencies {
    */
   readonly weather: Pick<WeatherService, 'current'>;
   /**
-   * Holds the event streams and tells them when a push has changed the list.
-   * main.ts makes it, so that its shutdown can end every stream.
+   * Holds the event streams and tells them when a push has changed the list, or
+   * a device a photo. main.ts makes it, so that its shutdown can end every
+   * stream, and so that the photo inbox can tell them of new photos.
    */
   readonly notifier: ChangeNotifier;
 }
@@ -129,6 +130,7 @@ export function createApp({
   const photosService = createPhotosService({
     repo: createPhotosRepo(db),
     findPhotoThemes: themesService.findPhotoThemes,
+    onChanged: notifier.notifyPhotosChanged,
   });
   const identify = identity({ allowedUsers, devUser });
   // A status report, not Problem Details, for a failed check too: Docker's

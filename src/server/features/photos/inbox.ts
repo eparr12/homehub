@@ -42,6 +42,8 @@ export interface PhotoInboxDependencies {
   /** Folders on one file system, because a file moves between them. */
   readonly folders: PhotoFolders;
   readonly addPhoto: AddPhoto;
+  /** Told once at the end of a scan that put photos into the rotation. */
+  readonly onChanged: () => void;
   readonly clock: () => Temporal.Instant;
   readonly log: Logger;
 }
@@ -75,7 +77,7 @@ interface SeenFile {
 export function createPhotoInbox(
   dependencies: PhotoInboxDependencies,
 ): PhotoInbox {
-  const { folders, clock } = dependencies;
+  const { folders, onChanged, clock } = dependencies;
   let seen: ReadonlyMap<string, SeenFile> = new Map();
   let lastScan: PhotoScan | undefined;
   return {
@@ -84,9 +86,16 @@ export function createPhotoInbox(
       // scan fails and says so in the log, and the grocery list works.
       await makeFolders(folders);
       seen = await lookIntoInbox(seen, dependencies);
-      for (const { name } of listReady(seen)) {
-        if (signal.aborted) return;
-        await takeFile(name, dependencies);
+      const counter = countPhotos(dependencies.addPhoto);
+      try {
+        for (const { name } of listReady(seen)) {
+          if (signal.aborted) return;
+          await takeFile(name, { ...dependencies, addPhoto: counter.addPhoto });
+        }
+      } finally {
+        // Once, because a device asks for the whole list each time. Also when
+        // the scan fails, because its photos are in the rotation by then.
+        if (counter.count() > 0) onChanged();
       }
       lastScan = {
         finishedAt: toWireInstant(clock()),
@@ -94,6 +103,22 @@ export function createPhotoInbox(
       };
     },
     lastScan: () => lastScan,
+  };
+}
+
+/** addPhoto, and how many photos it has put into the rotation. */
+function countPhotos(addPhoto: AddPhoto): {
+  readonly addPhoto: AddPhoto;
+  readonly count: () => number;
+} {
+  let count = 0;
+  return {
+    addPhoto: async (file) => {
+      const result = await addPhoto(file);
+      if (result.status === 'added' || result.status === 'returned') count += 1;
+      return result;
+    },
+    count: () => count,
   };
 }
 
@@ -213,6 +238,11 @@ function logResult(
   }
   if (result.status === 'duplicate') {
     log.info({ file, photoId: result.photoId }, 'photo already added');
+    return;
+  }
+  if (result.status === 'returned') {
+    const { photoId, replaced } = result;
+    log.info({ file, photoId, replaced }, 'photo put back');
     return;
   }
   const { photo, replaced } = result;

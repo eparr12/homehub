@@ -16,9 +16,9 @@ import {
 import type { SyncPage } from './sync-manager.ts';
 
 /**
- * The wait after a whole list, soon enough for a photo that takes two minutes
- * to be added, and after an answer that asking again soon wouldn't change: a
- * 4xx, or one this version can't read.
+ * The wait after a whole list, for a change that no event told this device of,
+ * and after an answer that asking again soon wouldn't change: a 4xx, or one
+ * this version can't read.
  */
 const PHOTOS_REFRESH_MS = 300_000;
 
@@ -58,11 +58,12 @@ export function createPhotosRequest(client: ApiClient): PhotosRequest {
 
 /**
  * Creates the refresher, which asks for the whole list as it starts, as the
- * page becomes visible and every PHOTOS_REFRESH_MS, and has the thumbnails
- * looked at after each. It runs beside the sync and never inside it, so that a
- * photo that fails holds up no grocery list. After anything but a whole list
- * the old one stays as it is, and it tells nobody of a refusal, because the
- * sync already says why (use-sync-status.ts).
+ * page becomes visible, every PHOTOS_REFRESH_MS and on askNow(), which
+ * main.tsx calls when photos have changed, and has the thumbnails looked at
+ * after each. It runs beside the sync and never inside it, so that a photo that
+ * fails holds up no grocery list. After anything but a whole list the old one
+ * stays as it is, and it tells nobody of a refusal, because the sync already
+ * says why (use-sync-status.ts).
  */
 export function createPhotoRefresher({
   request,

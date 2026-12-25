@@ -145,28 +145,61 @@ describe('insertPhoto', () => {
   });
 });
 
-describe('findIdBySha256', () => {
-  it('finds the photo that was made from the file, of two', async () => {
+describe('findBySha256', () => {
+  // toStrictEqual, so that a value more fails, even one that's undefined.
+  it.each([
+    {
+      what: 'a favorite with a date',
+      photo: FULL_PHOTO,
+      found: {
+        id: 'photo-1',
+        fileName: 'IMG_0042.JPG',
+        takenLocal: '2026-11-22T16:17:14',
+        isFavorite: true,
+        isRemoved: false,
+      },
+    },
+    {
+      what: 'a photo with no heart and no date',
+      photo: BARE_PHOTO,
+      found: {
+        id: 'photo-2',
+        fileName: 'DSC_0007.jpg',
+        takenLocal: null,
+        isFavorite: false,
+        isRemoved: false,
+      },
+    },
+  ])(
+    'finds $what by the file that it was made from, of two photos',
+    async ({ photo, found }) => {
+      const { repo } = await openRepo();
+      repo.insertPhoto(FULL_PHOTO);
+      repo.insertPhoto(BARE_PHOTO);
+
+      expect(repo.findBySha256(photo.sha256)).toStrictEqual(found);
+    },
+  );
+
+  it('finds a photo that is out of the rotation, and says so', async () => {
     const { repo } = await openRepo();
     repo.insertPhoto(FULL_PHOTO);
-    repo.insertPhoto(BARE_PHOTO);
+    repo.changePhoto('photo-1', { isRemoved: true });
 
-    expect(repo.findIdBySha256(BARE_PHOTO.sha256)).toBe('photo-2');
+    expect(repo.findBySha256(FULL_PHOTO.sha256)).toStrictEqual({
+      id: 'photo-1',
+      fileName: 'IMG_0042.JPG',
+      takenLocal: '2026-11-22T16:17:14',
+      isFavorite: true,
+      isRemoved: true,
+    });
   });
 
   it('finds nothing for a file that no photo was made from', async () => {
     const { repo } = await openRepo();
     repo.insertPhoto(FULL_PHOTO);
 
-    expect(repo.findIdBySha256(BARE_PHOTO.sha256)).toBeUndefined();
-  });
-
-  it('finds a photo that has been removed', async () => {
-    const { repo } = await openRepo();
-    repo.insertPhoto(FULL_PHOTO);
-    repo.removePhoto('photo-1');
-
-    expect(repo.findIdBySha256(FULL_PHOTO.sha256)).toBe('photo-1');
+    expect(repo.findBySha256(BARE_PHOTO.sha256)).toBeUndefined();
   });
 });
 
@@ -194,7 +227,7 @@ describe('listShownTakenAt', () => {
     const { repo } = await openRepo();
     repo.insertPhoto(FULL_PHOTO);
     repo.insertPhoto({ ...BARE_PHOTO, takenLocal: TAKEN_LOCAL });
-    repo.removePhoto('photo-1');
+    repo.changePhoto('photo-1', { isRemoved: true });
 
     expect(repo.listShownTakenAt(TAKEN_LOCAL)).toEqual([
       { id: 'photo-2', fileName: 'DSC_0007.jpg', isFavorite: false },
@@ -286,7 +319,7 @@ describe('listShownAfter', () => {
   it('leaves out a photo that has been removed, and still lists as many as asked for', async () => {
     const { repo } = await openRepo();
     insertFour(repo);
-    repo.removePhoto('photo-2');
+    repo.changePhoto('photo-2', { isRemoved: true });
 
     const photos = repo.listShownAfter('photo-1', 2);
 
@@ -328,14 +361,70 @@ describe("listShownAfter's query", () => {
   });
 });
 
-describe('removePhoto', () => {
-  it("changes that photo's flag and nothing else, of two", async () => {
+describe('changePhoto', () => {
+  // The other photo is neither a favorite nor out, so that a change that
+  // reached it as well would show.
+  it.each([
+    {
+      what: "takes a photo's heart away",
+      before: { is_favorite: 1, is_removed: 0 },
+      change: { isFavorite: false },
+      flags: { isFavorite: false, isRemoved: false },
+      after: { is_favorite: 0, is_removed: 0 },
+    },
+    {
+      what: 'takes a photo out, with its heart',
+      before: { is_favorite: 1, is_removed: 0 },
+      change: { isRemoved: true },
+      flags: { isFavorite: true, isRemoved: true },
+      after: { is_favorite: 1, is_removed: 1 },
+    },
+    {
+      what: 'does both at once',
+      before: { is_favorite: 1, is_removed: 0 },
+      change: { isFavorite: false, isRemoved: true },
+      flags: { isFavorite: false, isRemoved: true },
+      after: { is_favorite: 0, is_removed: 1 },
+    },
+    {
+      what: 'puts a removed photo back, with its heart as it was',
+      before: { is_favorite: 1, is_removed: 1 },
+      change: { isRemoved: false },
+      flags: { isFavorite: true, isRemoved: false },
+      after: { is_favorite: 1, is_removed: 0 },
+    },
+    {
+      what: 'gives a removed photo a heart, and leaves it out',
+      before: { is_favorite: 0, is_removed: 1 },
+      change: { isFavorite: true },
+      flags: { isFavorite: true, isRemoved: true },
+      after: { is_favorite: 1, is_removed: 1 },
+    },
+  ])(
+    '$what, answers with both flags, and changes nothing else, of two',
+    async ({ before, change, flags, after }) => {
+      const { db, repo } = await openRepo();
+      repo.insertPhoto(FULL_PHOTO);
+      repo.insertPhoto(BARE_PHOTO);
+      db.prepare(
+        `UPDATE photos SET is_favorite = :is_favorite, is_removed = :is_removed
+        WHERE id = 'photo-1'`,
+      ).run(before);
+
+      const answer = repo.changePhoto('photo-1', change);
+
+      expect(answer).toStrictEqual(flags);
+      expect(photoRows(db)).toEqual([{ ...FULL_ROW, ...after }, BARE_ROW]);
+    },
+  );
+
+  it('answers undefined for an ID that no photo has, and changes no photo', async () => {
     const { db, repo } = await openRepo();
     repo.insertPhoto(FULL_PHOTO);
-    repo.insertPhoto(BARE_PHOTO);
 
-    repo.removePhoto('photo-1');
+    const answer = repo.changePhoto('photo-2', { isRemoved: true });
 
-    expect(photoRows(db)).toEqual([{ ...FULL_ROW, is_removed: 1 }, BARE_ROW]);
+    expect(answer).toBeUndefined();
+    expect(photoRows(db)).toEqual([FULL_ROW]);
   });
 });

@@ -166,6 +166,16 @@ function refuseEvery(write: 'INSERT' | 'UPDATE', db: Database.Database): void {
     END;`);
 }
 
+/** Makes SQLite refuse every UPDATE of one photo alone, as refuseEvery does. */
+function refuseUpdateOf(id: string, db: Database.Database): void {
+  db.exec(`
+    CREATE TEMP TRIGGER refuse_one_photo BEFORE UPDATE ON photos
+    WHEN OLD.id = '${id}'
+    BEGIN
+      SELECT RAISE(ABORT, '${REFUSAL}');
+    END;`);
+}
+
 describe('addPhoto', { timeout: EXIFTOOL_TIMEOUT_MS }, () => {
   it('stores all that a file says of its photo, with its name in the letter case it came in', async () => {
     const { db, save } = await setUp();
@@ -295,23 +305,85 @@ describe('addPhoto', { timeout: EXIFTOOL_TIMEOUT_MS }, () => {
     ]);
   });
 
-  // Whoever removed it meant it.
-  it('leaves a removed photo removed when the same file comes again', async () => {
+  // Whoever saves a photo asks for it.
+  it.each([
+    { what: 'with its heart', heart: 1 },
+    { what: 'without a heart, as it had none', heart: 0 },
+  ])(
+    'puts a removed photo back when the same file comes again, $what, and adds no row and no file',
+    async ({ heart }) => {
+      const { db, photosDir, save } = await setUp();
+      const bytes = await makeEdit(1);
+      await save('IMG_0042.jpg', bytes);
+      if (heart === 1) giveHeart(db, 'photo-1');
+      removeByHand(db, 'photo-1');
+      const contents = await contentsOf(photosDir);
+
+      const result = await save('IMG_0042.jpg', bytes);
+
+      expect(result).toEqual({
+        status: 'returned',
+        photoId: 'photo-1',
+        replaced: [],
+      });
+      expect(photoFlags(db)).toEqual([
+        {
+          id: 'photo-1',
+          file_name: 'IMG_0042.jpg',
+          is_favorite: heart,
+          is_removed: 0,
+        },
+      ]);
+      expect(await contentsOf(photosDir)).toEqual(contents);
+    },
+  );
+
+  // The file comes under another name, because its photo's own name and time
+  // say which its other saves are.
+  it('puts an older edit back in the place of the newer one, with its heart, when the same file comes again', async () => {
     const { db, save } = await setUp();
-    const bytes = await makeEdit(1);
-    await save('IMG_0042.jpg', bytes);
-    removeByHand(db, 'photo-1');
+    const older = await makeEdit(1);
+    await save('IMG_0042.jpg', older);
+    await save('IMG_0042.jpg', await makeEdit(2));
+    giveHeart(db, 'photo-2');
 
-    const result = await save('IMG_0042.jpg', bytes);
+    const result = await save('IMG_0099.jpg', older);
 
-    expect(result).toEqual({ status: 'duplicate', photoId: 'photo-1' });
+    expect(result).toEqual({
+      status: 'returned',
+      photoId: 'photo-1',
+      replaced: ['photo-2'],
+    });
     expect(photoFlags(db)).toEqual([
       {
         id: 'photo-1',
         file_name: 'IMG_0042.jpg',
-        is_favorite: 0,
+        is_favorite: 1,
+        is_removed: 0,
+      },
+      {
+        id: 'photo-2',
+        file_name: 'IMG_0042.jpg',
+        is_favorite: 1,
         is_removed: 1,
       },
+    ]);
+  });
+
+  // The newer edit leaves first, and without a transaction it would stay out.
+  it('leaves the newer edit shown when SQLite refuses to put the older one back', async () => {
+    const { db, save } = await setUp();
+    const older = await makeEdit(1);
+    await save('IMG_0042.jpg', older);
+    await save('IMG_0042.jpg', await makeEdit(2));
+    refuseUpdateOf('photo-1', db);
+
+    const saving = save('IMG_0042.jpg', older);
+
+    await expect(saving).rejects.toThrow(REFUSAL);
+    expect(photoFlags(db)).toMatchObject([
+      { id: 'photo-1', is_removed: 1 },
+      { id: 'photo-2', is_removed: 0 },
     ]);
   });
 

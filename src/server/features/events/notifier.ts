@@ -1,5 +1,5 @@
 import type { SSEStreamingApi } from 'hono/streaming';
-import { CHANGED_EVENT } from '../../../shared/events.ts';
+import { CHANGED_EVENT, PHOTOS_CHANGED_EVENT } from '../../../shared/events.ts';
 
 /**
  * How often every open stream gets a heartbeat, a comment that keeps the
@@ -13,13 +13,21 @@ export const HEARTBEAT_MS = 25_000;
 const OPENED = ': open\n\n';
 const HEARTBEAT = ': heartbeat\n\n';
 
-/** Holds the open event streams and tells them when the list has changed. */
+/**
+ * Holds the open event streams and tells them when the grocery list or the
+ * photos have changed.
+ */
 export interface ChangeNotifier {
   /**
    * Writes every open stream one CHANGED_EVENT, `changed`, whose data is the
    * version, as digits and nothing else (SYNC-7).
    */
   readonly notifyChanged: (syncVersion: number) => void;
+  /**
+   * Writes every open stream one PHOTOS_CHANGED_EVENT, `photos-changed`, which
+   * says nothing but its name (SYNC-7).
+   */
+  readonly notifyPhotosChanged: () => void;
   /**
    * Holds a stream and writes it an opening comment. Resolves once the
    * stream has left: when its device goes, or on close().
@@ -33,7 +41,8 @@ export interface ChangeNotifier {
 
 /**
  * Creates a notifier with no stream open. A stream is told nothing of what
- * happened before it opened, because the app pulls when its stream opens.
+ * happened before it opened, because the app pulls when its stream opens, and
+ * asks for the photo list as its page opens.
  */
 export function createChangeNotifier(): ChangeNotifier {
   // Each open stream, with what ends its hold.
@@ -67,6 +76,11 @@ export function createChangeNotifier(): ChangeNotifier {
   return {
     notifyChanged: (syncVersion) => {
       writeAll(`event: ${CHANGED_EVENT}\ndata: ${String(syncVersion)}\n\n`);
+    },
+    notifyPhotosChanged: () => {
+      // With a data line, though it's empty: a browser drops an event that has
+      // none.
+      writeAll(`event: ${PHOTOS_CHANGED_EVENT}\ndata:\n\n`);
     },
     hold: (stream) => {
       if (isClosed) return Promise.resolve();

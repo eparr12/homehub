@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { PhotoFolders } from './folders.ts';
 import type { PhotoMetadata } from './metadata.ts';
-import type { Photo, PhotosRepo, ShownPhoto } from './repo.ts';
+import type { Photo, PhotosRepo, SavedPhoto, ShownPhoto } from './repo.ts';
 import { makeWebVersions, type WebVersions } from './web-versions.ts';
 
 // Several times what our camera writes (SEC-5).
@@ -49,14 +49,23 @@ export interface NewFile {
 export interface AddedPhoto {
   readonly status: 'added';
   readonly photo: Photo;
-  /** The IDs of the earlier saves whose place it took. */
+  /** The IDs of the other saves whose place it took. */
+  readonly replaced: readonly string[];
+}
+
+/** A photo that was out of the rotation, and that its own file has put back. */
+export interface ReturnedPhoto {
+  readonly status: 'returned';
+  readonly photoId: string;
+  /** The IDs of the other saves whose place it took. */
   readonly replaced: readonly string[];
 }
 
 /** What became of a file. */
 export type AddPhotoResult =
   | AddedPhoto
-  /** It's the file that this photo was made from, removed or not. */
+  | ReturnedPhoto
+  /** It's the file that this photo was made from, and the photo is shown. */
   | { readonly status: 'duplicate'; readonly photoId: string }
   /**
    * It can't be used, for this reason: a sentence for whoever finds the file
@@ -66,6 +75,9 @@ export type AddPhotoResult =
 
 /** Makes a photo of a file, or answers why it didn't. */
 export type AddPhoto = (file: NewFile) => Promise<AddPhotoResult>;
+
+// What two saves of one photo have in common.
+type SavedAs = Pick<Photo, 'takenLocal' | 'fileName'>;
 
 // A file that can be used, before it's a photo.
 interface CheckedFile {
@@ -77,12 +89,13 @@ interface CheckedFile {
 
 /**
  * Creates addPhoto, the rules that make a photo of a file (ARCH-5). It leaves
- * the file where it is, and answers with the photo, or that it has it already,
- * or why the file can't be used (TS-7). It rejects only for what's wrong with
- * the server, such as a full disk, and then none of the photo's files stay.
+ * the file where it is, and answers with the photo, or that it has put it back,
+ * or that it's shown already, or why the file can't be used (TS-7). It rejects
+ * only for what's wrong with the server, such as a full disk, and then none of
+ * the photo's files stay.
  */
 export function createAddPhoto(dependencies: AddPhotoDependencies): AddPhoto {
-  const { repo } = dependencies;
+  const { db, repo } = dependencies;
   return async ({ path, name }) => {
     // Before it's read, so that a huge file never fills the memory (SEC-5).
     const { size } = await stat(path);
@@ -94,9 +107,11 @@ export function createAddPhoto(dependencies: AddPhotoDependencies): AddPhoto {
       return refuse(NOT_A_JPG_REASON);
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    // Removed or not: whoever removed it meant it.
-    const photoId = repo.findIdBySha256(sha256);
-    if (photoId !== undefined) return { status: 'duplicate', photoId };
+    const saved = repo.findBySha256(sha256);
+    if (saved?.isRemoved === true) {
+      return db.transaction(() => putBack(saved, repo))();
+    }
+    if (saved !== undefined) return { status: 'duplicate', photoId: saved.id };
     const versions = await makeWebVersions(bytes);
     if (!versions.ok) {
       return refuse(`It can't be read as a photo: ${versions.error}.`);
@@ -160,30 +175,60 @@ function writeToDisk(path: string, bytes: Buffer): Promise<void> {
 }
 
 /**
- * Adds a photo's row, in the place of its earlier saves that are still shown:
- * they leave the rotation, and it's a favorite if one of them was. Its caller
- * runs it in a transaction (DATA-7).
+ * Adds a photo's row, in the place of its other saves that are still shown. Its
+ * caller runs it in a transaction (DATA-7).
  */
 function addRow(
   newPhoto: Omit<Photo, 'isFavorite'>,
   repo: PhotosRepo,
 ): AddedPhoto {
-  const earlier = findEarlierSaves(newPhoto, repo);
-  for (const { id } of earlier) repo.removePhoto(id);
-  const isFavorite = earlier.some((save) => save.isFavorite);
+  const { replaced, isFavorite } = takePlace(newPhoto, repo);
   const photo = { ...newPhoto, isFavorite };
   repo.insertPhoto(photo);
-  return { status: 'added', photo, replaced: earlier.map(({ id }) => id) };
+  return { status: 'added', photo, replaced };
 }
 
 /**
- * The photos in the rotation that are this one, saved before another edit:
- * taken at the same second, under the same name. The second alone would join
- * the shots of a burst, and the name alone two photos that the camera's
- * counter gave one number.
+ * Puts a removed photo back into the rotation, because whoever saves its file
+ * again asks for it. It takes the place of its other saves as a new one does,
+ * so that an older edit can come back too, and keeps the heart it had. Its
+ * caller runs it in a transaction (DATA-7).
  */
-function findEarlierSaves(
-  { takenLocal, fileName }: Pick<Photo, 'takenLocal' | 'fileName'>,
+function putBack(saved: SavedPhoto, repo: PhotosRepo): ReturnedPhoto {
+  // First, because once it's shown itself, it would be one of them.
+  const { replaced, isFavorite } = takePlace(saved, repo);
+  repo.changePhoto(saved.id, {
+    isRemoved: false,
+    isFavorite: isFavorite || saved.isFavorite,
+  });
+  return { status: 'returned', photoId: saved.id, replaced };
+}
+
+/**
+ * Takes a photo's other saves that are still shown out of the rotation, so that
+ * it can take their place. Returns their IDs, and whether one of them was a
+ * favorite, which makes it one.
+ */
+function takePlace(
+  photo: SavedAs,
+  repo: PhotosRepo,
+): { readonly replaced: readonly string[]; readonly isFavorite: boolean } {
+  const others = findOtherSaves(photo, repo);
+  for (const { id } of others) repo.changePhoto(id, { isRemoved: true });
+  return {
+    replaced: others.map(({ id }) => id),
+    isFavorite: others.some((save) => save.isFavorite),
+  };
+}
+
+/**
+ * The photos in the rotation that are this one, saved as another edit: taken at
+ * the same second, under the same name. The second alone would join the shots
+ * of a burst, and the name alone two photos that the camera's counter gave one
+ * number.
+ */
+function findOtherSaves(
+  { takenLocal, fileName }: SavedAs,
   repo: PhotosRepo,
 ): readonly ShownPhoto[] {
   // With no date, there's no telling.

@@ -4,3 +4,10 @@
  * item, and the app pulls when it hears it (ADR-0005, SYNC-7).
  */
 export const CHANGED_EVENT = 'changed';
+
+/**
+ * The name of the event that tells a device the photos have changed: one got or
+ * lost its heart, left the rotation or came into it. The app asks for the photo
+ * list when it hears it, because the event says nothing more (SYNC-7).
+ */
+export const PHOTOS_CHANGED_EVENT = 'photos-changed';
