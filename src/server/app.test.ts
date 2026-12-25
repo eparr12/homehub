@@ -12,6 +12,7 @@ import {
   captureLogs,
   countIds,
   createTestApp,
+  NO_WEATHER,
   openMigratedDatabase,
   TEST_HOME_TIME_ZONE,
   TEST_INSTANT,
@@ -40,6 +41,7 @@ describe('GET /api/health', () => {
       version: TEST_VERSION,
       photoScan: () => undefined,
       photosWebDir: NO_PHOTOS_DIR,
+      weather: NO_WEATHER,
       notifier: createChangeNotifier(),
     });
 
@@ -66,6 +68,7 @@ describe('GET /api/health', () => {
       version: TEST_VERSION,
       photoScan: () => undefined,
       photosWebDir: NO_PHOTOS_DIR,
+      weather: NO_WEATHER,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -141,6 +144,7 @@ describe('GET /api/health', () => {
       version: TEST_VERSION,
       photoScan: () => undefined,
       photosWebDir: NO_PHOTOS_DIR,
+      weather: NO_WEATHER,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -220,6 +224,7 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/themes/current 401');
     expect(answers).toContain('GET /api/photos 401');
     expect(answers).toContain('GET /media/photos/:id/:file 401');
+    expect(answers).toContain('GET /api/weather 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );

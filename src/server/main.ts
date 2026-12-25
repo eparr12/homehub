@@ -19,6 +19,11 @@ import {
   readPhotoMetadata,
 } from './features/photos/metadata.ts';
 import { createPhotosRepo } from './features/photos/repo.ts';
+import { createWeatherSource } from './features/weather/nws.ts';
+import {
+  createWeatherService,
+  REFRESH_INTERVAL_MS,
+} from './features/weather/service.ts';
 import { startJobs } from './jobs.ts';
 import { SHELL_FILE } from './middleware/web-files.ts';
 
@@ -51,8 +56,15 @@ if (!config.ok) {
   process.exit(1);
 }
 
-const { dataDir, allowedUsers, devUser, homeTimeZone, birthdays, version } =
-  config.value;
+const {
+  dataDir,
+  allowedUsers,
+  devUser,
+  homeTimeZone,
+  homeLocation,
+  birthdays,
+  version,
+} = config.value;
 if (devUser !== undefined) {
   // The one setting that lets a request in without a Tailscale login. Logged
   // by its short name, because the login is an email address (SEC-7).
@@ -107,6 +119,18 @@ const inbox = createPhotoInbox({
   log,
 });
 
+// Here too, because a job keeps it up to date, and no request ever asks the
+// Weather Service (SRV-7).
+const weather = createWeatherService({
+  home: homeLocation && {
+    location: homeLocation,
+    source: createWeatherSource(homeLocation, fetch),
+  },
+  clock,
+  timeZone: homeTimeZone,
+  log,
+});
+
 const server = serve(
   {
     fetch: createApp({
@@ -122,6 +146,7 @@ const server = serve(
       version,
       photoScan: inbox.lastScan,
       photosWebDir: folders.web,
+      weather,
       notifier,
     }).fetch,
     hostname: config.value.host,
@@ -136,7 +161,10 @@ const server = serve(
 // at work in the same folders, ends here and never touches a photo.
 await once(server, 'listening');
 const jobs = startJobs(
-  [{ name: 'photo inbox', intervalMs: SCAN_INTERVAL_MS, run: inbox.scan }],
+  [
+    { name: 'photo inbox', intervalMs: SCAN_INTERVAL_MS, run: inbox.scan },
+    { name: 'weather', intervalMs: REFRESH_INTERVAL_MS, run: weather.refresh },
+  ],
   log,
 );
 

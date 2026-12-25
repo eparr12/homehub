@@ -9,6 +9,7 @@ import type { AllowedUsers } from './config.ts';
 import { openDatabase } from './db/connection.ts';
 import { MIGRATIONS_DIR, migrate } from './db/migrator.ts';
 import { createChangeNotifier } from './features/events/notifier.ts';
+import { createWeatherService } from './features/weather/service.ts';
 
 /** The users that route tests allow, as parseConfig builds them from ALLOWED_USERS. */
 export const ALLOWED_USERS: AllowedUsers = new Map([
@@ -33,6 +34,14 @@ export const TEST_HOME_TIME_ZONE = 'America/New_York';
  * returns `any`, which strict linting refuses inside an object (TS-1).
  */
 export const ANY_NUMBER: unknown = expect.any(Number);
+
+/** The weather of a server without a location, which asks nobody for it. */
+export const NO_WEATHER: AppDependencies['weather'] = createWeatherService({
+  home: undefined,
+  clock: () => TEST_INSTANT,
+  timeZone: TEST_HOME_TIME_ZONE,
+  log: pino({ level: 'silent' }),
+});
 
 /** The identity headers that Tailscale Serve adds to a request from Alex. */
 export const ALEX_HEADERS = {
@@ -93,10 +102,11 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
  * Builds the app on a migrated in-memory database, with a clock that reads
  * TEST_INSTANT, the IDs of countIds(), at home in TEST_HOME_TIME_ZONE, with no
  * birthdays, allowing ALLOWED_USERS, reporting TEST_VERSION and no photo scan
- * yet, with a folder for the photos' web versions that isn't there, and with a
- * notifier of its own, with whatever dependencies the test overrides. The
- * notifier, the test's or its own, closes when the test finishes, so that no
- * test leaves a stream held or a heartbeat running.
+ * yet, with a folder for the photos' web versions that isn't there, without a
+ * location for the weather, and with a notifier of its own, with whatever
+ * dependencies the test overrides. The notifier, the test's or its own, closes
+ * when the test finishes, so that no test leaves a stream held or a heartbeat
+ * running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -116,6 +126,7 @@ export async function createTestApp(
     version: TEST_VERSION,
     photoScan: () => undefined,
     photosWebDir: join(tmpdir(), 'homehub-test-no-photos'),
+    weather: NO_WEATHER,
     ...overrides,
     notifier,
   });

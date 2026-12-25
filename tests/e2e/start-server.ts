@@ -36,12 +36,12 @@ process.env.DATA_DIR = dataDir;
 process.env.PORT = String(testServerPort(Number(index)));
 process.env.ALLOWED_USERS = `${TEST_LOGIN}=${TEST_SHORT_NAME}`;
 // Whatever the shell holds, no request gets in without the login header
-// (SEC-3), the server keeps its loopback default (SEC-2), and it reports
-// version dev. With these three gone, the launcher decides every variable
-// that config.ts reads.
+// (SEC-3), the server keeps its loopback default (SEC-2), it reports version
+// dev, and it asks nobody outside for the weather.
 delete process.env.DEV_USER;
 delete process.env.HOST;
 delete process.env.GIT_SHA;
+delete process.env.HOME_LOCATION;
 
 // The test's worker holds the other end of stdin and writes nothing to it, so
 // stdin ends when the worker does, however that ends. A server that lived on

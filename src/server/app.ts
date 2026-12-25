@@ -29,6 +29,8 @@ import { createPhotosService } from './features/photos/service.ts';
 import { createThemesRepo } from './features/themes/repo.ts';
 import { createThemesRoutes } from './features/themes/routes.ts';
 import { createThemesService } from './features/themes/service.ts';
+import { createWeatherRoutes } from './features/weather/routes.ts';
+import type { WeatherService } from './features/weather/service.ts';
 import { handleError, handleNotFound } from './middleware/errors.ts';
 import { identity } from './middleware/identity.ts';
 import { ownHost } from './middleware/own-host.ts';
@@ -78,6 +80,11 @@ export interface AppDependencies {
    */
   readonly photosWebDir: string;
   /**
+   * The weather at home, for GET /api/weather. main.ts makes it, because its
+   * jobs keep it up to date.
+   */
+  readonly weather: Pick<WeatherService, 'current'>;
+  /**
    * Holds the event streams and tells them when a push has changed the list.
    * main.ts makes it, so that its shutdown can end every stream.
    */
@@ -98,6 +105,7 @@ export function createApp({
   version,
   photoScan,
   photosWebDir,
+  weather,
   notifier,
 }: AppDependencies) {
   // Once for the app, not per request: each repo prepares its statements as
@@ -187,6 +195,7 @@ export function createApp({
       .route('/api/events', createEventsRoutes(notifier))
       .route('/api/themes', createThemesRoutes(themesService))
       .route('/api/photos', createPhotosRoutes(photosService))
+      .route('/api/weather', createWeatherRoutes(weather))
       .route(PHOTO_IMAGES_PATH, createPhotoImagesRoutes(photosWebDir))
       // Last, below every /api and /media route, and open: the web app's files
       // hold no data until the app asks for some, which needs an identity.

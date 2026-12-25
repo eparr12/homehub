@@ -39,6 +39,14 @@ const MAX_BIRTHDAY_NAME_LENGTH = 29;
 const MONTH_AND_DAY = /^\d{2}-\d{2}$/;
 // Any leap year will do: a birthday has no year, and may be on Feb 29.
 const LEAP_YEAR = '2000';
+const INVALID_HOME_LOCATION =
+  "Set HOME_LOCATION to the home's latitude and longitude, such as 38.89,-77.04";
+const MAX_LATITUDE = 90;
+const MAX_LONGITUDE = 180;
+// Number() alone would also take an empty text for 0, and 1e2 for 100.
+const DECIMAL_NUMBER = /^-?\d+(?:\.\d+)?$/;
+// Two decimals: about half a mile, which is all that a forecast needs.
+const LOCATION_STEPS_PER_DEGREE = 100;
 
 /**
  * Each allowed Tailscale login, in lowercase, and the short name that logs
@@ -56,6 +64,15 @@ export interface Birthday {
   readonly name: string;
   readonly month: number;
   readonly day: number;
+}
+
+/**
+ * Where the home is, in decimal degrees, for its weather. The real one is in
+ * the host's .env alone, as the birthdays are (GIT-7).
+ */
+export interface HomeLocation {
+  readonly latitude: number;
+  readonly longitude: number;
 }
 
 type Parsed<T> =
@@ -78,6 +95,16 @@ const environmentSchema = z.object({
     .trim()
     .refine(namesRegionAndPlace, INVALID_HOME_TZ)
     .default(DEFAULT_HOME_TIME_ZONE),
+  HOME_LOCATION: z
+    .string()
+    .trim()
+    .default('')
+    .transform((value, ctx) => {
+      const location = parseHomeLocation(value);
+      if (location.ok) return location.value;
+      ctx.addIssue(location.error);
+      return z.NEVER;
+    }),
   BIRTHDAYS: z
     .string()
     .trim()
@@ -125,6 +152,7 @@ const configSchema = environmentSchema.transform((env, ctx) => {
     allowedUsers: env.ALLOWED_USERS,
     devUser: devUser.value,
     homeTimeZone: env.HOME_TZ,
+    homeLocation: env.HOME_LOCATION,
     birthdays: env.BIRTHDAYS,
     version: env.GIT_SHA,
   };
@@ -137,7 +165,8 @@ export type ConfigResult = Parsed<Config>;
 /**
  * Parses the server's settings from environment variables (SRV-9). Errors
  * name the variable and an entry's position, never a value, because values
- * are email addresses and birthdays, and main.ts logs the error (SEC-7).
+ * are email addresses, birthdays and where the home is, and main.ts logs the
+ * error (SEC-7).
  */
 export function parseConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -162,6 +191,29 @@ function namesRegionAndPlace(name: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Reads "latitude,longitude". None is fine, and then there's no weather. */
+function parseHomeLocation(value: string): Parsed<HomeLocation | undefined> {
+  if (value === '') return { ok: true, value: undefined };
+  const [first = '', second = '', ...others] = value.split(ENTRY_SEPARATOR);
+  const latitude = parseDegrees(first, MAX_LATITUDE);
+  const longitude = parseDegrees(second, MAX_LONGITUDE);
+  if (latitude === undefined || longitude === undefined || others.length > 0) {
+    return rejected(INVALID_HOME_LOCATION);
+  }
+  return { ok: true, value: { latitude, longitude } };
+}
+
+/** Reads and rounds a number of degrees, unless it's past the most there are. */
+function parseDegrees(text: string, max: number): number | undefined {
+  const trimmed = text.trim();
+  if (!DECIMAL_NUMBER.test(trimmed)) return undefined;
+  const degrees = Number(trimmed);
+  if (Math.abs(degrees) > max) return undefined;
+  return (
+    Math.round(degrees * LOCATION_STEPS_PER_DEGREE) / LOCATION_STEPS_PER_DEGREE
+  );
 }
 
 /** Reads comma-separated "Name=MM-DD" pairs, in their order. None is fine. */
