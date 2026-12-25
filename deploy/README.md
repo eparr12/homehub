@@ -46,7 +46,13 @@ compose.yaml and update.ps1 reach the host only when you copy them, so what the 
    ALLOWED_USERS=alex@example.com=alex,sam@example.com=sam
    ```
 
-   Nothing else belongs in it but three optional settings, HOME_TZ, BIRTHDAYS and HOME_LOCATION. HOME_TZ is for a home outside America/New_York's zone, because the themes follow the home's dates. It names the home's zone by region and place, such as `HOME_TZ=America/Chicago`. The server won't start with an abbreviation or an offset, such as EST, -05:00 or Etc/GMT+5, or with a zone it doesn't know. BIRTHDAYS lists the family's birthdays as comma-separated `Name=MM-DD` pairs, such as `BIRTHDAYS=Alex=05-14,Sam=11-30`, which are made up: the real ones go in this file and nowhere else, because the repo is public. HOME_LOCATION says where the home is, for its weather: its latitude and longitude, such as `HOME_LOCATION=38.89,-77.04`, which is the Washington Monument. In Google Maps, a right click on the house shows the two numbers, and a click on them copies them. They go in this file and nowhere else either. One that the server can't read stops it, and update.log says that the container is unhealthy (see Who may use it). One that it can read but that's outside the United States, such as a longitude that has lost its minus sign, shows only in the container's log: `weather not updated`, with `The point answered 404`. compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
+   Nothing else belongs in it but three optional settings:
+
+   - **HOME_TZ** is for a home outside America/New_York's zone, because the themes and the weather follow the home's dates. It names the home's zone by region and place, such as `HOME_TZ=America/Chicago`. The server won't start with an abbreviation or an offset, such as EST, -05:00 or Etc/GMT+5, or with a zone it doesn't know.
+   - **BIRTHDAYS** lists the family's birthdays as comma-separated `Name=MM-DD` pairs, such as `BIRTHDAYS=Alex=05-14,Sam=11-30`, which are made up: the real ones go in this file and nowhere else, because the repo is public.
+   - **HOME_LOCATION** says where the home is, for its weather: its latitude and longitude, such as `HOME_LOCATION=38.89,-77.04`, which is the Washington Monument. In Google Maps, a right click on the house shows the two numbers, and a click on them copies them. They go in this file and nowhere else either. One that the server can't read stops it, and update.log says that the container is unhealthy (see Who may use it). One that it can read but that's outside the United States, such as a longitude that has lost its minus sign, shows only in the container's log: `weather not updated`, with `The point answered 404`.
+
+   compose.yaml sets NODE_ENV, HOST, PORT and DATA_DIR itself, and HOMEHUB_TAG goes in only for a rollback.
 5. Run the script once by hand, then read its log and ask the server for its version:
 
    ```powershell
