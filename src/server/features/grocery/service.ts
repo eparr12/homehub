@@ -1,13 +1,19 @@
 import type Database from 'better-sqlite3';
-import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import type {
+  GroceryIntent,
+  ItemIntent,
+} from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
 import { applyIntent } from '../../../shared/grocery/reducer.ts';
-import type { Staple } from '../../../shared/grocery/staples.ts';
+import {
+  isStapleIntent,
+  type Staple,
+} from '../../../shared/grocery/staples.ts';
 import {
   INVALID_MUTATION_REASON,
   type PushRequest,
 } from '../../../shared/grocery/sync.ts';
-import { type Catalog, createCatalog } from './catalog.ts';
+import { type Catalog, type ChangeOutcome, createCatalog } from './catalog.ts';
 import type { CatalogRepo } from './catalog-repo.ts';
 import type { GroceryRepo, MutationResult } from './repo.ts';
 
@@ -75,8 +81,8 @@ export interface PushOutcome {
   /** One result for each mutation, in the batch's order. */
   readonly results: readonly PushResult[];
   /**
-   * How many of the mutations stored an item: for the server's log and its
-   * "pull now" notice, not for the client.
+   * How many of the mutations changed an item or a staple: for the server's
+   * log and its "pull now" notice, not for the client.
    */
   readonly changes: number;
 }
@@ -90,8 +96,8 @@ export interface GroceryServiceDependencies {
   /** Gives a UUIDv7 that no staple has (TS-9). */
   readonly newId: () => string;
   /**
-   * Told the version of each push that changed an item, once the push has
-   * committed, so that every device pulls (SYNC-7).
+   * Told the version of each push that changed an item or a staple, once the
+   * push has committed, so that every device pulls (SYNC-7).
    */
   readonly onChanged: (syncVersion: number) => void;
 }
@@ -107,8 +113,9 @@ export interface GroceryService {
   /**
    * Applies a batch in order, in one transaction at one new version, counts
    * what it bought, and answers each mutation, then tells onChanged the
-   * version if any item changed. The actor is the short name of whoever sent
-   * the batch, and null is an entry the intent schema couldn't read.
+   * version if any item or staple changed. The actor is the short name of
+   * whoever sent the batch, and null is an entry the intent schema couldn't
+   * read.
    */
   readonly push: (
     mutations: PushRequest['mutations'],
@@ -125,10 +132,10 @@ interface PushContext {
   readonly processedAt: Temporal.Instant;
 }
 
-// A mutation's answer, and whether it stored an item.
+// A mutation's answer, and whether it changed an item or a staple.
 interface ProcessedMutation {
   readonly result: PushResult;
-  readonly storedItem: boolean;
+  readonly isChange: boolean;
 }
 
 const APPLIED = { status: 'applied' } as const;
@@ -183,13 +190,13 @@ export function createGroceryService({
         return {
           syncVersion,
           results: processed.map(({ result }) => result),
-          changes: processed.filter(({ storedItem }) => storedItem).length,
+          changes: processed.filter(({ isChange }) => isChange).length,
         };
       })();
       // Once the push has committed, so that a device that pulls at once
-      // finds its rows; once for the push, however many items it changed;
-      // and never for a push that changed none, such as a replay or a
-      // rejection, which leaves nothing to pull.
+      // finds its rows; once for the push, however many rows it changed; and
+      // never for a push that changed none, such as a replay or a rejection,
+      // which leaves nothing to pull.
       if (outcome.changes > 0) onChanged(outcome.syncVersion);
       return outcome;
     },
@@ -235,7 +242,7 @@ function processMutation(
     // Never recorded: the entry may carry no mutation ID to record it under,
     // the same schema gives its retry the same answer, and once a newer
     // image can read it, a retry applies it.
-    return { result: UNREADABLE, storedItem: false };
+    return { result: UNREADABLE, isChange: false };
   }
   // The mutation ID alone decides what's a retry, whatever change it carries.
   // Looked up here, one mutation at a time, so an ID that comes twice in a
@@ -250,28 +257,46 @@ function processMutation(
   // that tries the change again sends a new mutation ID.
   return {
     result: recorded.status === 'applied' ? DUPLICATE : recorded,
-    storedItem: false,
+    isChange: false,
   };
 }
 
 /**
- * Applies a mutation the server hasn't seen through the shared reducer
- * (SYNC-3), stores the item when it changed, with what that makes of its
- * staple, and records the result.
+ * Applies a mutation the server hasn't seen to the item or the staple that it
+ * names, and records the result.
  */
 function applyMutation(
   mutation: GroceryIntent,
-  { repo, catalog, actor, syncVersion, processedAt }: PushContext,
+  context: PushContext,
 ): ProcessedMutation {
-  // As the repo stored it, unparsed: after a rollback, this image changes
-  // rows that a newer one wrote.
-  const item = repo.getItem(mutation.itemId);
-  const outcome = applyIntent(item, mutation, actor);
+  const { repo, catalog, syncVersion, processedAt } = context;
+  // The intent says which of the two its itemId names: one ID can be both an
+  // item's and a staple's, because migration 0006 gave staples items' IDs.
+  const outcome = isStapleIntent(mutation)
+    ? catalog.place(mutation, syncVersion)
+    : changeItem(mutation, context);
   if (!outcome.ok) {
     const rejected = { status: 'rejected', reason: outcome.reason } as const;
     repo.recordMutation(mutation.mutationId, rejected, processedAt);
-    return { result: rejected, storedItem: false };
+    return { result: rejected, isChange: false };
   }
+  repo.recordMutation(mutation.mutationId, APPLIED, processedAt);
+  return { result: APPLIED, isChange: outcome.isChange };
+}
+
+/**
+ * Applies an intent to its item through the shared reducer (SYNC-3), and
+ * stores the item when it changed, with what that makes of its staple.
+ */
+function changeItem(
+  intent: ItemIntent,
+  { repo, catalog, actor, syncVersion, processedAt }: PushContext,
+): ChangeOutcome {
+  // As the repo stored it, unparsed: after a rollback, this image changes
+  // rows that a newer one wrote.
+  const item = repo.getItem(intent.itemId);
+  const outcome = applyIntent(item, intent, actor);
+  if (!outcome.ok) return outcome;
   // applyIntent hands back the item it was given when the list already shows
   // what was asked. That's no change, so the row keeps its version, and a
   // push of repeats sends nobody the list again. Never told by the times:
@@ -281,6 +306,5 @@ function applyMutation(
     repo.upsertItem(outcome.item, syncVersion);
     catalog.followItem(item, outcome.item, { syncVersion, processedAt });
   }
-  repo.recordMutation(mutation.mutationId, APPLIED, processedAt);
-  return { result: APPLIED, storedItem: isChange };
+  return { ok: true, isChange };
 }

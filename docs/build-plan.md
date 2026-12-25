@@ -817,16 +817,7 @@ Phase 4 turns the list into the household tool from the requirements: one-tap st
 
 **Why:** the quick-add grid is only fast if the right items are on it.
 
-**Prompt (plan mode):**
-
-```text
-Add the staples catalog: a new migration creates catalog_items, synced
-like grocery items (sync_version, is_deleted). Applying MarkPurchased updates
-the matching catalog entry's count and last purchase time in the same
-push transaction, stamped with the same version. Add PinStaple and
-HideStaple intents (additive per SYNC-10). The ranking score blends
-frequency and recency in a pure function in src/shared, with tests.
-```
+**Built:** in two pull requests, the server's half and the devices', with ADR-0013 recording how the staples are counted and pulled. The first (#78) is the catalog, a row for each name that we've bought: the push counts a check-off as a purchase of the item's name, once for a trip, in its own transaction and at its version, and a pull that asks gets the staples that changed. The second (#80) has each device keep the whole catalog, adds rankStaples, the one function that says which staples to offer and in what order, and adds the intents that pin a staple, hide it, or give it back to the ranking, with their actions. Five things differ from the plan. The catalog isn't empty at first: its migration counts what we'd bought by then. It has no is_deleted, because nothing deletes a staple, and one that we don't want is hidden. The staples have a cursor of their own in the pull, because an app that can't read them would move a shared one past them, and nothing would ask for them again. There's a third intent, RankStaple, because without it a pin could be swapped for a hide, and never taken off. And the score reads no clock: it's the count, halved for every 60 days since the last purchase, written so that today's date drops out, and so no tile moves by itself. No screen shows a staple until step 4.2.
 
 **Done when:** after a few trips, the top staples match what you actually buy.
 
@@ -840,9 +831,17 @@ frequency and recency in a pure function in src/shared, with tests.
 
 ```text
 Build the wall's quick-add grid: the top staples grouped by category with
-64-pixel targets (WEB-7). A tap sends AddItem, or SetQuantity +1 if the item
-is already needed, through the actions, and shows a brief confirmation.
-Keep a search-and-add field for anything not in the grid.
+64-pixel targets (WEB-7). useStaples, in src/web/data, gives every staple,
+the hidden ones too, and rankStaples, in src/shared/grocery/staples.ts,
+leaves out the ones not to offer and puts the rest in order. A tap sends
+AddItem, or SetQuantity +1 if the item is already needed, through the
+actions, and shows a brief confirmation. An item is already needed when a
+needed one has the staple's name in any letter case. No screen has a button
+for pinStaple, hideStaple and rankStaple yet, so say where a staple is
+pinned, where it's hidden, and where a hidden one is shown again. Keep a
+search-and-add field for anything not in the grid. The end-to-end tests make
+staples with pushItems, in tests/e2e/grocery-list.ts: an item with isBought
+is checked off, and the server counts it.
 ```
 
 **Done when:** you can add five staples from the wall in under ten seconds.

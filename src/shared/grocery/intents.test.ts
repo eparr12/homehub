@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { groceryIntentSchema } from './intents.ts';
 
-// The eight intents as an outbox holds them. Add an entry when an intent gains
+// The eleven intents as an outbox holds them. Add an entry when an intent gains
 // a field, and never edit one: a phone may hold an entry like it, unsent, from
 // an older version of the app, and the server must still take it (SYNC-10).
 const ADD_ITEM = {
@@ -68,6 +68,29 @@ const SET_CATEGORY = {
   device: 'sam-phone',
   category: 'pantry',
 } as const;
+// A staple's ID is in itemId too, so that an app and a server from before the
+// staples can look the entry up as they do every other.
+const PIN_STAPLE = {
+  mutationId: '01a222b4-7d3f-7a1c-9b5e-6f0d8c2a4e19',
+  itemId: '01a21b57-2e90-7c4d-a18f-3b6e5d7f0c82',
+  intent: 'PinStaple',
+  occurredAt: '2026-11-28T15:09:02.486Z',
+  device: 'wall',
+} as const;
+const HIDE_STAPLE = {
+  mutationId: '01a222b4-c8a2-7e60-8d17-1a9f4b3c7e52',
+  itemId: '01a1e0d4-93bf-7f28-b6c5-8d2a7e1f4c60',
+  intent: 'HideStaple',
+  occurredAt: '2026-11-28T15:09:21.794Z',
+  device: 'wall',
+} as const;
+const RANK_STAPLE = {
+  mutationId: '01a222b6-1f5b-7d49-a3e8-5c7b0d9e2f36',
+  itemId: '01a21b57-2e90-7c4d-a18f-3b6e5d7f0c82',
+  intent: 'RankStaple',
+  occurredAt: '2026-11-28T15:10:49.103Z',
+  device: 'sam-phone',
+} as const;
 
 const OUTBOX = [
   ADD_ITEM,
@@ -78,6 +101,9 @@ const OUTBOX = [
   DELETE_ITEM,
   RENAME_ITEM,
   SET_CATEGORY,
+  PIN_STAPLE,
+  HIDE_STAPLE,
+  RANK_STAPLE,
 ];
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
@@ -173,7 +199,7 @@ const AT_THE_LIMITS = [
 ];
 
 // One wrong thing in an otherwise good intent. Every intent's own fields come
-// from one shape, so MarkPurchased stands for all eight; an intent's extra
+// from one shape, so MarkPurchased stands for all eleven; an intent's extra
 // fields are checked in each intent that has them.
 const REFUSED = [
   {

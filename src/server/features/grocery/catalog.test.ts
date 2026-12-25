@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import type { StapleIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
 import type { Staple } from '../../../shared/grocery/staples.ts';
 import { countIds, openMigratedDatabase, testId } from '../../test-support.ts';
-import { createCatalog, type PushStamp } from './catalog.ts';
-import { type ChangedStaple, createCatalogRepo } from './catalog-repo.ts';
+import {
+  type Catalog,
+  type ChangeOutcome,
+  createCatalog,
+  type PushStamp,
+} from './catalog.ts';
+import {
+  type CatalogRepo,
+  type ChangedStaple,
+  createCatalogRepo,
+} from './catalog-repo.ts';
 
 // More than any test here stores.
 const PAGE_SIZE = 500;
@@ -69,6 +79,24 @@ const EGGS: Staple = {
   placement: 'pinned',
 };
 
+// Another staple in the catalog, which no intent below names.
+const MILK: Staple = {
+  id: 'staple-milk',
+  name: 'Milk',
+  category: 'dairy',
+  purchaseCount: 9,
+  lastPurchasedAt: '2026-11-22T11:45:30.125Z',
+  placement: 'ranked',
+};
+
+const HIDE_EGGS: StapleIntent = {
+  intent: 'HideStaple',
+  mutationId: testId(9),
+  itemId: EGGS.id,
+  occurredAt: '2026-11-30T09:14:41.530Z',
+  device: 'alex-phone',
+};
+
 interface Change {
   readonly before: GroceryItem | undefined;
   readonly after: GroceryItem;
@@ -87,6 +115,16 @@ function checkOff(purchasedAt: string, item: GroceryItem = NEEDED): Change {
   };
 }
 
+/** A catalog that holds `staples`, each at version 1. */
+async function openCatalog(staples: readonly Staple[]): Promise<{
+  readonly repo: CatalogRepo;
+  readonly catalog: Catalog;
+}> {
+  const repo = createCatalogRepo(await openMigratedDatabase());
+  for (const staple of staples) repo.upsert(staple, 1);
+  return { repo, catalog: createCatalog({ repo, newId: countIds() }) };
+}
+
 /**
  * Every staple once the catalog has followed the changes, one after another in
  * one push. The version tells which staples it wrote: it finds each of
@@ -97,13 +135,24 @@ async function follow(
   staples: readonly Staple[] = [],
   push = PUSH,
 ): Promise<readonly ChangedStaple[]> {
-  const repo = createCatalogRepo(await openMigratedDatabase());
-  for (const staple of staples) repo.upsert(staple, 1);
-  const catalog = createCatalog({ repo, newId: countIds() });
+  const { repo, catalog } = await openCatalog(staples);
   for (const { before, after } of changes) {
     catalog.followItem(before, after, push);
   }
   return repo.listChangedSince(0, PAGE_SIZE);
+}
+
+/** What placing a staple at version 2 answers, and every staple after it. */
+async function place(
+  intent: StapleIntent,
+  staples: readonly Staple[],
+): Promise<{
+  readonly outcome: ChangeOutcome;
+  readonly staples: readonly ChangedStaple[];
+}> {
+  const { repo, catalog } = await openCatalog(staples);
+  const outcome = catalog.place(intent, 2);
+  return { outcome, staples: repo.listChangedSince(0, PAGE_SIZE) };
 }
 
 describe('followItem, for a check-off', () => {
@@ -467,5 +516,34 @@ describe('followItem, for anything else', () => {
     expect(await follow([change], [EGGS])).toEqual([
       { syncVersion: 1, staple: EGGS },
     ]);
+  });
+});
+
+// What each intent makes of a staple is staples.test.ts's to test.
+describe('place', () => {
+  it("stores the staple that an intent moved, at the push's version, and leaves the others at theirs", async () => {
+    expect(await place(HIDE_EGGS, [EGGS, MILK])).toEqual({
+      outcome: { ok: true, isChange: true },
+      staples: [
+        { syncVersion: 1, staple: MILK },
+        { syncVersion: 2, staple: { ...EGGS, placement: 'hidden' } },
+      ],
+    });
+  });
+
+  it('stores nothing for a staple that is there already, which keeps its version', async () => {
+    const hidden: Staple = { ...EGGS, placement: 'hidden' };
+
+    expect(await place(HIDE_EGGS, [hidden])).toEqual({
+      outcome: { ok: true, isChange: false },
+      staples: [{ syncVersion: 1, staple: hidden }],
+    });
+  });
+
+  it('refuses an intent for a staple that nobody has bought as staple-not-found, and makes none', async () => {
+    expect(await place(HIDE_EGGS, [MILK])).toEqual({
+      outcome: { ok: false, reason: 'staple-not-found' },
+      staples: [{ syncVersion: 1, staple: MILK }],
+    });
   });
 });

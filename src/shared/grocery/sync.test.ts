@@ -78,6 +78,27 @@ const SET_CATEGORY = {
   device: 'sam-phone',
   category: 'pantry',
 } as const;
+const PIN_STAPLE = {
+  intent: 'PinStaple',
+  mutationId: '01a222b4-7d3f-7a1c-9b5e-6f0d8c2a4e19',
+  itemId: '01a21b57-2e90-7c4d-a18f-3b6e5d7f0c82',
+  occurredAt: '2026-11-28T15:09:02.486Z',
+  device: 'wall',
+} as const;
+const HIDE_STAPLE = {
+  intent: 'HideStaple',
+  mutationId: '01a222b4-c8a2-7e60-8d17-1a9f4b3c7e52',
+  itemId: '01a1e0d4-93bf-7f28-b6c5-8d2a7e1f4c60',
+  occurredAt: '2026-11-28T15:09:21.794Z',
+  device: 'wall',
+} as const;
+const RANK_STAPLE = {
+  intent: 'RankStaple',
+  mutationId: '01a222b6-1f5b-7d49-a3e8-5c7b0d9e2f36',
+  itemId: '01a21b57-2e90-7c4d-a18f-3b6e5d7f0c82',
+  occurredAt: '2026-11-28T15:10:49.103Z',
+  device: 'sam-phone',
+} as const;
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
 const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
@@ -186,6 +207,9 @@ describe('pushRequestSchema', () => {
         { ...DELETE_ITEM, fromNewerApp: true },
         { ...RENAME_ITEM, name: 'Free-range eggs ' },
         SET_CATEGORY,
+        PIN_STAPLE,
+        { ...HIDE_STAPLE, fromNewerApp: true },
+        RANK_STAPLE,
       ],
     };
 
@@ -199,6 +223,9 @@ describe('pushRequestSchema', () => {
         DELETE_ITEM,
         RENAME_ITEM,
         SET_CATEGORY,
+        PIN_STAPLE,
+        HIDE_STAPLE,
+        RANK_STAPLE,
       ],
     });
   });
@@ -373,6 +400,9 @@ describe('pushRequestSchema without compiled parsers', () => {
           { ...DELETE_ITEM, fromNewerApp: true },
           RENAME_ITEM,
           SET_CATEGORY,
+          PIN_STAPLE,
+          { ...HIDE_STAPLE, fromNewerApp: true },
+          RANK_STAPLE,
         ],
       },
     },

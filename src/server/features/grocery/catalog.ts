@@ -1,5 +1,10 @@
+import type { StapleIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
-import type { Staple } from '../../../shared/grocery/staples.ts';
+import type { RejectionReason } from '../../../shared/grocery/reducer.ts';
+import {
+  applyStapleIntent,
+  type Staple,
+} from '../../../shared/grocery/staples.ts';
 import type { CatalogRepo } from './catalog-repo.ts';
 import { toEpochMilliseconds, toInstant } from './instants.ts';
 
@@ -25,6 +30,14 @@ export interface PushStamp {
   readonly processedAt: Temporal.Instant;
 }
 
+/**
+ * What a push made of an intent: whether it changed the row that the intent
+ * names, which is stored then, or why it's refused (TS-7).
+ */
+export type ChangeOutcome =
+  | { readonly ok: true; readonly isChange: boolean }
+  | { readonly ok: false; readonly reason: RejectionReason };
+
 /** The staples catalog's rules (ARCH-5). */
 export interface Catalog {
   /**
@@ -37,6 +50,12 @@ export interface Catalog {
     after: GroceryItem,
     push: PushStamp,
   ) => void;
+  /**
+   * Pins a staple, hides it, or gives it back to the ranking, as the intent
+   * says, and stores it when that changed it. The push calls it for each
+   * intent for a staple, in its own transaction (SYNC-5).
+   */
+  readonly place: (intent: StapleIntent, syncVersion: number) => ChangeOutcome;
 }
 
 // What each rule below works with.
@@ -52,7 +71,10 @@ interface Purchase {
   readonly at: string;
 }
 
-/** Creates the catalog: what counts as a purchase, and under which name. */
+/**
+ * Creates the catalog: what counts as a purchase, and under which name, and
+ * where a staple is placed.
+ */
 export function createCatalog({ repo, newId }: CatalogDependencies): Catalog {
   return {
     followItem: (before, after, { syncVersion, processedAt }) => {
@@ -75,6 +97,15 @@ export function createCatalog({ repo, newId }: CatalogDependencies): Catalog {
         takePurchase(before.name, context);
         addPurchase(purchase, context);
       }
+    },
+    place: (intent, syncVersion) => {
+      const staple = repo.get(intent.itemId);
+      const outcome = applyStapleIntent(staple, intent);
+      if (!outcome.ok) return outcome;
+      // By identity, as the push tells an item's change.
+      const isChange = outcome.staple !== staple;
+      if (isChange) repo.upsert(outcome.staple, syncVersion);
+      return { ok: true, isChange };
     },
   };
 }

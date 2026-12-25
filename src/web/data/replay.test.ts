@@ -3,9 +3,15 @@ import {
   type GroceryIntent,
   groceryIntentSchema,
 } from '../../shared/grocery/intents.ts';
-import type { GroceryDb, OutboxEntry } from './grocery-db.ts';
+import type { GroceryDb, MetaKey, OutboxEntry } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
-import { currentItem, refreshItems, replayOutbox } from './replay.ts';
+import type { LocalStaple } from './local-staple.ts';
+import {
+  currentItem,
+  currentStaples,
+  refreshItems,
+  replayOutbox,
+} from './replay.ts';
 import {
   createTestClock,
   createTestDb,
@@ -169,6 +175,55 @@ const SET_CATEGORY = {
   category: 'pantry',
 } as const satisfies GroceryIntent;
 
+// The server's staples. The eggs' has the item's own ID, because the migration
+// that made the catalog gave staples the IDs of items.
+const EGGS_STAPLE: LocalStaple = {
+  id: ITEM_ID,
+  name: 'Eggs',
+  category: 'dairy',
+  purchaseCount: 12,
+  lastPurchasedAt: '2026-11-21T11:20:05.120Z',
+  placement: 'ranked',
+};
+const MILK_STAPLE: LocalStaple = {
+  ...EGGS_STAPLE,
+  id: ids(),
+  name: 'Milk',
+  purchaseCount: 0,
+  lastPurchasedAt: null,
+  placement: 'hidden',
+};
+// EGGS_STAPLE once the server has counted another purchase and applied the
+// pin below, and someone else has hidden it.
+const PULLED_STAPLE: LocalStaple = {
+  ...EGGS_STAPLE,
+  purchaseCount: 13,
+  lastPurchasedAt: '2026-11-28T16:14:27.318Z',
+  placement: 'hidden',
+};
+
+const PIN_EGGS = {
+  intent: 'PinStaple',
+  ...madeNow(EGGS_STAPLE.id),
+} as const satisfies GroceryIntent;
+const HIDE_EGGS = {
+  intent: 'HideStaple',
+  ...madeNow(EGGS_STAPLE.id),
+} as const satisfies GroceryIntent;
+const RANK_EGGS = {
+  intent: 'RankStaple',
+  ...madeNow(EGGS_STAPLE.id),
+} as const satisfies GroceryIntent;
+const RANK_MILK = {
+  intent: 'RankStaple',
+  ...madeNow(MILK_STAPLE.id),
+} as const satisfies GroceryIntent;
+// An item's ID, which no staple has.
+const PIN_NO_STAPLE = {
+  intent: 'PinStaple',
+  ...madeNow(OTHER_ITEM_ID),
+} as const satisfies GroceryIntent;
+
 const READABLE = {
   SET_QUANTITY,
   SET_QUANTITY_AGAIN,
@@ -181,6 +236,11 @@ const READABLE = {
   MARK_OTHER_PURCHASED,
   RENAME_ITEM,
   SET_CATEGORY,
+  PIN_EGGS,
+  HIDE_EGGS,
+  RANK_EGGS,
+  RANK_MILK,
+  PIN_NO_STAPLE,
 };
 const UNREADABLE = [
   { case: "an intent this version doesn't know", intent: UNKNOWN_INTENT },
@@ -227,6 +287,24 @@ function pullWithoutWaiting(db: GroceryDb): void {
     .backendDB()
     .transaction(['serverItems', 'outbox'], 'readwrite');
   pull.objectStore('serverItems').put(PULLED_ITEM);
+  pull.objectStore('outbox').clear();
+}
+
+/** Keeps the staples as a pull does, at a cursor that no test's rows give. */
+async function keepStaples(
+  db: GroceryDb,
+  ...staples: LocalStaple[]
+): Promise<void> {
+  await db.meta.put({ key: 'catalog', value: { cursor: 7, staples } });
+}
+
+/** As pullWithoutWaiting, for the staples: PULLED_STAPLE and an empty outbox. */
+function pullStapleWithoutWaiting(db: GroceryDb): void {
+  const pull = db.backendDB().transaction(['meta', 'outbox'], 'readwrite');
+  pull.objectStore('meta').put({
+    key: 'catalog',
+    value: { cursor: 8, staples: [PULLED_STAPLE] },
+  });
   pull.objectStore('outbox').clear();
 }
 
@@ -309,6 +387,13 @@ describe('replayOutbox', () => {
     { case: 'an entry that changes nothing', intents: [NEED_AGAIN] },
     { case: 'a refused entry', intents: [ADD_EXISTING_ITEM] },
     { case: 'an unreadable entry', intents: [UNKNOWN_INTENT] },
+    // Each would be applied to an item that isn't its own.
+    { case: "a pin of the staple with the item's ID", intents: [PIN_EGGS] },
+    { case: "a hiding of the staple with the item's ID", intents: [HIDE_EGGS] },
+    {
+      case: "a ranking of the staple with the item's ID",
+      intents: [RANK_EGGS],
+    },
   ])('returns the very row it was given for $case', ({ intents }) => {
     const item = replayOutbox(
       SERVER_ITEM,
@@ -333,22 +418,22 @@ describe('replayOutbox', () => {
     });
   });
 
-  it.each(UNREADABLE)(
-    'skips $case and still applies the next',
-    ({ intent }) => {
-      const item = replayOutbox(
-        SERVER_ITEM,
-        entries(intent, SET_QUANTITY),
-        TEST_SHORT_NAME,
-      );
+  it.each([
+    ...UNREADABLE,
+    { case: "a pin of the staple with the item's ID", intent: PIN_EGGS },
+  ])('skips $case and still applies the next', ({ intent }) => {
+    const item = replayOutbox(
+      SERVER_ITEM,
+      entries(intent, SET_QUANTITY),
+      TEST_SHORT_NAME,
+    );
 
-      expect(item).toEqual({
-        ...SERVER_ITEM,
-        quantity: 4,
-        updatedAt: SET_QUANTITY.occurredAt,
-      });
-    },
-  );
+    expect(item).toEqual({
+      ...SERVER_ITEM,
+      quantity: 4,
+      updatedAt: SET_QUANTITY.occurredAt,
+    });
+  });
 
   it.each([
     {
@@ -607,6 +692,57 @@ describe('currentItem', () => {
     const item = await currentItem(db, ITEM_ID, TEST_SHORT_NAME);
 
     expect(item).toEqual(returns);
+  });
+});
+
+describe('currentStaples', () => {
+  it("applies the unsent intents for the kept staples oldest first, past an item's, and leaves the rest of each staple as it was", async () => {
+    const db = createTestDb();
+    await keepStaples(db, EGGS_STAPLE, MILK_STAPLE);
+    await addToOutbox(db, PIN_EGGS, RANK_MILK, MARK_OTHER_PURCHASED, HIDE_EGGS);
+
+    expect(await currentStaples(db)).toEqual([
+      { ...EGGS_STAPLE, placement: 'hidden' },
+      { ...MILK_STAPLE, placement: 'ranked' },
+    ]);
+  });
+
+  it("passes over a pin for no staple and an intent it can't read, and still applies the next", async () => {
+    const db = createTestDb();
+    await keepStaples(db, EGGS_STAPLE);
+    await addToOutbox(db, PIN_NO_STAPLE, UNKNOWN_INTENT, PIN_EGGS);
+
+    expect(await currentStaples(db)).toEqual([
+      { ...EGGS_STAPLE, placement: 'pinned' },
+    ]);
+  });
+
+  it('is empty on a device with no catalog, though a pin waits', async () => {
+    const db = createTestDb();
+    await addToOutbox(db, PIN_EGGS);
+
+    expect(await currentStaples(db)).toEqual([]);
+  });
+
+  // The pull takes the pin out of the outbox, so a read of the entries after
+  // it, beside the staples from before it, would show neither.
+  it('reads the staples and the entries at one moment, before a write made between the two reads', async () => {
+    const db = createTestDb();
+    await keepStaples(db, EGGS_STAPLE);
+    await addToOutbox(db, PIN_EGGS);
+    const readRow = db.meta.get.bind(db.meta);
+    vi.spyOn(db.meta, 'get').mockImplementationOnce(
+      // Cast for the reason that currentItem's test gives.
+      ((key: MetaKey) =>
+        readRow(key).then((row) => {
+          pullStapleWithoutWaiting(db);
+          return row;
+        })) as typeof db.meta.get,
+    );
+
+    expect(await currentStaples(db)).toEqual([
+      { ...EGGS_STAPLE, placement: 'pinned' },
+    ]);
   });
 });
 

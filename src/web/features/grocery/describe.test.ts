@@ -80,6 +80,22 @@ const MOVE_MILK = {
   itemId: MILK_ID,
   category: 'dairy',
 } as const satisfies GroceryIntent;
+// For a staple whose ID the milk has too, as a staple can have an item's.
+const PIN_STAPLE = {
+  intent: 'PinStaple',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+} as const satisfies GroceryIntent;
+const HIDE_STAPLE = {
+  intent: 'HideStaple',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+} as const satisfies GroceryIntent;
+const RANK_STAPLE = {
+  intent: 'RankStaple',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+} as const satisfies GroceryIntent;
 // A newer app's move to a category this version doesn't know, which a
 // rollback can leave in the outbox. The type can't describe it either.
 const MOVE_MILK_TO_A_NEWER_CATEGORY = {
@@ -351,6 +367,32 @@ describe('describeRejected', () => {
     ).toBe(says);
   });
 
+  // The name at hand is an item's, and the staple may have another.
+  it.each([
+    {
+      intent: PIN_STAPLE,
+      says: "Pinning a staple didn't go through: the server has no such staple.",
+    },
+    {
+      intent: HIDE_STAPLE,
+      says: "Hiding a staple didn't go through: the server has no such staple.",
+    },
+    {
+      intent: RANK_STAPLE,
+      says: "Putting a staple back in the ranking didn't go through: the server has no such staple.",
+    },
+  ])(
+    "says what $intent.intent tried, with an item's name at hand and without",
+    ({ intent, says }) => {
+      const change = { intent, reason: 'staple-not-found' };
+
+      expect([
+        describeRejected(change, 'Milk'),
+        describeRejected(change, undefined),
+      ]).toEqual([says, says]);
+    },
+  );
+
   it('calls the item an item when the device has no name for it', () => {
     expect(
       describeRejected(
@@ -415,6 +457,10 @@ describe('describeRefusal', () => {
     { reason: 'item-deleted', says: 'That item is no longer on the list.' },
     { reason: 'item-not-found', says: 'That item is no longer on the list.' },
     { reason: 'item-exists', says: 'That item is already on the list.' },
+    {
+      reason: 'staple-not-found',
+      says: 'That staple is no longer in the catalog.',
+    },
     {
       reason: 'not-set-up',
       says: "This device can't change the list until it has a name and has synced once.",

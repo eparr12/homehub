@@ -160,6 +160,34 @@ describe('upsert and findByName', () => {
   });
 });
 
+describe('get', () => {
+  it.each([
+    { what: 'a ranked staple', staple: RANKED },
+    { what: 'a pinned staple', staple: PINNED },
+    {
+      what: 'a hidden staple with a count of 0 and no time',
+      staple: HIDDEN_AT_0,
+    },
+    {
+      what: "a staple that only a newer image's schema takes",
+      staple: FROM_A_NEWER_IMAGE,
+    },
+  ])('finds $what by its ID, equal to the one stored', async ({ staple }) => {
+    const { repo } = await openRepo();
+    repo.upsert(stapleNumbered(9), 1);
+    repo.upsert(staple, 1);
+
+    expect(repo.get(staple.id)).toEqual(staple);
+  });
+
+  it('finds nothing by an ID that no staple has', async () => {
+    const { repo } = await openRepo();
+    repo.upsert(RANKED, 1);
+
+    expect(repo.get(testId(9))).toBeUndefined();
+  });
+});
+
 describe('findByName', () => {
   it.each(['Eggs', 'eggs', 'EGGS', 'eGgS'])(
     'finds Eggs, as it was stored, by the name %s',

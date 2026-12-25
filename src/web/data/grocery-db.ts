@@ -1,6 +1,7 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 import type { KeptPhoto } from './photo-list.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
 
@@ -27,10 +28,19 @@ export interface RejectedChange {
   readonly rejectedAt: string;
 }
 
+/** The server's staples as the last pull left them, the hidden ones too. */
+export interface KeptCatalog {
+  /** The version the device has every change of a staple up to. */
+  readonly cursor: number;
+  readonly staples: readonly LocalStaple[];
+}
+
 /** What the device knows about itself, and the kind of value each key holds. */
 interface MetaValues {
-  /** The version the device has every change up to: the last pull's cursor. */
+  /** The version the device has every change of an item up to. */
   readonly cursor: number;
+  /** In one row, read whole each time, because it's a few hundred staples. */
+  readonly catalog: KeptCatalog;
   /** Who uses the device, as the server's identity names them (SEC-3). */
   readonly shortName: string;
   /** Where its changes are made, such as alex-phone. */

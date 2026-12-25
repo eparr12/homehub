@@ -1,14 +1,19 @@
 import {
-  type GroceryIntent,
   groceryIntentSchema,
+  type ItemIntent,
 } from '../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../shared/grocery/item.ts';
 import {
   applyIntent,
   type RejectionReason,
 } from '../../shared/grocery/reducer.ts';
+import {
+  applyStapleIntent,
+  isStapleIntent,
+} from '../../shared/grocery/staples.ts';
 import { type GroceryDb, type OutboxEntry, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 
 /**
  * The item as this device shows it: the server's row, or none, with each
@@ -17,8 +22,10 @@ import type { LocalItem } from './local-item.ts';
  * is one whose intent groceryIntentSchema can't read, such as a newer app's
  * left by a rollback, and the entries after it still apply. Neither leaves
  * the outbox: a refusal on a device is a preview, and only the server's answer
- * settles an entry (SYNC-9). When nothing changes, it returns the very object
- * it was given.
+ * settles an entry (SYNC-9). An intent for a staple is skipped too, because it
+ * can carry this item's ID: the migration that made the catalog gave staples
+ * the IDs of items. When nothing changes, it returns the very object it was
+ * given.
  */
 export function replayOutbox(
   serverItem: LocalItem | undefined,
@@ -27,7 +34,8 @@ export function replayOutbox(
 ): LocalItem | undefined {
   return entries.reduce((item, entry) => {
     const intent = groceryIntentSchema.safeParse(entry.intent);
-    return intent.success ? applyOrSkip(item, intent.data, actor) : item;
+    if (!intent.success || isStapleIntent(intent.data)) return item;
+    return applyOrSkip(item, intent.data, actor);
   }, serverItem);
 }
 
@@ -47,6 +55,41 @@ export function currentItem(
     const serverItem = await db.serverItems.get(itemId);
     return replayOutbox(serverItem, await entriesFor(db, [itemId]), actor);
   });
+}
+
+/**
+ * Every staple as this device has it, the hidden ones too: the server's, as
+ * the last pull left them, with the outbox's unsent intents for a staple
+ * applied in turn (SYNC-3, SYNC-8). They're applied at each read and kept
+ * nowhere, so there's nothing to refresh, as items has to be.
+ */
+export function currentStaples(db: GroceryDb): Promise<LocalStaple[]> {
+  // One transaction, for currentItem's reason.
+  return db.transaction('r', [db.meta, db.outbox], async () => {
+    const catalog = await readMeta(db, 'catalog');
+    const entries = await db.outbox.orderBy('seq').toArray();
+    return replayStaples(catalog?.staples ?? [], entries);
+  });
+}
+
+/**
+ * The staples with each entry's intent for one of them applied. An entry for
+ * an item, for a staple the device doesn't have, or that this version can't
+ * read is skipped, and stays in the outbox, as replayOutbox says.
+ */
+function replayStaples(
+  staples: readonly LocalStaple[],
+  entries: readonly OutboxEntry[],
+): LocalStaple[] {
+  const current = new Map(staples.map((staple) => [staple.id, staple]));
+  for (const entry of entries) {
+    const intent = groceryIntentSchema.safeParse(entry.intent);
+    if (!intent.success || !isStapleIntent(intent.data)) continue;
+    const staple = current.get(intent.data.itemId);
+    const outcome = applyStapleIntent(staple, intent.data);
+    if (outcome.ok) current.set(outcome.staple.id, outcome.staple);
+  }
+  return [...current.values()];
 }
 
 /**
@@ -134,7 +177,7 @@ export type LocalItemOutcome =
  */
 export function applyToLocalItem(
   item: LocalItem | undefined,
-  intent: GroceryIntent,
+  intent: ItemIntent,
   actor: string,
 ): LocalItemOutcome {
   return applyIntent(item as GroceryItem | undefined, intent, actor);
@@ -143,7 +186,7 @@ export function applyToLocalItem(
 /** The item once the intent applies, or as it was when the reducer refuses it. */
 function applyOrSkip(
   item: LocalItem | undefined,
-  intent: GroceryIntent,
+  intent: ItemIntent,
   actor: string,
 ): LocalItem | undefined {
   const outcome = applyToLocalItem(item, intent, actor);

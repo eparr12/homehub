@@ -131,7 +131,7 @@ The web app is one React 19 codebase with a wall layout and a phone layout.
 Sync is the riskiest code in HomeHub, so any change that touches it follows these rules and gets the closest review (AI-6).
 
 - **SYNC-1** Every local change and its outbox entry are written in one Dexie transaction, and nothing inside a Dexie transaction awaits the network.
-- **SYNC-2** Mutations express intent (AddItem, MarkPurchased, NeedAgain, SetQuantity, EditNotes, DeleteItem, RenameItem, SetCategory), never whole-row overwrites.
+- **SYNC-2** Mutations express intent (AddItem, MarkPurchased, NeedAgain, SetQuantity, EditNotes, DeleteItem, RenameItem, SetCategory, PinStaple, HideStaple, RankStaple), never whole-row overwrites.
 - **SYNC-3** The intent reducer in src/shared is the only definition of what each intent does; the client and the server both call it.
 - **SYNC-4** Every mutation carries a client-generated UUIDv7 mutationId, and the server applies each mutationId at most once.
 - **SYNC-5** The sync_state version bump and the data writes share one SQLite transaction, and every row the transaction changes is stamped with the new version.

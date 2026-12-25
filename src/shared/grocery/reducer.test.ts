@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from 'vitest';
-import type { GroceryIntent } from './intents.ts';
+import type { GroceryIntent, ItemIntent } from './intents.ts';
 import { groceryItemSchema, type GroceryItem } from './item.ts';
 import { applyIntent } from './reducer.ts';
 
@@ -398,7 +398,7 @@ const TRIP = [
 /** The item applyIntent returns, in a case where the table says it applies. */
 function appliedItem(
   item: GroceryItem | undefined,
-  intent: GroceryIntent,
+  intent: ItemIntent,
 ): GroceryItem {
   const result = applyIntent(item, intent, ACTOR);
   assert(result.ok, `applyIntent refused ${intent.intent}`);
