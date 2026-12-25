@@ -4,6 +4,7 @@ import { type MeResponse, meResponseSchema } from '../../shared/me.ts';
 import { problemSchema } from '../../shared/problem.ts';
 import type { ApiClient } from './api-client.ts';
 import { localItemSchema } from './local-item.ts';
+import { localStapleSchema } from './local-staple.ts';
 
 /**
  * How long a sync request has, from sending it to the last byte of its
@@ -35,10 +36,10 @@ const pushResultSchema = z.discriminatedUnion('status', [
 ]);
 
 // What this version reads of a 200, which is all the sync uses: a field it
-// doesn't know is dropped, and a pulled row is read loosely and kept whole
-// (local-item.ts). A 200 that it still can't read is unreadable, never
-// guessed at. They're exported for the test that reads them as the browser
-// does, without compiled parsers.
+// doesn't know is dropped, and a pulled row or staple is read loosely and
+// kept whole (local-item.ts). A 200 that it still can't read is unreadable,
+// never guessed at. They're exported for the test that reads them as the
+// browser does, without compiled parsers.
 export const pushAnswerSchema = z.object({
   results: z.array(pushResultSchema),
 });
@@ -46,12 +47,23 @@ export const pullAnswerSchema = z.object({
   items: z.array(localItemSchema),
   cursor: z.int().nonnegative(),
   hasMore: z.boolean(),
+  // Missing from the answer of a server from before the staples, which a
+  // rollback brings back.
+  catalog: z
+    .object({
+      staples: z.array(localStapleSchema),
+      cursor: z.int().nonnegative(),
+    })
+    .optional(),
 });
 
 /** A push's 200: one result for each mutation, in the batch's order. */
 export type PushAnswer = z.infer<typeof pushAnswerSchema>;
 
-/** A pull's 200: a page of rows, where the next pull starts, and whether more is waiting. */
+/**
+ * A pull's 200: a page of rows and one of staples, each with where its next
+ * pull starts, and whether more of either is waiting.
+ */
 export type PullAnswer = z.infer<typeof pullAnswerSchema>;
 
 /**
@@ -84,8 +96,14 @@ export interface SyncApi {
   readonly push: (
     mutations: readonly GroceryIntent[],
   ) => Promise<SyncAnswer<PushAnswer>>;
-  /** GET /api/grocery/sync/pull: the rows changed after version since. */
-  readonly pull: (since: number) => Promise<SyncAnswer<PullAnswer>>;
+  /**
+   * GET /api/grocery/sync/pull: the rows changed after version since, and the
+   * staples changed after version catalogSince. It always sends both.
+   */
+  readonly pull: (
+    since: number,
+    catalogSince: number,
+  ) => Promise<SyncAnswer<PullAnswer>>;
 }
 
 // What a request settles from: its status, and its whole body as text.
@@ -125,10 +143,16 @@ export function createSyncApi(
         pushAnswerSchema,
         timeoutMs,
       ),
-    // A query string is text, which the server reads back as digits.
-    pull: (since) =>
+    // A query string is text, which the server reads back as digits. The
+    // client's type wants since as text, and catalogSince, which can be left
+    // out, as the number that its schema returns: both arrive as digits.
+    pull: (since, catalogSince) =>
       settle(
-        (init) => sync.pull.$get({ query: { since: String(since) } }, { init }),
+        (init) =>
+          sync.pull.$get(
+            { query: { since: String(since), catalogSince } },
+            { init },
+          ),
         pullAnswerSchema,
         timeoutMs,
       ),

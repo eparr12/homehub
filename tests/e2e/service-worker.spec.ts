@@ -16,7 +16,7 @@ const HEALTH_UNREACHABLE = new RegExp(
 // so a later sync never asks /api/me, and with nothing in the outbox it
 // pushes nothing. The browser logs each failed request, so the test fails if
 // the built app doesn't start the sync.
-const SYNC_URL = `${ANY_TEST_SERVER_ORIGIN}/api/grocery/sync/pull\\?since=\\d+`;
+const SYNC_URL = `${ANY_TEST_SERVER_ORIGIN}/api/grocery/sync/pull\\?since=\\d+&catalogSince=\\d+`;
 const SYNC_UNREACHABLE = new RegExp(
   `^console error at ${SYNC_URL}: Failed to load resource: `,
 );

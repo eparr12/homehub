@@ -14,6 +14,7 @@ import { type AppData, AppDataContext } from './app-data.ts';
 import type { NewItem } from './grocery-actions.ts';
 import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 import { createTestAppData } from './test-app-data.ts';
 import {
   createRunningClock,
@@ -31,6 +32,7 @@ import { useGroceryItems } from './use-grocery-items.ts';
 import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
+import { useStaples } from './use-staples.ts';
 import { useSyncStatus } from './use-sync-status.ts';
 import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
@@ -119,6 +121,33 @@ const DELETE_EGGS_ON_THE_WALL = {
   occurredAt: '2026-11-28T15:20:41.877Z',
   device: WALL,
 } as const satisfies GroceryIntent;
+
+// The server's staples: a ranked one, a hidden one, and one from a newer
+// server, with a placement off this version's list and a field it has never
+// heard of.
+const EGGS_STAPLE: LocalStaple = {
+  id: '01a1c09e-2b7d-7f16-8a35-c4e90d1b7f62',
+  name: 'Eggs',
+  category: 'dairy',
+  purchaseCount: 12,
+  lastPurchasedAt: '2026-11-21T11:20:05.120Z',
+  placement: 'ranked',
+};
+const HIDDEN_MILK_STAPLE: LocalStaple = {
+  ...EGGS_STAPLE,
+  id: '01a1c09e-4c8a-7d21-9b60-7e5f3a2c1d84',
+  name: 'Milk',
+  purchaseCount: 31,
+  placement: 'hidden',
+};
+const WIPES_STAPLE_FROM_A_NEWER_SERVER: LocalStaple = {
+  ...EGGS_STAPLE,
+  id: '01a1c09e-6e3f-7a58-8c12-d90b4f7e2a35',
+  name: 'Wipes',
+  category: 'baby',
+  placement: 'seasonal',
+  everyDays: 9,
+};
 
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
@@ -522,6 +551,52 @@ describe('useItemName', () => {
   });
 });
 
+describe('useStaples', () => {
+  it("is undefined until its first read, then empty, and then every staple that a sync brings, a hidden one and a newer server's too", async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useStaples);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+    const beforeTheSync = result.current;
+    app.server.putStaple(EGGS_STAPLE);
+    app.server.putStaple(HIDDEN_MILK_STAPLE);
+    app.server.putStaple(WIPES_STAPLE_FROM_A_NEWER_SERVER);
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toEqual([
+        EGGS_STAPLE,
+        HIDDEN_MILK_STAPLE,
+        WIPES_STAPLE_FROM_A_NEWER_SERVER,
+      ]);
+    });
+    expect({ first, beforeTheSync }).toEqual({
+      first: undefined,
+      beforeTheSync: [],
+    });
+  });
+
+  it('shows a pin as soon as an action has queued it, before any sync', async () => {
+    const app = createTestAppData();
+    app.server.putStaple(EGGS_STAPLE);
+    await app.syncOnce();
+    await setUpDevice(app.db);
+    const { result } = renderWithData(app, useStaples);
+    await waitFor(() => {
+      expect(result.current).toEqual([EGGS_STAPLE]);
+    });
+
+    await app.actions.pinStaple(EGGS_STAPLE.id);
+
+    await waitFor(() => {
+      expect(result.current).toEqual([{ ...EGGS_STAPLE, placement: 'pinned' }]);
+    });
+  });
+});
+
 describe('useThemeKey', () => {
   it('is undefined until its first read, and then null while no answer is kept', async () => {
     const app = createTestAppData();
@@ -663,7 +738,11 @@ describe('useTryAgain', () => {
     expect({ stoppedBefore, stopped, requests: app.server.requests }).toEqual({
       stoppedBefore: NOT_ALLOWED,
       stopped: undefined,
-      requests: [{ kind: 'me' }, { kind: 'me' }, { kind: 'pull', since: 0 }],
+      requests: [
+        { kind: 'me' },
+        { kind: 'me' },
+        { kind: 'pull', since: 0, catalogSince: 0 },
+      ],
     });
   });
 });
@@ -826,6 +905,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useGroceryActions', useHook: useGroceryActions },
     { name: 'useTryAgain', useHook: useTryAgain },
     { name: 'useItemName', useHook: () => useItemName(MILK.id) },
+    { name: 'useStaples', useHook: useStaples },
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },

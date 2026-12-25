@@ -13,7 +13,7 @@ export const MAX_PUSH_MUTATIONS = 25;
 /**
  * The reason a push gives an entry the intent schema can't read, such as a
  * newer app's intent that an older server meets after a rollback. It isn't one
- * of REJECTION_REASONS, which lists what applyIntent returns.
+ * of REJECTION_REASONS, which lists what the reducers return.
  */
 export const INVALID_MUTATION_REASON = 'invalid-mutation';
 

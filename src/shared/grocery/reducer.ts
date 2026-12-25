@@ -1,15 +1,17 @@
-import type { GroceryIntent } from './intents.ts';
+import type { ItemIntent } from './intents.ts';
 import type { GroceryItem } from './item.ts';
 
 /**
- * Why applyIntent refuses an intent. The server records a reason with its
- * mutation and a client keeps it with the change it shows as refused, so a
- * reason is added and never renamed or removed (SYNC-10).
+ * Why applyIntent, or staples.ts's applyStapleIntent, refuses an intent. The
+ * server records a reason with its mutation and a client keeps it with the
+ * change it shows as refused, so a reason is added and never renamed or
+ * removed (SYNC-10).
  */
 export const REJECTION_REASONS = [
   'item-not-found',
   'item-deleted',
   'item-exists',
+  'staple-not-found',
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
@@ -19,13 +21,14 @@ export type ApplyIntentResult =
   | { readonly ok: true; readonly item: GroceryItem }
   | { readonly ok: false; readonly reason: RejectionReason };
 
-type AddItem = Extract<GroceryIntent, { intent: 'AddItem' }>;
+type AddItem = Extract<ItemIntent, { intent: 'AddItem' }>;
 // The intents that change an item that's already there.
-type ItemChange = Exclude<GroceryIntent, { intent: 'AddItem' }>;
+type ItemChange = Exclude<ItemIntent, { intent: 'AddItem' }>;
 
 /**
  * Applies an intent to the item it names: the one definition of what each
- * intent does, which the client and the server both call (SYNC-3).
+ * intent for an item does, which the client and the server both call
+ * (SYNC-3). staples.ts has the one for a staple's.
  *
  * The item is the one whose id is the intent's itemId, or undefined when there
  * is none. The actor is the short name of whoever made the change, which the
@@ -40,7 +43,7 @@ type ItemChange = Exclude<GroceryIntent, { intent: 'AddItem' }>;
  */
 export function applyIntent(
   item: GroceryItem | undefined,
-  intent: GroceryIntent,
+  intent: ItemIntent,
   actor: string,
 ): ApplyIntentResult {
   if (item !== undefined && item.id !== intent.itemId) {
@@ -83,7 +86,7 @@ function addedItem(intent: AddItem, actor: string): GroceryItem {
 }
 
 // No default branch: with the explicit return type, an intent that has no
-// case, such as a ninth one added to the union, fails the typecheck (TS2366).
+// case, such as a new one added to the union, fails the typecheck (TS2366).
 // A change the list already shows is no change, and nobody gets a notice for
 // it. Values are compared exactly, so a name that differs only in a capital
 // letter is a change.

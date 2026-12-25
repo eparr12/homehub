@@ -78,7 +78,9 @@ export function describeStop(stop: SyncStopReason): string {
 /**
  * What a change the server refused tried, and why it didn't go through.
  * itemName is the item's name on the server's row, a deleted item's too, or
- * undefined while the device has no such row; an AddItem carries its own.
+ * undefined while the device has no such row; an AddItem carries its own. A
+ * change to a staple names neither: its ID can be an item's too, whose name
+ * the staple may not have.
  */
 export function describeRejected(
   change: Pick<RejectedChange, 'intent' | 'reason'>,
@@ -108,6 +110,12 @@ function describeAttempt(intent: GroceryIntent, itemName: string): string {
       // Through listedCategory, as the list names it: a rollback can leave a
       // newer app's move to a category this version doesn't know.
       return `Moving ${itemName} to ${CATEGORY_LABELS[listedCategory(intent.category)]}`;
+    case 'PinStaple':
+      return 'Pinning a staple';
+    case 'HideStaple':
+      return 'Hiding a staple';
+    case 'RankStaple':
+      return 'Putting a staple back in the ranking';
     default:
       // A newer app's intent, which a rollback can leave in the outbox: the
       // outbox's type can't tell.
@@ -125,6 +133,8 @@ function describeReason(reason: string): string {
       return 'the server has no such item';
     case 'item-exists':
       return "it's already on the list";
+    case 'staple-not-found':
+      return 'the server has no such staple';
     case INVALID_MUTATION_REASON:
       return "the server couldn't read the change";
     default:
@@ -142,6 +152,8 @@ export function describeRefusal(reason: GroceryActionReason): string {
       return 'That item is no longer on the list.';
     case 'item-exists':
       return 'That item is already on the list.';
+    case 'staple-not-found':
+      return 'That staple is no longer in the catalog.';
     case 'not-set-up':
       return "This device can't change the list until it has a name and has synced once.";
     case 'invalid-input':

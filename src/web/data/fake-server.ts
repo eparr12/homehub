@@ -1,7 +1,15 @@
 import { Dexie, type Transaction } from 'dexie';
 import { expect, onTestFinished } from 'vitest';
 import type { z } from 'zod';
-import type { GroceryIntent } from '../../shared/grocery/intents.ts';
+import type {
+  GroceryIntent,
+  ItemIntent,
+  StapleIntent,
+} from '../../shared/grocery/intents.ts';
+import {
+  applyStapleIntent,
+  isStapleIntent,
+} from '../../shared/grocery/staples.ts';
 import {
   INVALID_MUTATION_REASON,
   pullQuerySchema,
@@ -9,6 +17,7 @@ import {
 } from '../../shared/grocery/sync.ts';
 import { type MeResponse, meResponseSchema } from '../../shared/me.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 import { applyToLocalItem } from './replay.ts';
 import {
   type PullAnswer,
@@ -37,11 +46,21 @@ const HTTP_BAD_REQUEST = 400;
 export type SentRequest =
   | { readonly kind: 'me' }
   | { readonly kind: 'push'; readonly mutations: readonly GroceryIntent[] }
-  | { readonly kind: 'pull'; readonly since: number };
+  | {
+      readonly kind: 'pull';
+      readonly since: number;
+      readonly catalogSince: number;
+    };
 
 /** A row as the stand-in keeps it, with the version of the push that last changed it (SYNC-5). */
 export interface ServerRow {
   readonly item: LocalItem;
+  readonly syncVersion: number;
+}
+
+// A staple as the stand-in keeps it, as ServerRow is an item.
+interface ServerStaple {
+  readonly staple: LocalStaple;
   readonly syncVersion: number;
 }
 
@@ -57,9 +76,11 @@ export type RequestKind = keyof Answers;
 /**
  * The server's sync as the client sees it, in memory, for the data layer's
  * tests: the push and the pull as docs/project-overview.md describes them
- * (Server), on the shared reducer, with ways for a test to make them go
+ * (Server), on the shared reducers, with ways for a test to make them go
  * wrong. It's the client's stand-in, so a change to the server's sync is
- * made here too.
+ * made here too. Only the counting isn't: a check-off here counts no purchase,
+ * because a device never counts, and only reads what the server has counted.
+ * A test brings a count with putStaple.
  */
 export interface FakeServer {
   /** The sync's requests, which this server answers: the SyncApi a sync takes. */
@@ -75,6 +96,8 @@ export interface FakeServer {
   ) => void;
   /** Stores the row whole, at a version of its own, as only a newer server would write it. */
   readonly putRow: (row: LocalItem) => void;
+  /** Stores the staple whole, at a version of its own, as a push that counted a purchase would, or a newer server. */
+  readonly putStaple: (staple: LocalStaple) => void;
   /** Answers the next request of this kind with answer, a problem or a body of the test's own, and changes nothing. */
   readonly answerNext: <K extends RequestKind>(
     kind: K,
@@ -92,7 +115,7 @@ export interface FakeServer {
 
 /** How the stand-in pages a pull. */
 export interface FakeServerOptions {
-  /** How many rows a pull asks for; a page runs on to the end of its last version. */
+  /** How many rows a pull asks for, and how many staples; a page runs on to the end of its last version. */
   readonly pageSize?: number;
 }
 
@@ -122,6 +145,7 @@ export function createFakeServer({
   pageSize = DEFAULT_PAGE_SIZE,
 }: FakeServerOptions = {}): FakeServer {
   const rows = new Map<string, ServerRow>();
+  const staples = new Map<string, ServerStaple>();
   const recordedResults = new Map<string, RecordedResult>();
   const refusals = new Map<string, string>();
   const requests: SentRequest[] = [];
@@ -164,6 +188,13 @@ export function createFakeServer({
     );
   }
 
+  function sortedStaples(): ServerStaple[] {
+    return [...staples.values()].toSorted(
+      (a, b) =>
+        a.syncVersion - b.syncVersion || a.staple.id.localeCompare(b.staple.id),
+    );
+  }
+
   // As the service's push: one version for the batch, and each mutation in
   // order, applied once by its ID (SYNC-4, SYNC-5).
   function applyPush(
@@ -201,30 +232,69 @@ export function createFakeServer({
   ): RecordedResult {
     const reason = refusals.get(mutation.mutationId);
     if (reason !== undefined) return { status: 'rejected', reason };
-    const item = rows.get(mutation.itemId)?.item;
-    const outcome = applyToLocalItem(item, mutation, actor);
+    return isStapleIntent(mutation)
+      ? placeStaple(mutation, syncVersion)
+      : changeItem(mutation, actor, syncVersion);
+  }
+
+  function changeItem(
+    intent: ItemIntent,
+    actor: string,
+    syncVersion: number,
+  ): RecordedResult {
+    const item = rows.get(intent.itemId)?.item;
+    const outcome = applyToLocalItem(item, intent, actor);
     if (!outcome.ok) return { status: 'rejected', reason: outcome.reason };
     // The very item back is no change, and the row keeps its version.
     if (outcome.item !== item) {
-      rows.set(mutation.itemId, { item: outcome.item, syncVersion });
+      rows.set(intent.itemId, { item: outcome.item, syncVersion });
     }
     return APPLIED;
   }
 
-  // As the repo's page: at least pageSize rows when that many are waiting,
+  function placeStaple(
+    intent: StapleIntent,
+    syncVersion: number,
+  ): RecordedResult {
+    const staple = staples.get(intent.itemId)?.staple;
+    const outcome = applyStapleIntent(staple, intent);
+    if (!outcome.ok) return { status: 'rejected', reason: outcome.reason };
+    if (outcome.staple !== staple) {
+      staples.set(intent.itemId, { staple: outcome.staple, syncVersion });
+    }
+    return APPLIED;
+  }
+
+  // As the service's pull: a page of the items and one of the staples, each
+  // from its own version, and one hasMore for the two.
+  function readPage(since: number, catalogSince: number) {
+    const items = pageOf(sortedRows(), since);
+    const catalog = pageOf(sortedStaples(), catalogSince);
+    return {
+      items: items.page.map(({ item }) => item),
+      cursor: items.cursor,
+      hasMore: items.hasMore || catalog.hasMore,
+      catalog: {
+        staples: catalog.page.map(({ staple }) => staple),
+        cursor: catalog.cursor,
+      },
+    };
+  }
+
+  // As the repos' pages: at least pageSize rows when that many are waiting,
   // and on to the end of the last one's version (sync.md, A page ends where a
   // version ends).
-  function readPage(since: number) {
-    const changed = sortedRows().filter((row) => row.syncVersion > since);
+  function pageOf<Row extends { readonly syncVersion: number }>(
+    sorted: readonly Row[],
+    since: number,
+  ) {
+    const changed = sorted.filter((row) => row.syncVersion > since);
     const lastVersion =
       changed[pageSize - 1]?.syncVersion ?? Number.POSITIVE_INFINITY;
     const page = changed.filter((row) => row.syncVersion <= lastVersion);
     const cursor = page.at(-1)?.syncVersion ?? since;
-    return {
-      items: page.map(({ item }) => item),
-      cursor,
-      hasMore: changed.some((row) => row.syncVersion > cursor),
-    };
+    const hasMore = changed.some((row) => row.syncVersion > cursor);
+    return { page, cursor, hasMore };
   }
 
   function answerPush(mutations: readonly GroceryIntent[]): Answers['push'] {
@@ -239,16 +309,22 @@ export function createFakeServer({
     return read(pushAnswerSchema, throughJson({ syncVersion, results }));
   }
 
-  async function answerPull(since: number): Promise<Answers['pull']> {
+  async function answerPull(
+    since: number,
+    catalogSince: number,
+  ): Promise<Answers['pull']> {
     const atStart = pullStartCallback;
     pullStartCallback = undefined;
     await atStart?.();
     const answer = takeAnswer('pull');
     if (answer !== undefined) return answer;
-    const query = pullQuerySchema.safeParse({ since: String(since) });
+    const query = pullQuerySchema.safeParse({
+      since: String(since),
+      catalogSince: String(catalogSince),
+    });
     if (!query.success) return BAD_REQUEST;
     // As JSON at once, so that what the callback changes isn't in the page.
-    const page = throughJson(readPage(query.data.since));
+    const page = throughJson(readPage(since, catalogSince));
     const atPageRead = pageReadCallback;
     pageReadCallback = undefined;
     await atPageRead?.();
@@ -283,7 +359,10 @@ export function createFakeServer({
         { kind: 'push', mutations: [...mutations] },
         () => takeAnswer('push') ?? answerPush(mutations),
       ),
-    pull: (since) => handle({ kind: 'pull', since }, () => answerPull(since)),
+    pull: (since, catalogSince) =>
+      handle({ kind: 'pull', since, catalogSince }, () =>
+        answerPull(since, catalogSince),
+      ),
   };
 
   return {
@@ -296,6 +375,10 @@ export function createFakeServer({
     putRow: (row) => {
       version += 1;
       rows.set(row.id, { item: row, syncVersion: version });
+    },
+    putStaple: (staple) => {
+      version += 1;
+      staples.set(staple.id, { staple, syncVersion: version });
     },
     answerNext: (kind, answer) => {
       nextAnswers[kind] = answer;

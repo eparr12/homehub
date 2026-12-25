@@ -285,6 +285,38 @@ const MARK_EGGS_TOMORROW = {
   occurredAt: '2026-11-29T16:08:41.530Z',
 } as const satisfies GroceryIntent;
 
+// For EGGS_STAPLE, by its ID.
+const PIN_EGGS = {
+  intent: 'PinStaple',
+  mutationId: mutationId(24),
+  itemId: testId(1),
+  occurredAt: LATER,
+  device: 'wall',
+} as const satisfies GroceryIntent;
+const RANK_EGGS = {
+  ...PIN_EGGS,
+  intent: 'RankStaple',
+  mutationId: mutationId(25),
+} as const satisfies GroceryIntent;
+const HIDE_EGGS = {
+  ...PIN_EGGS,
+  intent: 'HideStaple',
+  mutationId: mutationId(26),
+} as const satisfies GroceryIntent;
+const PIN_EGGS_AGAIN = {
+  ...PIN_EGGS,
+  mutationId: mutationId(27),
+  occurredAt: SENT_AGAIN_AT,
+} as const satisfies GroceryIntent;
+
+// For a staple with the eggs' own ID, as migration 0006 made the staples of
+// what we'd bought before it.
+const PIN_BY_THE_ITEMS_ID = {
+  ...PIN_EGGS,
+  mutationId: mutationId(28),
+  itemId: ADD_EGGS.itemId,
+} as const satisfies GroceryIntent;
+
 const PUSHED_INTENTS: readonly GroceryIntent[] = [
   ADD_MILK,
   ADD_EGGS,
@@ -310,6 +342,11 @@ const PUSHED_INTENTS: readonly GroceryIntent[] = [
   DELETE_MILK_UNDER_ADD_MILKS_ID,
   MARK_FROM_A_NEWER_IMAGE,
   MARK_EGGS_TOMORROW,
+  PIN_EGGS,
+  RANK_EGGS,
+  HIDE_EGGS,
+  PIN_EGGS_AGAIN,
+  PIN_BY_THE_ITEMS_ID,
 ];
 
 const MILK = itemFrom(ADD_MILK);
@@ -1371,6 +1408,117 @@ describe('push, counting what we buy', () => {
     expect({ tables: groceryTables(db), notices: notices.length }).toEqual({
       tables: before,
       notices: 1,
+    });
+  });
+});
+
+// What an intent makes of its staple is staples.test.ts's to test, and when
+// it's stored is catalog.test.ts's. Here: that the push hands the catalog each
+// intent for a staple, and records, counts and tells it as it does an item's.
+describe('push, for a staple', () => {
+  it('applies a pin, a ranking and a hiding in order, each on what the one before it left, and tells the devices once, with the item as it was', async () => {
+    const { db, repo, catalogRepo, service, notices } = await openService();
+    service.push([ADD_EGGS, MARK_EGGS], ACTOR);
+
+    const outcome = service.push([PIN_EGGS, RANK_EGGS, HIDE_EGGS], ACTOR);
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      staples: storedStaples(catalogRepo),
+      records: records(db),
+      notices,
+    }).toEqual({
+      outcome: {
+        syncVersion: 2,
+        results: [APPLIED, APPLIED, APPLIED],
+        changes: 3,
+      },
+      items: [{ syncVersion: 1, item: EGGS_CHECKED_OFF }],
+      staples: [
+        { syncVersion: 2, staple: { ...EGGS_STAPLE, placement: 'hidden' } },
+      ],
+      records: [ADD_EGGS, MARK_EGGS, PIN_EGGS, RANK_EGGS, HIDE_EGGS].map(
+        ({ mutationId: id }) => appliedRecord(id),
+      ),
+      notices: [
+        { syncVersion: 1, inTransaction: false },
+        { syncVersion: 2, inTransaction: false },
+      ],
+    });
+  });
+
+  it('applies a pin on a pinned staple as no change: recorded as applied, with the staple at its version and nobody told', async () => {
+    const { db, catalogRepo, service, notices } = await openService();
+    service.push([ADD_EGGS, MARK_EGGS, PIN_EGGS], ACTOR);
+
+    const outcome = service.push([PIN_EGGS_AGAIN], ACTOR);
+
+    expect({
+      outcome,
+      staples: storedStaples(catalogRepo),
+      lastRecord: records(db).at(-1),
+      notices,
+    }).toEqual({
+      outcome: { syncVersion: 2, results: [APPLIED], changes: 0 },
+      staples: [
+        { syncVersion: 1, staple: { ...EGGS_STAPLE, placement: 'pinned' } },
+      ],
+      lastRecord: appliedRecord(PIN_EGGS_AGAIN.mutationId),
+      notices: [{ syncVersion: 1, inTransaction: false }],
+    });
+  });
+
+  // Its first answer may never have arrived (SYNC-9).
+  it('records an intent for no staple as staple-not-found, and answers a retry with it again, though the staple is there by then', async () => {
+    const { db, catalogRepo, service } = await openService();
+    const first = service.push([PIN_EGGS], ACTOR);
+    service.push([ADD_EGGS, MARK_EGGS], ACTOR);
+
+    const retry = service.push([PIN_EGGS], ACTOR);
+
+    const refused = { status: 'rejected', reason: 'staple-not-found' };
+    expect({
+      first,
+      retry,
+      staples: storedStaples(catalogRepo),
+      records: records(db),
+    }).toEqual({
+      first: { syncVersion: 1, results: [refused], changes: 0 },
+      retry: { syncVersion: 3, results: [refused], changes: 0 },
+      staples: [{ syncVersion: 2, staple: EGGS_STAPLE }],
+      records: [
+        appliedRecord(ADD_EGGS.mutationId),
+        appliedRecord(MARK_EGGS.mutationId),
+        rejectedRecord(PIN_EGGS.mutationId, 'staple-not-found'),
+      ],
+    });
+  });
+
+  it("changes the staple alone for a staple's intent, and the item alone for an item's, when the two share an ID", async () => {
+    const { repo, catalogRepo, service } = await openService();
+    service.push([ADD_EGGS], ACTOR);
+    const staple: Staple = { ...EGGS_STAPLE, id: ADD_EGGS.itemId };
+    catalogRepo.upsert(staple, 1);
+
+    service.push([PIN_BY_THE_ITEMS_ID], ACTOR);
+    service.push([SET_EGGS_QUANTITY], ACTOR);
+
+    expect({
+      items: storedItems(repo),
+      staples: storedStaples(catalogRepo),
+    }).toEqual({
+      items: [
+        {
+          syncVersion: 3,
+          item: {
+            ...EGGS,
+            quantity: SET_EGGS_QUANTITY.quantity,
+            updatedAt: SET_EGGS_QUANTITY.occurredAt,
+          },
+        },
+      ],
+      staples: [{ syncVersion: 2, staple: { ...staple, placement: 'pinned' } }],
     });
   });
 });

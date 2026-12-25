@@ -13,7 +13,7 @@ const LIST_ROW = { database: 'homehub', table: 'meta', key: 'photos' };
 // browser logs it at its URL: the sync's pull, the theme's and the photo
 // list's.
 const REQUESTS_THAT_FAIL = [
-  String.raw`/api/grocery/sync/pull\?since=\d+`,
+  String.raw`/api/grocery/sync/pull\?since=\d+&catalogSince=\d+`,
   '/api/themes/current',
   LIST_PATH,
 ].map(

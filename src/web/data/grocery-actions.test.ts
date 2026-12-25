@@ -14,6 +14,7 @@ import {
   type RejectedChange,
 } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 import { refreshItems } from './replay.ts';
 import {
   createTestClock,
@@ -73,6 +74,16 @@ const EGGS_FROM_A_NEWER_SERVER: LocalItem = {
   category: 'baby',
 };
 
+// The server's staple of the eggs, which the item's ID doesn't name.
+const EGGS_STAPLE: LocalStaple = {
+  id: '01a1c09e-2b7d-7f16-8a35-c4e90d1b7f62',
+  name: 'Eggs',
+  category: 'dairy',
+  purchaseCount: 12,
+  lastPurchasedAt: '2026-11-21T11:20:05.120Z',
+  placement: 'ranked',
+};
+
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
   name: 'Bread',
@@ -119,6 +130,11 @@ function changeToEggs(n: number) {
   };
 }
 
+/** What a change to the eggs' staple carries, as changeToEggs says. */
+function changeToEggsStaple(n: number) {
+  return { ...changeToEggs(n), itemId: EGGS_STAPLE.id };
+}
+
 /** A check-off of the eggs that the server refused, kept under its entry's seq. */
 function refusedCheckOff(seq: number): RejectedChange {
   return {
@@ -144,6 +160,16 @@ async function createDevice(...serverItems: LocalItem[]): Promise<GroceryDb> {
     db,
     serverItems.map(({ id }) => id),
   );
+  return db;
+}
+
+/** A set-up device with the eggs on its list and this staple, as a pull keeps it. */
+async function createDeviceWithStaple(staple: LocalStaple): Promise<GroceryDb> {
+  const db = await createDevice(EGGS);
+  await db.meta.put({
+    key: 'catalog',
+    value: { cursor: 7, staples: [staple] },
+  });
   return db;
 }
 
@@ -715,6 +741,120 @@ describe('a rename and a move', () => {
       const result = await act(actions);
 
       expect(result).toEqual({ ok: false, reason: 'item-deleted' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('a pin, a hiding and a ranking of a staple', () => {
+  // The pin comes last, so that the staple doesn't end where the kept one
+  // stands: a write to the kept one would show.
+  it('queues each in order, tells the sync of each, and leaves every other table as it was', async () => {
+    const db = await createDeviceWithStaple(EGGS_STAPLE);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const results = [
+      await actions.hideStaple(EGGS_STAPLE.id),
+      await actions.rankStaple(EGGS_STAPLE.id),
+      await actions.pinStaple(EGGS_STAPLE.id),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(await readTables(db)).toEqual({
+      ...before,
+      outbox: [
+        { seq: 1, intent: { intent: 'HideStaple', ...changeToEggsStaple(1) } },
+        { seq: 2, intent: { intent: 'RankStaple', ...changeToEggsStaple(2) } },
+        { seq: 3, intent: { intent: 'PinStaple', ...changeToEggsStaple(3) } },
+      ],
+    });
+    expect(onQueued).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    {
+      placement: 'pinned',
+      act: (actions: GroceryActions) => actions.pinStaple(EGGS_STAPLE.id),
+    },
+    {
+      placement: 'hidden',
+      act: (actions: GroceryActions) => actions.hideStaple(EGGS_STAPLE.id),
+    },
+    {
+      placement: 'ranked',
+      act: (actions: GroceryActions) => actions.rankStaple(EGGS_STAPLE.id),
+    },
+  ])(
+    'answers ok for a staple that is $placement already, and writes nothing and never calls onQueued',
+    async ({ placement, act }) => {
+      const db = await createDeviceWithStaple({ ...EGGS_STAPLE, placement });
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  // The kept staple still says ranked, and only the outbox says it's pinned.
+  it('queues one pin for two of one staple before a sync', async () => {
+    const db = await createDeviceWithStaple(EGGS_STAPLE);
+    const { actions, onQueued } = createActions(db);
+
+    const results = [
+      await actions.pinStaple(EGGS_STAPLE.id),
+      await actions.pinStaple(EGGS_STAPLE.id),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { intent: 'PinStaple', ...changeToEggsStaple(1) } },
+    ]);
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      case: "an item's ID",
+      createCase: () => createDeviceWithStaple(EGGS_STAPLE),
+      stapleId: EGGS_ID,
+    },
+    {
+      case: "a staple's ID on a device with no catalog",
+      createCase: () => createDevice(EGGS),
+      stapleId: EGGS_STAPLE.id,
+    },
+  ])(
+    'answers staple-not-found for a pin with $case, and writes nothing',
+    async ({ createCase, stapleId }) => {
+      const db = await createCase();
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.pinStaple(stapleId);
+
+      expect(result).toEqual({ ok: false, reason: 'staple-not-found' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['shortName', 'deviceName'] as const)(
+    'answers not-set-up for a pin on a device with no %s, and writes nothing',
+    async (key) => {
+      const db = await createDeviceWithStaple(EGGS_STAPLE);
+      await db.meta.delete(key);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await actions.pinStaple(EGGS_STAPLE.id);
+
+      expect(result).toEqual({ ok: false, reason: 'not-set-up' });
       expect(await readTables(db)).toEqual(before);
       expect(onQueued).not.toHaveBeenCalled();
     },

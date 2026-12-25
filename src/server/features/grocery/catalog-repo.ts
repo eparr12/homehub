@@ -13,6 +13,8 @@ export interface ChangedStaple {
 
 /** The staples catalog's reads and writes. */
 export interface CatalogRepo {
+  /** The staple with this ID, or undefined when there's none. */
+  readonly get: (id: string) => Staple | undefined;
   /**
    * The staple under this name, in any letter case, or undefined when there's
    * none. Only the letters A to Z have another case here.
@@ -60,6 +62,11 @@ interface PageParameters {
 interface FoundRow {
   readonly found: 1;
 }
+
+const SELECT_STAPLE_SQL = `
+  SELECT id, name, category, purchase_count, last_purchased_at, placement
+  FROM catalog_items
+  WHERE id = ?`;
 
 /**
  * findByName's query, exported so that a test can read its plan. The column's
@@ -118,6 +125,7 @@ export const ANY_STAPLE_CHANGED_SINCE_SQL = `
  * statements once, here, so `db` must be one that migrate() has run on.
  */
 export function createCatalogRepo(db: Database.Database): CatalogRepo {
+  const selectStaple = db.prepare<[string], StapleRow>(SELECT_STAPLE_SQL);
   const selectByName = db.prepare<[string], StapleRow>(STAPLE_BY_NAME_SQL);
   const upsertRow = db.prepare<VersionedStapleRow>(UPSERT_STAPLE_SQL);
   const selectChanges = db.prepare<PageParameters, VersionedStapleRow>(
@@ -127,6 +135,10 @@ export function createCatalogRepo(db: Database.Database): CatalogRepo {
     ANY_STAPLE_CHANGED_SINCE_SQL,
   );
   return {
+    get: (id) => {
+      const row = selectStaple.get(id);
+      return row === undefined ? undefined : toStaple(row);
+    },
     findByName: (name) => {
       const row = selectByName.get(name);
       return row === undefined ? undefined : toStaple(row);

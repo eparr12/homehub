@@ -1082,7 +1082,7 @@ describe('GroceryView when something goes wrong', () => {
     }).toEqual({
       said: `${STOPPED_BY_A_400}Request ${REQUEST_ID}${TRY_AGAIN}`,
       afterTryAgain: '',
-      requests: [{ kind: 'pull', since: 1 }],
+      requests: [{ kind: 'pull', since: 1, catalogSince: 0 }],
     });
   });
 

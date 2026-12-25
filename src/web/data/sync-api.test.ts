@@ -8,6 +8,7 @@ import type { MeResponse } from '../../shared/me.ts';
 import type { Problem } from '../../shared/problem.ts';
 import { createApiClient } from './api-client.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalStaple } from './local-staple.ts';
 import {
   createSyncApi,
   pullAnswerSchema,
@@ -111,7 +112,31 @@ const BREAD_FROM_A_NEWER_SERVER = {
   category: 'baby',
   aisle: 7,
 };
-const PAGE = { items: [EGGS], cursor: 1043, hasMore: false };
+// A staple as this version's server sends it, and one that only a newer
+// server sends: a category and a placement off this version's lists, and a
+// field this version has never heard of.
+const EGGS_STAPLE: LocalStaple = {
+  id: '01a1c09e-2b7d-7f16-8a35-c4e90d1b7f62',
+  name: 'Eggs',
+  category: 'dairy',
+  purchaseCount: 12,
+  lastPurchasedAt: '2026-11-21T11:20:05.120Z',
+  placement: 'ranked',
+};
+const WIPES_STAPLE_FROM_A_NEWER_SERVER = {
+  ...EGGS_STAPLE,
+  id: '01a1c09e-4c8a-7d21-9b60-7e5f3a2c1d84',
+  name: 'Wipes',
+  category: 'baby',
+  placement: 'seasonal',
+  everyDays: 9,
+};
+const PAGE = {
+  items: [EGGS],
+  cursor: 1043,
+  hasMore: false,
+  catalog: { staples: [EGGS_STAPLE], cursor: 988 },
+};
 
 /** A copy of value with one field left out. */
 function without(value: object, field: string): Record<string, unknown> {
@@ -241,7 +266,7 @@ const REQUESTS: readonly RequestCase[] = [
   },
   {
     request: 'a pull',
-    send: (api) => api.pull(1042),
+    send: (api) => api.pull(1042, 987),
     sent: PAGE,
     read: PAGE,
   },
@@ -275,10 +300,10 @@ describe('createSyncApi, what each request sends', () => {
     });
   });
 
-  it('sends a pull as a GET of /api/grocery/sync/pull?since=1042, whose query the shared schema reads back', async () => {
+  it('sends a pull as a GET of /api/grocery/sync/pull?since=1042&catalogSince=987, whose query the shared schema reads back', async () => {
     const { api, requests } = recordingApi(() => Response.json(PAGE));
 
-    await api.pull(1042);
+    await api.pull(1042, 987);
 
     const request = onlyRequest(requests);
     const query = new URL(request.url).searchParams;
@@ -288,21 +313,22 @@ describe('createSyncApi, what each request sends', () => {
       query: pullQuerySchema.parse(Object.fromEntries(query)),
     }).toEqual({
       method: 'GET',
-      url: 'http://homehub.test/api/grocery/sync/pull?since=1042',
-      query: { since: 1042 },
+      url: 'http://homehub.test/api/grocery/sync/pull?since=1042&catalogSince=987',
+      query: { since: 1042, catalogSince: 987 },
     });
   });
 
-  // A new device's cursor is 0, which a check for a falsy value would send as
-  // since= or leave out, and the server answers both with a 400, which stops
-  // the sync at the device's first pull.
-  it("sends a pull from 0, a new device's first, as /api/grocery/sync/pull?since=0", async () => {
+  // A new device's cursors are 0, which a check for a falsy value would send
+  // as since= or leave out. The server answers either for since with a 400,
+  // which stops the sync at the device's first pull, and a missing
+  // catalogSince with no staples.
+  it("sends a pull from 0 and 0, a new device's first, as /api/grocery/sync/pull?since=0&catalogSince=0", async () => {
     const { api, requests } = recordingApi(() => Response.json(PAGE));
 
-    await api.pull(0);
+    await api.pull(0, 0);
 
     expect(onlyRequest(requests).url).toBe(
-      'http://homehub.test/api/grocery/sync/pull?since=0',
+      'http://homehub.test/api/grocery/sync/pull?since=0&catalogSince=0',
     );
   });
 
@@ -375,19 +401,48 @@ describe("createSyncApi, a pull's 200", () => {
       items: [EGGS, BREAD_FROM_A_NEWER_SERVER],
       cursor: 1043,
       hasMore: true,
+      catalog: PAGE.catalog,
     };
     const api = apiAnswering(() =>
       Response.json({ ...page, shoppingSession: { store: 'aldi' } }),
     );
 
-    expect(await api.pull(1042)).toEqual({ kind: 'ok', body: page });
+    expect(await api.pull(1042, 987)).toEqual({ kind: 'ok', body: page });
   });
 
-  it('reads the empty page of a server with no rows, at cursor 0', async () => {
-    const empty = { items: [], cursor: 0, hasMore: false };
+  it("keeps a newer server's staple whole and drops a field of the catalog it doesn't know", async () => {
+    const catalog = {
+      staples: [EGGS_STAPLE, WIPES_STAPLE_FROM_A_NEWER_SERVER],
+      cursor: 988,
+    };
+    const api = apiAnswering(() =>
+      Response.json({ ...PAGE, catalog: { ...catalog, total: 212 } }),
+    );
+
+    expect(await api.pull(1042, 987)).toEqual({
+      kind: 'ok',
+      body: { ...PAGE, catalog },
+    });
+  });
+
+  // What a rollback brings back: refused, it would stop every device's sync.
+  it('reads a page with no catalog, as a server from before the staples answers', async () => {
+    const page = without(PAGE, 'catalog');
+    const api = apiAnswering(() => Response.json(page));
+
+    expect(await api.pull(1042, 987)).toEqual({ kind: 'ok', body: page });
+  });
+
+  it('reads the empty page of a server with no rows, at cursors 0 and 0', async () => {
+    const empty = {
+      items: [],
+      cursor: 0,
+      hasMore: false,
+      catalog: { staples: [], cursor: 0 },
+    };
     const api = apiAnswering(() => Response.json(empty));
 
-    expect(await api.pull(0)).toEqual({ kind: 'ok', body: empty });
+    expect(await api.pull(0, 0)).toEqual({ kind: 'ok', body: empty });
   });
 
   it.each([
@@ -411,10 +466,30 @@ describe("createSyncApi, a pull's 200", () => {
     { case: 'a cursor with a fraction', body: { ...PAGE, cursor: 1042.5 } },
     { case: 'a cursor as text', body: { ...PAGE, cursor: '1043' } },
     { case: 'no hasMore', body: without(PAGE, 'hasMore') },
+    { case: 'a catalog of null', body: { ...PAGE, catalog: null } },
+    {
+      case: 'a catalog without staples',
+      body: { ...PAGE, catalog: without(PAGE.catalog, 'staples') },
+    },
+    {
+      case: 'a catalog without a cursor',
+      body: { ...PAGE, catalog: without(PAGE.catalog, 'cursor') },
+    },
+    {
+      case: "a catalog's cursor below 0",
+      body: { ...PAGE, catalog: { ...PAGE.catalog, cursor: -1 } },
+    },
+    {
+      case: 'a staple with no name',
+      body: {
+        ...PAGE,
+        catalog: { ...PAGE.catalog, staples: [without(EGGS_STAPLE, 'name')] },
+      },
+    },
   ])('is unreadable with $case', async ({ body }) => {
     const api = apiAnswering(() => Response.json(body));
 
-    expect(await api.pull(1042)).toEqual(UNREADABLE);
+    expect(await api.pull(1042, 987)).toEqual(UNREADABLE);
   });
 });
 
@@ -635,6 +710,27 @@ describe('pushAnswerSchema and pullAnswerSchema without compiled parsers', () =>
       case: "a pull's page with a newer server's row",
       schema: pullAnswerSchema,
       body: { ...PAGE, items: [BREAD_FROM_A_NEWER_SERVER] },
+    },
+    {
+      case: "a pull's page with a newer server's staple",
+      schema: pullAnswerSchema,
+      body: {
+        ...PAGE,
+        catalog: {
+          ...PAGE.catalog,
+          staples: [WIPES_STAPLE_FROM_A_NEWER_SERVER],
+        },
+      },
+    },
+    {
+      case: "a pull's page with no catalog",
+      schema: pullAnswerSchema,
+      body: without(PAGE, 'catalog'),
+    },
+    {
+      case: "a pull's page with a catalog of null",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, catalog: null },
     },
     {
       case: "a pull's page with a cursor as text",

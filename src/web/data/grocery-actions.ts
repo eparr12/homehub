@@ -4,12 +4,21 @@ import {
   groceryIntentSchema,
 } from '../../shared/grocery/intents.ts';
 import type { RejectionReason } from '../../shared/grocery/reducer.ts';
+import {
+  applyStapleIntent,
+  isStapleIntent,
+} from '../../shared/grocery/staples.ts';
 import { type GroceryDb, readMeta } from './grocery-db.ts';
 import type { Now } from './now.ts';
-import { applyToLocalItem, currentItem, refreshItems } from './replay.ts';
+import {
+  applyToLocalItem,
+  currentItem,
+  currentStaples,
+  refreshItems,
+} from './replay.ts';
 
 /**
- * Why an action turned a change down, having written nothing: the reducer's
+ * Why an action turned a change down, having written nothing: the reducers'
  * reasons, a device without its short name or its device name, or input the
  * intent schema refuses.
  */
@@ -30,9 +39,10 @@ export interface NewItem {
 }
 
 /**
- * The screens' only way to change the list (WEB-4). A change applies with the
- * shared reducer on top of what the device shows, and its outbox entry and
- * the screens' row are written in one transaction (SYNC-1, SYNC-3).
+ * The screens' only way to change the list and the staples (WEB-4). A change
+ * applies with the shared reducer on top of what the device shows, and its
+ * outbox entry and the screens' row are written in one transaction (SYNC-1,
+ * SYNC-3). A staple's has no row to write: currentStaples applies its entry.
  */
 export interface GroceryActions {
   readonly addItem: (item: NewItem) => Promise<GroceryActionResult>;
@@ -56,6 +66,12 @@ export interface GroceryActions {
     itemId: string,
     category: string,
   ) => Promise<GroceryActionResult>;
+  /** Puts the staple with this ID ahead of every ranked one. */
+  readonly pinStaple: (stapleId: string) => Promise<GroceryActionResult>;
+  /** Takes the staple out of the ones that are offered. */
+  readonly hideStaple: (stapleId: string) => Promise<GroceryActionResult>;
+  /** Gives a pinned or a hidden staple back to the ranking. */
+  readonly rankStaple: (stapleId: string) => Promise<GroceryActionResult>;
   /** Keeps the name that the device's changes carry, such as alex-phone. */
   readonly setDeviceName: (
     name: string,
@@ -84,6 +100,12 @@ interface IntentFields {
   readonly itemId: string;
   readonly [field: string]: unknown;
 }
+
+// What an intent comes to on top of what the device shows: whether it changes
+// anything there, or why the reducer refuses it.
+type Preview =
+  | { readonly ok: true; readonly isChange: boolean }
+  | { readonly ok: false; readonly reason: RejectionReason };
 
 // What a change's transaction did: queued an entry, or answered without one.
 type ChangeOutcome =
@@ -128,6 +150,11 @@ export function createGroceryActions(
       change({ intent: 'RenameItem', itemId, name }),
     setCategory: (itemId, category) =>
       change({ intent: 'SetCategory', itemId, category }),
+    pinStaple: (stapleId) => change({ intent: 'PinStaple', itemId: stapleId }),
+    hideStaple: (stapleId) =>
+      change({ intent: 'HideStaple', itemId: stapleId }),
+    rankStaple: (stapleId) =>
+      change({ intent: 'RankStaple', itemId: stapleId }),
     setDeviceName: async (name) => {
       const deviceName = deviceSchema.safeParse(name);
       if (!deviceName.success) return INVALID_INPUT;
@@ -139,9 +166,9 @@ export function createGroceryActions(
 }
 
 /**
- * Inside the action's transaction: reads the intent, applies it as the
- * device's short name to the item as the device shows it, and when it changes
- * the item, queues it and writes the screens' row with it.
+ * Inside the action's transaction: reads the intent, previews it, and when it
+ * changes its item or its staple, queues it and writes the screens' row of an
+ * item with it.
  */
 async function queueChange(
   fields: IntentFields,
@@ -155,20 +182,39 @@ async function queueChange(
   }
   const intent = readIntent(fields, deviceName, dependencies);
   if (intent === undefined) return { queued: false, result: INVALID_INPUT };
+  const preview = await previewChange(db, intent, shortName);
+  if (!preview.ok) return { queued: false, result: preview };
+  // The device already shows the change, which counts as done, as it does on
+  // the server.
+  if (!preview.isChange) return { queued: false, result: OK };
+  await db.outbox.add({ intent });
+  if (!isStapleIntent(intent)) await refreshItems(db, [intent.itemId]);
+  return { queued: true };
+}
+
+/**
+ * Applies the intent to its staple, or as the device's short name to its item,
+ * as the device shows it. No change is the very one back, never told by
+ * updatedAt, which two changes made in one millisecond share.
+ */
+async function previewChange(
+  db: GroceryDb,
+  intent: GroceryIntent,
+  shortName: string,
+): Promise<Preview> {
+  if (isStapleIntent(intent)) {
+    const staples = await currentStaples(db);
+    const staple = staples.find(({ id }) => id === intent.itemId);
+    const outcome = applyStapleIntent(staple, intent);
+    return outcome.ok
+      ? { ok: true, isChange: outcome.staple !== staple }
+      : outcome;
+  }
   // The outbox replayed over the server's row, a deleted item too, so that a
   // change to an item this device deleted is item-deleted, not item-not-found.
   const item = await currentItem(db, intent.itemId, shortName);
   const outcome = applyToLocalItem(item, intent, shortName);
-  if (!outcome.ok) {
-    return { queued: false, result: { ok: false, reason: outcome.reason } };
-  }
-  // The very item back: the list already shows the change, which counts as
-  // done, as it does on the server. Never told by updatedAt, which two changes
-  // made in one millisecond share.
-  if (outcome.item === item) return { queued: false, result: OK };
-  await db.outbox.add({ intent });
-  await refreshItems(db, [intent.itemId]);
-  return { queued: true };
+  return outcome.ok ? { ok: true, isChange: outcome.item !== item } : outcome;
 }
 
 /**
