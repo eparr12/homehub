@@ -2,18 +2,35 @@ import type Database from 'better-sqlite3';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
 import { applyIntent } from '../../../shared/grocery/reducer.ts';
+import type { Staple } from '../../../shared/grocery/staples.ts';
 import {
   INVALID_MUTATION_REASON,
   type PushRequest,
 } from '../../../shared/grocery/sync.ts';
+import { type Catalog, createCatalog } from './catalog.ts';
+import type { CatalogRepo } from './catalog-repo.ts';
 import type { GroceryRepo, MutationResult } from './repo.ts';
 
 /**
- * How many items a pull asks the repo for. A page holds whole versions, so
- * it holds at least this many when that many are waiting, and goes past it by
- * fewer items than its last version holds.
+ * How many items a pull asks the repo for, and how many staples. A page holds
+ * whole versions, so it holds at least this many when that many are waiting,
+ * and goes past it by fewer rows than its last version holds.
  */
 export const PULL_PAGE_SIZE = 500;
+
+/** A pull's staples, for an app that asks for them. */
+export interface CatalogPage {
+  /**
+   * The staples changed after `catalogSince`, oldest change first and then by
+   * ID, each as the repo stored it.
+   */
+  readonly staples: readonly Staple[];
+  /**
+   * Where the next pull of them starts: the version of the page's last staple,
+   * or `catalogSince` when the page is empty.
+   */
+  readonly cursor: number;
+}
 
 /** A pull's answer. */
 export interface PullPage {
@@ -27,8 +44,17 @@ export interface PullPage {
    * `since` when the page is empty.
    */
   readonly cursor: number;
-  /** Whether any item changed after the cursor, so the client pulls again. */
+  /**
+   * Whether any item changed after the cursor, or any staple after the
+   * catalog's, so the client pulls again.
+   */
   readonly hasMore: boolean;
+  /**
+   * Only in the answer to a pull that asked. The staples have a cursor of
+   * their own, because an app that can't read them would move a shared one
+   * past them, and nothing would ask for them again.
+   */
+  readonly catalog?: CatalogPage;
 }
 
 /**
@@ -59,7 +85,10 @@ export interface PushOutcome {
 export interface GroceryServiceDependencies {
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
+  readonly catalogRepo: CatalogRepo;
   readonly clock: () => Temporal.Instant;
+  /** Gives a UUIDv7 that no staple has (TS-9). */
+  readonly newId: () => string;
   /**
    * Told the version of each push that changed an item, once the push has
    * committed, so that every device pulls (SYNC-7).
@@ -71,14 +100,15 @@ export interface GroceryServiceDependencies {
 export interface GroceryService {
   /**
    * A page of the items changed after version `since`, with the next cursor
-   * and whether more is waiting.
+   * and whether more is waiting, and a page of the staples changed after
+   * version `catalogSince` when it's given.
    */
-  readonly pull: (since: number) => PullPage;
+  readonly pull: (since: number, catalogSince?: number) => PullPage;
   /**
-   * Applies a batch in order, in one transaction at one new version, and
-   * answers each mutation, then tells onChanged the version if any item
-   * changed. The actor is the short name of whoever sent the batch, and null
-   * is an entry the intent schema couldn't read.
+   * Applies a batch in order, in one transaction at one new version, counts
+   * what it bought, and answers each mutation, then tells onChanged the
+   * version if any item changed. The actor is the short name of whoever sent
+   * the batch, and null is an entry the intent schema couldn't read.
    */
   readonly push: (
     mutations: PushRequest['mutations'],
@@ -89,6 +119,7 @@ export interface GroceryService {
 // What every mutation of one push shares.
 interface PushContext {
   readonly repo: GroceryRepo;
+  readonly catalog: Catalog;
   readonly actor: string;
   readonly syncVersion: number;
   readonly processedAt: Temporal.Instant;
@@ -111,29 +142,24 @@ const UNREADABLE = {
 export function createGroceryService({
   db,
   repo,
+  catalogRepo,
   clock,
+  newId,
   onChanged,
 }: GroceryServiceDependencies): GroceryService {
+  const catalog = createCatalog({ repo: catalogRepo, newId });
   return {
-    pull: (since) => {
+    pull: (since, catalogSince) => {
       // No transaction: better-sqlite3 is synchronous and the server has one
-      // connection, so no write can land between the page's query and
-      // hasMore's.
-      const page = repo.listItemsChangedSince(since, PULL_PAGE_SIZE);
-      // A row's version, never sync_state's: a push takes a version even when
-      // it changes no item, so the counter can sit above the newest row for
-      // good.
-      const cursor = page.at(-1)?.syncVersion ?? since;
+      // connection, so no write can land between these queries.
+      const itemsPage = pullItems(since, repo);
+      if (catalogSince === undefined) return itemsPage;
+      const catalogPage = pullStaples(catalogSince, catalogRepo);
       return {
-        // As stored, unparsed: after a rollback, an older image's schema
-        // would refuse the rows a newer one wrote (repo.ts).
-        items: page.map(({ item }) => item),
-        cursor,
-        // Asked of the rows, not guessed from the page's length, which can
-        // be past PULL_PAGE_SIZE: so it's false after a full page when
-        // nothing else is waiting, and a client never needs an empty pull to
-        // find out.
-        hasMore: repo.hasItemsChangedSince(cursor),
+        ...itemsPage,
+        hasMore:
+          itemsPage.hasMore || catalogRepo.hasChangedSince(catalogPage.cursor),
+        catalog: catalogPage,
       };
     },
     push: (mutations, actor) => {
@@ -149,7 +175,7 @@ export function createGroceryService({
         // row the batch stores carries the version that commits with it
         // (SYNC-5).
         const syncVersion = repo.bumpSyncVersion();
-        const context = { repo, actor, syncVersion, processedAt };
+        const context = { repo, catalog, actor, syncVersion, processedAt };
         // In order, so each mutation applies on what the one before left.
         const processed = mutations.map((mutation) =>
           processMutation(mutation, context),
@@ -167,6 +193,33 @@ export function createGroceryService({
       if (outcome.changes > 0) onChanged(outcome.syncVersion);
       return outcome;
     },
+  };
+}
+
+/** The items' half of a pull, which is the whole of one that asks for no staples. */
+function pullItems(since: number, repo: GroceryRepo): PullPage {
+  const page = repo.listItemsChangedSince(since, PULL_PAGE_SIZE);
+  // A row's version, never sync_state's: a push takes a version even when it
+  // changes no item, so the counter can sit above the newest row for good.
+  const cursor = page.at(-1)?.syncVersion ?? since;
+  return {
+    // As stored, unparsed: after a rollback, an older image's schema would
+    // refuse the rows a newer one wrote (repo.ts).
+    items: page.map(({ item }) => item),
+    cursor,
+    // Asked of the rows, not guessed from the page's length, which can be past
+    // PULL_PAGE_SIZE: so it's false after a full page when nothing else is
+    // waiting, and a client never needs an empty pull to find out.
+    hasMore: repo.hasItemsChangedSince(cursor),
+  };
+}
+
+/** The staples' half, with a cursor made as the items' is. */
+function pullStaples(catalogSince: number, repo: CatalogRepo): CatalogPage {
+  const page = repo.listChangedSince(catalogSince, PULL_PAGE_SIZE);
+  return {
+    staples: page.map(({ staple }) => staple),
+    cursor: page.at(-1)?.syncVersion ?? catalogSince,
   };
 }
 
@@ -203,11 +256,12 @@ function processMutation(
 
 /**
  * Applies a mutation the server hasn't seen through the shared reducer
- * (SYNC-3), stores the item when it changed, and records the result.
+ * (SYNC-3), stores the item when it changed, with what that makes of its
+ * staple, and records the result.
  */
 function applyMutation(
   mutation: GroceryIntent,
-  { repo, actor, syncVersion, processedAt }: PushContext,
+  { repo, catalog, actor, syncVersion, processedAt }: PushContext,
 ): ProcessedMutation {
   // As the repo stored it, unparsed: after a rollback, this image changes
   // rows that a newer one wrote.
@@ -225,6 +279,7 @@ function applyMutation(
   const isChange = outcome.item !== item;
   if (isChange) {
     repo.upsertItem(outcome.item, syncVersion);
+    catalog.followItem(item, outcome.item, { syncVersion, processedAt });
   }
   repo.recordMutation(mutation.mutationId, APPLIED, processedAt);
   return { result: APPLIED, storedItem: isChange };

@@ -16,6 +16,7 @@ import type { AllowedUsers, Birthday } from './config.ts';
 import { checkDatabase } from './db/connection.ts';
 import type { ChangeNotifier } from './features/events/notifier.ts';
 import { createEventsRoutes } from './features/events/routes.ts';
+import { createCatalogRepo } from './features/grocery/catalog-repo.ts';
 import { createGroceryRepo } from './features/grocery/repo.ts';
 import { createGroceryRoutes } from './features/grocery/routes.ts';
 import { createGroceryService } from './features/grocery/service.ts';
@@ -53,6 +54,8 @@ export interface AppDependencies {
    * processed, and for which theme shows (TS-8).
    */
   readonly clock: () => Temporal.Instant;
+  /** Gives a new UUIDv7, for a row that the app adds itself (TS-9). */
+  readonly newId: () => string;
   /** The home's time zone, whose dates decide the theme. */
   readonly homeTimeZone: string;
   /** The family's birthdays, each a holiday of one day. */
@@ -86,6 +89,7 @@ export function createApp({
   db,
   log,
   clock,
+  newId,
   homeTimeZone,
   birthdays,
   allowedUsers,
@@ -101,7 +105,9 @@ export function createApp({
   const groceryService = createGroceryService({
     db,
     repo: createGroceryRepo(db),
+    catalogRepo: createCatalogRepo(db),
     clock,
+    newId,
     onChanged: notifier.notifyChanged,
   });
   const themesService = createThemesService({

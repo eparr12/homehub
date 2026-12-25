@@ -6,6 +6,7 @@ import {
   type GroceryItem,
   groceryItemSchema,
 } from '../../../shared/grocery/item.ts';
+import type { Staple } from '../../../shared/grocery/staples.ts';
 import { API_BODY_LIMIT_BYTES, type AppType } from '../../app.ts';
 import {
   ALEX_HEADERS,
@@ -15,8 +16,10 @@ import {
   openMigratedDatabase,
   readProblem,
   TEST_INSTANT,
+  testId,
 } from '../../test-support.ts';
 import { createChangeNotifier } from '../events/notifier.ts';
+import { createCatalogRepo } from './catalog-repo.ts';
 import { createGroceryRepo } from './repo.ts';
 
 const PUSH_PATH = '/api/grocery/sync/push';
@@ -27,7 +30,7 @@ const EVENTS_PATH = '/api/events';
 const NOT_A_BATCH =
   "The request's body isn't a JSON batch of 1 to 25 mutations.";
 const NOT_A_VERSION =
-  "The request's query doesn't give since once, as a version in digits.";
+  "The request's query doesn't give since, or a catalogSince, once and as a version in digits.";
 
 // Zoë's identity headers, as Serve sends a login and a name that aren't
 // ASCII. Her display name, Zoë Example, isn't her short name, zoe.
@@ -185,6 +188,23 @@ const MILK: GroceryItem = {
   updatedAt: '2026-11-28T16:05:00.000Z',
   purchasedAt: null,
   isDeleted: false,
+};
+
+// MILK once MARK_MILK checks it off, and the staple that makes, under the
+// first ID that the app's newId gives.
+const MILK_CHECKED_OFF: GroceryItem = {
+  ...MILK,
+  status: 'purchased',
+  updatedAt: MARK_MILK.occurredAt,
+  purchasedAt: MARK_MILK.occurredAt,
+};
+const MILK_STAPLE: Staple = {
+  id: testId(1),
+  name: 'Milk',
+  category: 'dairy',
+  purchaseCount: 1,
+  lastPurchasedAt: MARK_MILK.occurredAt,
+  placement: 'ranked',
 };
 
 // A tombstone keeps every field but the two a delete sets (SYNC-6).
@@ -358,6 +378,17 @@ function storeItems(db: Database.Database, count: number): GroceryItem[] {
     });
   })();
   return items;
+}
+
+/** Stores staples 1 to `count` through the repo, staple n at version n. */
+function storeStaples(db: Database.Database, count: number): void {
+  const repo = createCatalogRepo(db);
+  for (let n = 1; n <= count; n += 1) {
+    repo.upsert(
+      { ...MILK_STAPLE, id: testId(n), name: `Milk ${String(n)}` },
+      n,
+    );
+  }
 }
 
 /**
@@ -644,6 +675,7 @@ describe('POST /api/grocery/sync/push, in the log', () => {
     await push(app, { mutations: FIRST_BATCH });
     await push(app, { mutations: MIXED_BATCH });
     await pull(app, '?since=0');
+    await pull(app, '?since=0&catalogSince=0');
 
     const batchText = stringsIn([FIRST_BATCH, MIXED_BATCH]);
     expect({
@@ -651,7 +683,7 @@ describe('POST /api/grocery/sync/push, in the log', () => {
       logged: lines.flatMap((line) =>
         batchText.filter((text) => JSON.stringify(line).includes(text)),
       ),
-    }).toEqual({ lines: 3, logged: [] });
+    }).toEqual({ lines: 4, logged: [] });
   });
 });
 
@@ -823,6 +855,44 @@ describe('GET /api/grocery/sync/pull', () => {
     });
   });
 
+  // The milk is checked off at version 1 and deleted at version 2, which
+  // changes no staple, so each cursor is its own kind's.
+  it('answers the staples changed after catalogSince beside the items, with a cursor of their own', async () => {
+    const app = await createTestApp();
+    await push(app, { mutations: [ADD_MILK, MARK_MILK] });
+    await push(app, { mutations: [DELETE_MILK] }, ZOE_HEADERS);
+
+    const response = await pull(app, '?since=1&catalogSince=0');
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: {
+        items: [
+          {
+            ...MILK_CHECKED_OFF,
+            updatedAt: DELETE_MILK.occurredAt,
+            isDeleted: true,
+          },
+        ],
+        cursor: 2,
+        hasMore: false,
+        catalog: { staples: [MILK_STAPLE], cursor: 1 },
+      },
+    });
+  });
+
+  // The raw text, because an app from before the catalog reads this answer.
+  it("answers a pull that doesn't ask for the staples as it did before there were any, to the byte", async () => {
+    const app = await createTestApp();
+    await push(app, { mutations: [ADD_MILK, MARK_MILK] });
+
+    const response = await pull(app, '?since=0');
+
+    expect(await response.text()).toBe(
+      JSON.stringify({ items: [MILK_CHECKED_OFF], cursor: 1, hasMore: false }),
+    );
+  });
+
   // A client's bug, which SYNC-9 never retries.
   it.each([
     { what: 'no since', query: '' },
@@ -832,6 +902,12 @@ describe('GET /api/grocery/sync/pull', () => {
     { what: 'a fraction', query: '?since=1.5' },
     { what: 'a leading zero', query: '?since=007' },
     { what: 'since given twice', query: '?since=1&since=2' },
+    { what: 'an empty catalogSince', query: '?since=0&catalogSince=' },
+    {
+      what: 'catalogSince given twice',
+      query: '?since=0&catalogSince=1&catalogSince=2',
+    },
+    { what: 'a catalogSince with no since', query: '?catalogSince=0' },
   ])('answers $what with the 400 problem', async ({ query }) => {
     const app = await createTestApp();
 
@@ -884,5 +960,43 @@ describe('GET /api/grocery/sync/pull', () => {
         msg: 'request completed',
       },
     ]);
+  });
+
+  // Two of six items and all three staples, so that no two numbers are alike.
+  it('puts the count of staples there too for a pull that asks for them', async () => {
+    const db = await openMigratedDatabase();
+    storeItems(db, 6);
+    storeStaples(db, 3);
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ db, log });
+
+    const response = await pull(app, '?since=4&catalogSince=0');
+
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        since: 4,
+        items: 2,
+        staples: 3,
+        cursor: 6,
+        hasMore: false,
+        method: 'GET',
+        path: PULL_PATH,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+
+  it('puts a count of 0 staples there for a pull that asks for them and gets none', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+
+    await pull(app, '?since=0&catalogSince=0');
+
+    expect(lines[0]).toMatchObject({ staples: 0 });
   });
 });
