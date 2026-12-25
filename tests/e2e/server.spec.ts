@@ -3,8 +3,8 @@ import { pushItems } from './grocery-list.ts';
 import { startTestServer } from './run-server.ts';
 
 // Tests what every other test rests on (TEST-2): the server fixture, which
-// gives each test a server and an empty database of its own, and a server's
-// start and stop, which fail out loud.
+// gives each test a server and a database of its own, empty but for the photos
+// that the test asks for, and a server's start and stop, which fail out loud.
 
 const PULL_EVERYTHING_PATH = '/api/grocery/sync/pull?since=0';
 // What each of the two tests in a row pushes.

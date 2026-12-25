@@ -30,20 +30,25 @@ interface Ending {
 }
 
 /**
- * Starts the test server with that index, and waits until it logs that it's
- * listening. Not until /api/health answers: a server that an earlier run left
- * on the port would answer too, with that run's database. Rejects with what
- * the server wrote when it exits first, as it does on a taken port, or takes
- * longer than START_TIMEOUT_MS.
+ * Starts the test server with that index, and with that many made-up photos,
+ * and waits until it logs that it's listening. Not until /api/health answers: a
+ * server that an earlier run left on the port would answer too, with that run's
+ * database. Rejects with what the server wrote when it exits first, as it does
+ * on a taken port, or takes longer than START_TIMEOUT_MS.
  */
-export async function startTestServer(index: number): Promise<TestServer> {
+export async function startTestServer(
+  index: number,
+  photos = 0,
+): Promise<TestServer> {
   const origin = testServerOrigin(index);
   // No shell, so that the process stop() kills is the server. Nothing writes
   // to its stdin, a pipe that closes when this process ends, and
   // start-server.ts exits then.
-  const child = spawn(process.execPath, [LAUNCHER, String(index)], {
-    stdio: 'pipe',
-  });
+  const child = spawn(
+    process.execPath,
+    [LAUNCHER, String(index), String(photos)],
+    { stdio: 'pipe' },
+  );
   let written = '';
   const listening = Promise.withResolvers<undefined>();
   for (const stream of [child.stdout, child.stderr]) {

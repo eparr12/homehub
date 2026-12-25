@@ -24,7 +24,7 @@ const PAST_SERVER_ERRORS = 600;
 // What a browser names a request that ran out of time, as the tracked fetch
 // reads it (connectivity.ts).
 const TIMEOUT_ERROR = 'TimeoutError';
-const TIMEOUT_MESSAGE = 'The sync request ran out of time.';
+const TIMEOUT_MESSAGE = 'The request ran out of time.';
 
 // A push's answer to one mutation. The reason is any string, because a newer
 // server may give one this version doesn't know (SYNC-10).
@@ -141,6 +141,21 @@ export async function settle<Body>(
   schema: z.ZodType<Body>,
   timeoutMs: number,
 ): Promise<SyncAnswer<Body>> {
+  const received = await withTimeout(
+    (signal) => receive(send, signal),
+    timeoutMs,
+  );
+  return received === undefined ? NO_ANSWER : readAnswer(received, schema);
+}
+
+/**
+ * Runs a request with a signal that aborts it after timeoutMs. The request
+ * reads its whole body before it's done, so that the time covers that too.
+ */
+export async function withTimeout<Result>(
+  request: (signal: AbortSignal) => Promise<Result>,
+  timeoutMs: number,
+): Promise<Result> {
   // A timer of our own, not AbortSignal.timeout(), which fake timers can't
   // move (TEST-7).
   const controller = new AbortController();
@@ -148,10 +163,8 @@ export async function settle<Body>(
     controller.abort(new DOMException(TIMEOUT_MESSAGE, TIMEOUT_ERROR));
   }, timeoutMs);
   try {
-    const received = await receive(send, controller.signal);
-    return received === undefined ? NO_ANSWER : readAnswer(received, schema);
+    return await request(controller.signal);
   } finally {
-    // Only once the whole body is in, so the time covers reading it too.
     clearTimeout(timer);
   }
 }

@@ -1,8 +1,10 @@
 // Runs as one test's server (TEST-8): the real server in production mode, with
 // only the test login allowed, on the port of the index that it's given and
-// with a data folder of its own. run-server.ts starts it.
+// with a data folder of its own, which has as many made-up photos as it's told.
+// run-server.ts starts it.
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { addMadeUpPhotos } from './made-up-photos.ts';
 import {
   E2E_DATA_DIR,
   TEST_LOGIN,
@@ -12,23 +14,25 @@ import {
 
 const DIGITS = /^\d+$/;
 
-// The one argument picks the port and nothing else. Digits alone, because
-// Number() reads '' as 0, which would take the first server's port.
-const [index = '', ...others] = process.argv.slice(2);
-if (!DIGITS.test(index) || others.length > 0) {
+// The two arguments pick the port and the number of photos, and nothing else.
+// Digits alone, because Number() reads '' as 0, which would take the first
+// server's port.
+const [index = '', photos = '', ...others] = process.argv.slice(2);
+if (!DIGITS.test(index) || !DIGITS.test(photos) || others.length > 0) {
   throw new Error(
-    "start-server.ts takes one argument, the server's index, in digits",
+    "start-server.ts takes two arguments in digits, the server's index and the number of its photos",
   );
 }
 
 mkdirSync(E2E_DATA_DIR, { recursive: true });
-
-process.env.NODE_ENV = 'production';
 // A new folder at every start, so no server finds what another one left.
 // Nothing here deletes one: Windows can still hold a file of a server that
 // was just killed, so global-setup.ts deletes them all as the next run
 // starts.
-process.env.DATA_DIR = mkdtempSync(join(E2E_DATA_DIR, 'server-'));
+const dataDir = mkdtempSync(join(E2E_DATA_DIR, 'server-'));
+
+process.env.NODE_ENV = 'production';
+process.env.DATA_DIR = dataDir;
 process.env.PORT = String(testServerPort(Number(index)));
 process.env.ALLOWED_USERS = `${TEST_LOGIN}=${TEST_SHORT_NAME}`;
 // Whatever the shell holds, no request gets in without the login header
@@ -46,6 +50,9 @@ process.stdin.on('end', () => {
   process.exit();
 });
 process.stdin.resume();
+
+// Without photos the folder stays empty, as a new server's is.
+if (Number(photos) > 0) await addMadeUpPhotos(dataDir, Number(photos));
 
 // Only now, because main.ts reads process.env as it loads.
 await import('../../src/server/main.ts');

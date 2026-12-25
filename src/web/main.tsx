@@ -15,6 +15,11 @@ import {
   createConnectivity,
 } from './data/connectivity.ts';
 import { now } from './data/now.ts';
+import {
+  createPhotoRefresher,
+  createPhotosRequest,
+} from './data/photo-refresh.ts';
+import { createPhotoThumbnails } from './data/photo-thumbnails.ts';
 import { EVENTS_PATH } from './data/sync-events.ts';
 import {
   createThemeRefresher,
@@ -49,6 +54,15 @@ createThemeRefresher({
   db: appData.db,
   page: window,
   now,
+  logError: console.error,
+}).start();
+// Beside the data layer too: a photo that fails holds up no grocery list.
+createPhotoRefresher({
+  request: createPhotosRequest(apiClient),
+  db: appData.db,
+  // Not a bare `caches`, which throws where the browser has none.
+  thumbnails: createPhotoThumbnails({ caches: window.caches, fetch }),
+  page: window,
   logError: console.error,
 }).start();
 

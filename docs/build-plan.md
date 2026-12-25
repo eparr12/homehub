@@ -944,18 +944,7 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 **Why:** the wall should keep cycling photos during an outage, and phones should load thumbnails instantly.
 
-**Prompt:**
-
-```text
-Add GET /api/photos (the photos that aren't removed, each with the
-placard fields, keywords, its orientation, which comes from its width and
-height, whether it's a favorite and the themes it belongs to, which the
-server works out from the day it was taken and its keywords; paged) and
-serve /media/photos/:id/:variant.webp from data/photos/web with immutable
-caching, since IDs are never reused.
-The sync manager keeps the photo list in Dexie. In the service worker,
-cache /media with CacheFirst and an entry limit (WEB-12).
-```
+**Built:** in two pull requests, the server's half and the devices'. The first (#76) is GET /api/photos, the photos in the rotation, at most 200 to a page, each with its ID, its orientation, whether it's a favorite, its themes and the placard's fields; and their images under /media/photos, which a browser keeps for a year, because an ID is never used again. The second (#79) has each device ask for the whole list every five minutes and keep it in its database, download the thumbnails of the newest 200 photos into its image cache, and delete the images of a photo that has left the list; and it has the service worker keep each image that a screen shows, up to 700 images, which is room for 500 of the wall's versions beside the thumbnails. Its end-to-end tests cut the network, on both phones after one visit and on the wall once it has shown a photo. Three things differ from the plan. The list is refreshed beside the sync manager and not by it, as the theme is, so that a photo that fails never holds up the grocery list. The thumbnails are downloaded ahead of time, and by the page itself, because no service worker controls a device's first page. And the wall's versions, about seven times as large, are kept only as they're shown.
 
 **Done when:** after one online visit, the photo list and recent images load in airplane mode.
 
@@ -978,6 +967,13 @@ by the day it was taken or by a keyword, and favorites twice as likely; a
 30 s opacity crossfade with the next image decoded before it shows. On
 phones, a thumbnail grid that opens a full-screen view, with a heart that
 marks a favorite and a Remove button.
+Step 5.3 left the whole photo list in each device's database, in meta's
+photos row, the newest photo last, for a hook in src/web/data to read
+(WEB-4), and photoImagePath in src/shared/photos.ts names each image.
+While the server can't be reached, the rotation passes over a photo whose
+wall version isn't on the device. A device asks for the list only every
+five minutes, so a heart and a Remove need a way to reach the other
+devices sooner, such as an event.
 ```
 
 **You:** watch a full rotation on the UPERFECT with your wife, and adjust the pacing and placard together.
