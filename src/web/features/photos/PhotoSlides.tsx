@@ -140,8 +140,10 @@ interface PhotoFigureProps {
 /**
  * The photo at the height of its place, and whole: one that's too wide for it
  * is as wide as it can be, because Tailwind's base styles keep an image no
- * wider than what it's in. Its placard lies over its lower edge, with each line
- * cut to fit.
+ * wider than what it's in. Its placard lies along the lower edge of the place,
+ * with each line cut to fit. With a photo that's too wide, that's partly or
+ * wholly below the picture, on purpose: the words keep their place from one
+ * landscape to the next.
  */
 function PhotoFigure({ photo, place }: PhotoFigureProps) {
   const lines = describePhoto(photo);

@@ -121,12 +121,19 @@ test('stands a lone portrait in the middle of the card', async ({ page }) => {
   });
 });
 
-test('shows a panorama whole, as wide as the card', async ({ page }) => {
-  await openWall(page, [PANORAMA]);
+// Its placard isn't at the picture's own edge, on purpose: the words keep their
+// place from one landscape to the next.
+test("shows a panorama whole, as wide as the card, with its placard along the card's lower edge", async ({
+  page,
+}) => {
+  const card = await openWall(page, [{ ...PANORAMA, placard: SHORT_PLACARD }]);
 
-  expect(measure(await findPictures(page), CARD)).toEqual({
-    sizes: ['1017 by 339'],
-    strips: [0, 0],
+  const pictures = measure(await findPictures(page), CARD);
+  const placards = await readPlaces(card.locator('figcaption'));
+
+  expect({ pictures, placards: placards.map(describeLowerEdge) }).toEqual({
+    pictures: { sizes: ['1017 by 339'], strips: [0, 0] },
+    placards: [describeLowerEdge(CARD)],
   });
 });
 

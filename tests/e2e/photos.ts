@@ -98,8 +98,8 @@ export async function openPhotos(page: Page): Promise<Locator> {
 /**
  * Where the page draws the pictures, from the left. Read from a screenshot, by
  * the line along their edges, because an img element can be larger than its
- * picture and says nothing of what's cut off. For photos without a placard,
- * which would lie over the line.
+ * picture and says nothing of what's cut off. For photos without a placard, or
+ * with one below the picture: it would hide the line that it lies over.
  */
 export async function findPictures(page: Page): Promise<Place[]> {
   const { data, info } = await sharp(await page.screenshot())
