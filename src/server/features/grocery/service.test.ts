@@ -1289,6 +1289,20 @@ describe('push, counting what we buy', () => {
     ]);
   });
 
+  it('moves the staple when a bought item moves to another category', async () => {
+    const { catalogRepo, service } = await openService();
+    service.push([ADD_EGGS, MARK_EGGS], ACTOR);
+
+    service.push([MOVE_EGGS_AS_ADDED], ACTOR);
+
+    expect(storedStaples(catalogRepo)).toEqual([
+      {
+        syncVersion: 2,
+        staple: { ...EGGS_STAPLE, category: MOVE_EGGS_AS_ADDED.category },
+      },
+    ]);
+  });
+
   it("counts a check-off from a clock that runs ahead at the push's own instant, and leaves the item its time", async () => {
     const { repo, catalogRepo, service } = await openService();
 
