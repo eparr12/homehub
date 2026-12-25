@@ -9,11 +9,17 @@
  */
 export const PHOTO_CACHE_NAME = 'photos';
 
-/**
- * How many images the worker keeps, of those that it stored or answered with.
- * Past that, it drops the one that was shown longest ago.
- */
-export const SHOWN_IMAGES_LIMIT = 500;
-
 /** How many photos, the newest, the page keeps a thumbnail of on every device. */
 export const READY_THUMBNAILS = 200;
+
+/** How many of the wall's versions the worker has room for beside the thumbnails. */
+const SHOWN_WALL_VERSIONS = 500;
+
+/**
+ * How many images the worker keeps, of those that it stored or answered with.
+ * Past that, it drops the one that was shown longest ago. The thumbnails count
+ * too, though no screen has shown them: once a worker controls the page, the
+ * page's downloads go through it. So they have places of their own, or they'd
+ * take the wall versions'.
+ */
+export const SHOWN_IMAGES_LIMIT = SHOWN_WALL_VERSIONS + READY_THUMBNAILS;

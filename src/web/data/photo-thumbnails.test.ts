@@ -166,6 +166,8 @@ describe('createPhotoThumbnails', () => {
     });
 
     await thumbnails.keepReady(photoIds(1, 201));
+    // Now the oldest is the newest that's missing, and it isn't asked for.
+    await thumbnails.keepReady(photoIds(1, 201));
 
     expect({
       count: server.asked.length,
