@@ -16,6 +16,7 @@ const HIGH_ID = '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26';
 // The last purchases below: the newest, and others as long before it as their
 // names say.
 const NOV_28 = '2026-11-28T16:10:00.000Z';
+const TWENTY_TWO_MINUTES_BEFORE = '2026-11-28T15:48:00.000Z';
 const A_DAY_BEFORE = '2026-11-27T16:10:00.000Z';
 const FIFTY_NINE_DAYS_BEFORE = '2026-09-30T16:10:00.000Z';
 const SIXTY_DAYS_BEFORE = '2026-09-29T16:10:00.000Z';
@@ -190,6 +191,17 @@ describe('rankStaples', () => {
       what: 'one with as many purchases, bought last a day later',
       first: { ...EGGS, id: HIGH_ID },
       second: { ...EGGS, id: LOW_ID, lastPurchasedAt: A_DAY_BEFORE },
+    },
+    // The logarithm of 1 is 0, which a truthiness check takes for no purchase.
+    {
+      what: 'the one bought 22 minutes later, of two bought once',
+      first: { ...EGGS, id: HIGH_ID, purchaseCount: 1 },
+      second: {
+        ...EGGS,
+        id: LOW_ID,
+        purchaseCount: 1,
+        lastPurchasedAt: TWENTY_TWO_MINUTES_BEFORE,
+      },
     },
     {
       what: 'one with twice as many purchases, bought last 59 days earlier',
