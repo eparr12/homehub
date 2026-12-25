@@ -2,6 +2,7 @@ import type { InferResponseType } from 'hono/client';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient } from './api-client.ts';
 import {
+  readActiveThemes,
   readHolidays,
   readThemeQuotes,
   type ThemeAnswer,
@@ -40,6 +41,7 @@ const NEW_YEAR = {
 } satisfies ServerAnswer['theme'];
 const ANSWER = {
   theme: CHRISTMAS,
+  active: ['christmas', 'winter'],
   upcoming: [
     { ...CHRISTMAS, date: '2026-12-25' },
     { ...NEW_YEAR, date: '2027-01-01' },
@@ -49,6 +51,7 @@ const ANSWER = {
 const NO_THEME = {
   ...ANSWER,
   theme: null,
+  active: [],
   upcoming: [],
 } satisfies ServerAnswer;
 
@@ -350,4 +353,47 @@ describe('readThemeQuotes', () => {
       expect(readThemeQuotes(keptAnswer({ theme }))).toEqual([bless, happy]);
     },
   );
+});
+
+describe('readActiveThemes', () => {
+  it("reads the active themes' keys from this version's answer", () => {
+    expect(readActiveThemes(keptAnswer(ANSWER))).toEqual([
+      'christmas',
+      'winter',
+    ]);
+  });
+
+  it('reads none from an empty list, though a theme shows', () => {
+    expect(readActiveThemes(keptAnswer({ active: [] }))).toEqual([]);
+  });
+
+  it.each([
+    {
+      case: "without a list, as an older server's is",
+      answer: without(ANSWER, 'active'),
+    },
+    { case: 'with null for its list', answer: { ...ANSWER, active: null } },
+    { case: 'with text for its list', answer: { ...ANSWER, active: 'winter' } },
+    {
+      case: 'with a list of objects',
+      answer: { ...ANSWER, active: [{ key: 'winter' }] },
+    },
+    {
+      case: 'with a number in its list',
+      answer: { ...ANSWER, active: ['winter', 4] },
+    },
+  ])(
+    'reads the key of the theme that shows from an answer $case',
+    ({ answer }) => {
+      expect(readActiveThemes(themeAnswerSchema.parse(answer))).toEqual([
+        'christmas',
+      ]);
+    },
+  );
+
+  it('reads none from an answer without a list while no theme shows', () => {
+    const answer = themeAnswerSchema.parse(without(NO_THEME, 'active'));
+
+    expect(readActiveThemes(answer)).toEqual([]);
+  });
 });
