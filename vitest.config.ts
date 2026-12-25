@@ -29,10 +29,11 @@ export default defineConfig({
       // Every source file counts, so a module that no test imports shows at
       // 0% instead of going missing from the table. Vitest leaves out the
       // test files and setup files itself; each test-support file holds the
-      // helpers of the server's tests, the photos', the data layer's or the
-      // grocery screens', test-app-data.ts the data layer that the hooks' and
-      // the screens' tests render with, and fake-server.ts is the data layer's
-      // stand-in for the server's sync, none of which is code under test.
+      // helpers of the server's tests, the photos' on either side, the data
+      // layer's or the grocery screens', test-app-data.ts the data layer that
+      // the hooks' and the screens' tests render with, and fake-server.ts is
+      // the data layer's stand-in for the server's sync, none of which is code
+      // under test.
       include: ['src/**/*.{ts,tsx}'],
       exclude: [
         'src/server/test-support.ts',
@@ -41,6 +42,7 @@ export default defineConfig({
         'src/web/data/test-app-data.ts',
         'src/web/data/fake-server.ts',
         'src/web/features/grocery/test-support.tsx',
+        'src/web/features/photos/test-support.ts',
       ],
       reporter: ['text'],
     },

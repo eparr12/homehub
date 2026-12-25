@@ -111,7 +111,7 @@ function stringsIn(value: unknown): string[] {
 
 describe('GET /api/themes/current', () => {
   // Compared raw, so that a field more, such as a rule's priority, fails.
-  it("answers 200 with the theme, the next three holidays and the next midnight at the app's clock", async () => {
+  it("answers 200 with the theme, the active themes, the next three holidays and the next midnight at the app's clock", async () => {
     const db = await openMigratedDatabase();
     const app = await createTestApp({ db });
 
@@ -121,6 +121,7 @@ describe('GET /api/themes/current', () => {
       status: 200,
       body: {
         theme: themeOf(db, 'fall'),
+        active: ['fall'],
         upcoming: [
           { ...themeOf(db, 'christmas'), date: '2026-12-25' },
           { ...themeOf(db, 'newyear'), date: '2027-01-01' },
@@ -181,6 +182,7 @@ describe('GET /api/themes/current', () => {
       status: 200,
       body: {
         theme: null,
+        active: [],
         upcoming: [],
         nextChangeAt: '2026-11-29T05:00:00.000Z',
       },
@@ -281,7 +283,11 @@ describe('GET /api/themes/current, in the log', () => {
 
     const logged = texts.join('');
     const answered = stringsIn(await response.json());
-    expect(answered.filter((text) => logged.includes(text))).toEqual(['fall']);
+    // The theme's key, and the same key among the active themes'.
+    expect(answered.filter((text) => logged.includes(text))).toEqual([
+      'fall',
+      'fall',
+    ]);
   });
 });
 
