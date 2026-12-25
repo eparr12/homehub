@@ -1,6 +1,7 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import type { LocalItem } from './local-item.ts';
+import type { KeptPhoto } from './photo-list.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
 
 // The name and version 1 below are frozen once the app opens this database on
@@ -38,6 +39,8 @@ interface MetaValues {
   readonly lastSyncedAt: string;
   /** The server's last answer about the theme, whole, as theme-answer.ts read it. */
   readonly themeAnswer: ThemeAnswer;
+  /** The server's last whole photo list, the newest last, as photo-list.ts read it. */
+  readonly photos: readonly KeptPhoto[];
 }
 
 export type MetaKey = keyof MetaValues;

@@ -4,8 +4,13 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { PHOTO_IMAGES_PATH } from './src/shared/photos.ts';
 import { SERVER_PATH_PREFIXES } from './src/shared/server-paths.ts';
 import { WALL_PATH } from './src/web/app/paths.ts';
+import {
+  PHOTO_CACHE_NAME,
+  SHOWN_IMAGES_LIMIT,
+} from './src/web/data/photo-cache.ts';
 
 /** Where `npm run dev:server` listens: config.ts's default HOST and PORT. */
 const DEV_SERVER_ORIGIN = 'http://127.0.0.1:8081';
@@ -18,6 +23,12 @@ const SURFACE_TOKEN = /--surface\s*:\s*(#[\da-f]{6})\s*;/i;
 // The worker tests the path and the query string, so /api?x must match too.
 const SERVER_PATHS = SERVER_PATH_PREFIXES.map(
   (prefix) => new RegExp(`^${RegExp.escape(prefix)}(?:[/?]|$)`),
+);
+// The photos' images alone. The worker tries a pattern on the whole address,
+// https and all. The plugin writes it into sw.js as text, so it's a pattern
+// and not a function, which would lose every constant that it uses.
+const PHOTO_IMAGES = new RegExp(
+  `^https?://[^/]+${RegExp.escape(PHOTO_IMAGES_PATH)}/`,
 );
 
 /**
@@ -76,9 +87,21 @@ export default defineConfig({
         ],
         shortcuts: [{ name: 'Wall display', url: WALL_PATH }],
       },
-      // The app shell and no runtime caching: Dexie is the offline store, so
-      // /api is never cached, and step 5.3 adds the /media image cache.
-      workbox: { navigateFallbackDenylist: SERVER_PATHS },
+      // The app shell, and each photo's image that a screen shows, which never
+      // changes. Dexie is the offline store, so /api is never cached (WEB-12).
+      workbox: {
+        navigateFallbackDenylist: SERVER_PATHS,
+        runtimeCaching: [
+          {
+            urlPattern: PHOTO_IMAGES,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: PHOTO_CACHE_NAME,
+              expiration: { maxEntries: SHOWN_IMAGES_LIMIT },
+            },
+          },
+        ],
+      },
     }),
   ],
   build: {

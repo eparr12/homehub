@@ -55,15 +55,17 @@ const EXPECTED_PROBLEM_WAIT_MS = 5_000;
 const EXPECTED_PROBLEM_CHECK_MS = 25;
 
 /**
- * Playwright's test with two things of ours. Each test gets a server and an
- * empty database of its own (TEST-8), which every page, context and request
- * of the test asks. And a guard fails any test whose pages, on its own device
- * or on one that it opened, log a console error, throw an uncaught error or
- * break the Content Security Policy (SEC-8), unless the test expected that
- * problem. Warnings pass: AppUpdates warns about a failed update check, a
- * case it handles.
+ * Playwright's test with two things of ours. Each test gets a server of its
+ * own, which every page, context and request of the test asks, with a database
+ * that's empty but for the photos that the test asks for (TEST-8). And a guard
+ * fails any test whose pages, on its own device or on one that it opened, log a
+ * console error, throw an uncaught error or break the Content Security Policy
+ * (SEC-8), unless the test expected that problem. Warnings pass: AppUpdates
+ * warns about a failed update check, a case it handles.
  */
 export const test = base.extend<{
+  /** How many made-up photos the test's server starts with. */
+  photos: number;
   server: TestServer;
   /** The guard itself, which fails tests by being there: a test takes the two below. */
   guard: Guard;
@@ -72,11 +74,13 @@ export const test = base.extend<{
   /** The longest the guard waits for an expected problem, in milliseconds. */
   expectedProblemWait: number;
 }>({
+  // An option, which a spec sets with test.use({ photos: 3 }).
+  photos: [0, { option: true }],
   // No two workers have the same parallelIndex at one time, and a worker runs
   // one test at a time, so the index's port is free once stop() has waited for
   // the last test's server to go.
-  server: async ({}, use, testInfo) => {
-    const server = await startTestServer(testInfo.parallelIndex);
+  server: async ({ photos }, use, testInfo) => {
+    const server = await startTestServer(testInfo.parallelIndex, photos);
     await use(server);
     // Rejects for a server that ended by itself, which fails the test.
     await server.stop();
