@@ -416,6 +416,18 @@ describe('readWarnings', () => {
     expect(lists).toEqual([sorted, sorted]);
   });
 
+  it('keeps two without an end in the order that they came in', () => {
+    const body = alertsOf(
+      { event: 'Flood Warning', ends: null },
+      { event: 'Coastal Flood Warning', ends: null },
+    );
+
+    expect(listEvents(body)).toEqual([
+      'Flood Warning',
+      'Coastal Flood Warning',
+    ]);
+  });
+
   it.each([
     { what: "one whose time isn't one", changes: { ends: 'soon' } },
     { what: 'one without a name', changes: { event: undefined } },
