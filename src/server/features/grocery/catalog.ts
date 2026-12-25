@@ -64,7 +64,7 @@ export function createCatalog({ repo, newId }: CatalogDependencies): Catalog {
         name: after.name,
         category: after.category,
         // A device's clock can run ahead, and a purchase in the future would
-        // lead the ranking until its day came.
+        // rank its staple too high until its day came.
         at: earlierOf(after.purchasedAt, pushedAt),
       };
       if (before === undefined || before.purchasedAt === null) {

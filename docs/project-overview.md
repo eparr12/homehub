@@ -264,7 +264,7 @@ catalog_items has a row for each name that we've bought, a staple: the spelling 
 
 - A check-off is a purchase of the item's name. The staple under that name, in any letter case, gains one, or a new staple starts at 1, ranked. Letter case means the letters A to Z, which are all that SQLite's NOCASE folds, so épinards and Épinards are two staples.
 - One trip counts once. A purchase less than 12 hours from the staple's last one, before it or after, adds nothing, because two of us can each check off a carton, and a check-off can be taken back and made again. Counted or not, the staple takes the item's spelling and category, and keeps the later of the two times.
-- A purchase's time is the item's purchasedAt, or the push's own time when that's earlier. A device's clock can run ahead, and a purchase in the future would lead the ranking until its day came.
+- A purchase's time is the item's purchasedAt, or the push's own time when that's earlier. A device's clock can run ahead, and a purchase in the future would rank its staple too high until its day came.
 - A bought item that's renamed takes its purchase along. The old name's staple loses one, never below 0, and at 0 it has no time; the new name's gains one as a check-off would give it. A staple that keeps other purchases keeps its time too, because the table holds no purchase's time but the last.
 - A bought item's new letter case respells its staple, and its new category moves the staple there. Neither counts.
 - Nothing else changes the catalog: not an item that's added, put back on the list, removed, or given another quantity or other notes, and not a change to an item that isn't bought.
@@ -273,7 +273,7 @@ Nothing deletes a staple, so it has no deleted flag, and SYNC-6 holds.
 
 The migration that makes the table also fills it with what we'd bought by then, the removed items too, by the same 12 hours. SQLite makes no UUIDv7, so each of those staples has the ID of the item that was bought last. One ID can therefore name an item and a staple, and nothing may look for both in one place.
 
-The pull has a second cursor, catalogSince, because an app from before the staples can't read one. With one cursor for both, such an app would move it past the staples, and nothing would ask for them again: every phone runs such an app until someone taps Reload, and every device does after a rollback. An older image counts nothing, so what we buy while one runs is never counted, and everything else goes on once the newer one is back.
+The pull has a second cursor, catalogSince, because an app from before the staples can't read one. With one cursor for both, such an app would move it past the staples, and nothing would ask for them again: every phone runs such an app until someone taps Reload, and every device does after a rollback. An older image counts nothing, so what we buy while one runs is counted only if the item is renamed later, and everything else goes on once the newer one is back.
 
 ### Shopping Mode
 

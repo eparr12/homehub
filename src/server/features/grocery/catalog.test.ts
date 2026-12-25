@@ -213,8 +213,8 @@ describe('followItem, for a check-off', () => {
   });
 });
 
-// A device's clock can run ahead, and a purchase in the future would lead the
-// ranking until its day came.
+// A device's clock can run ahead, and a purchase in the future would rank its
+// staple too high until its day came.
 describe("followItem, for a purchase that's later than its push", () => {
   // On a whole second, which Temporal's default toString() writes with no
   // fraction: as text, that sorts after every fraction of its second.

@@ -37,7 +37,7 @@ A device gets the list's rows by one cursor, the version up to which it has ever
 ## Consequences
 
 - **A check-off made without a signal counts once it has synced**, at the time of the tap.
-- **What's bought while an older image runs, after a rollback, is never counted**, because that image knows no catalog. Everything else goes on once the newer one is back.
+- **What's bought while an older image runs, after a rollback, isn't counted**, because that image knows no catalog, unless the item is renamed later. Everything else goes on once the newer one is back.
 - **A staple knows only when it was last bought.** So one that loses that purchase to a rename, and has others, keeps the time. A rename that's taken back can leave the name one purchase short, and a check-off that syncs late can count a trip that was counted already.
 - **One ID can name an item and a staple.** SQLite makes no UUIDv7, so the migration gives each staple the ID of the item that was bought last, and nothing may look for both in one place.
 - **The database now holds a history that nobody can type in again**, as we could the list. That gives issue #4, the nightly backup, more weight.
