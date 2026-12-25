@@ -15,6 +15,7 @@ import {
   type SyncManager,
   type SyncPage,
 } from './sync-manager.ts';
+import type { LoadWallPhoto } from './wall-photo-loader.ts';
 
 /** Where the data layer writes a problem it handled: a fixed message, and the error (OBS-1). */
 export type Log = (message: string, error: unknown) => void;
@@ -39,6 +40,8 @@ export interface AppDataDependencies {
   readonly logError: Log;
   /** Where a refusal to keep the storage is logged, which changes nothing else. */
   readonly logWarning: Log;
+  /** Loads a photo ahead of its turn on the wall, for the screens alone. */
+  readonly loadWallPhoto: LoadWallPhoto;
   /** Tests alone pass these, for an IndexedDB of their own. */
   readonly dexieOptions?: DexieOptions;
 }
@@ -50,6 +53,8 @@ export interface AppData {
   readonly sync: SyncManager;
   /** The clock startAppData was given, which the screens read through useNow and useClockStep (TS-8). */
   readonly now: Now;
+  /** The loader startAppData was given, which the wall reaches through useWallPhotoLoader. */
+  readonly loadWallPhoto: LoadWallPhoto;
 }
 
 const SYNC_FAILED = 'sync failed';
@@ -72,6 +77,7 @@ export function startAppData({
   newId,
   logError,
   logWarning,
+  loadWallPhoto,
   dexieOptions,
 }: AppDataDependencies): AppData {
   const db = createGroceryDb(dexieOptions);
@@ -104,7 +110,7 @@ export function startAppData({
   askToKeepStorage(storage, logWarning);
   events.start();
   sync.start();
-  return { db, actions, sync, now };
+  return { db, actions, sync, now, loadWallPhoto };
 }
 
 /**

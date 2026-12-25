@@ -1,10 +1,10 @@
-import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import {
   findSmallTargets,
   findViolations,
   readOverflow,
 } from './page-checks.ts';
+import { openPhotos } from './photos.ts';
 
 // The wall's touch target (WEB-7).
 const WALL_TARGET_PX = 64;
@@ -82,17 +82,3 @@ test('passes axe with a card open', async ({ page }) => {
 
   expect(await findViolations(page)).toEqual([]);
 });
-
-/**
- * Opens the Photos card and waits for its open animation to end, when the
- * view covers the screen. Until then it's scaled down from 0.96 (WEB-8), and
- * so is everything in it.
- */
-async function openPhotos(page: Page): Promise<Locator> {
-  const dialog = page.getByRole('dialog', { name: 'Photos' });
-  await page.getByRole('button', { name: 'Photos' }).tap();
-  await expect
-    .poll(() => dialog.boundingBox())
-    .toEqual({ x: 0, y: 0, ...page.viewportSize() });
-  return dialog;
-}

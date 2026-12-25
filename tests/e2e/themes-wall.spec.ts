@@ -22,9 +22,10 @@ const HEALTHY: HealthResponse = {
   version: '0123456789abcdef0123456789abcdef01234567',
   photoScan: { finishedAt: '2026-12-24T16:59:00.000Z', failedFiles: 0 },
 };
-const CARD_TITLES = ['Photos', 'Countdown', 'Groceries', 'Status'];
+// The Photos card's title isn't among them: only a screen reader finds it.
+const SHOWN_TITLES = ['Countdown', 'Groceries', 'Status'];
 // Status has no button over it, so axe reads it as it is.
-const COVERED_CARD_TITLES = ['Photos', 'Countdown', 'Groceries'];
+const COVERED_TITLES = ['Countdown', 'Groceries'];
 const STOPPED = 'This card stopped working.';
 
 // The days count from the device's own date, so the wall is at home.
@@ -46,14 +47,17 @@ for (const theme of THEMES) {
   });
 }
 
-test("gives the accent to every card's title, and to the open Countdown card's title and its first holiday's days", async ({
+test("gives the accent to every title that a card shows, and to the open Countdown card's title and its first holiday's days", async ({
   page,
 }) => {
   // A dark theme, whose accent is nowhere near its text.
   const { accent } = await openWall(page, findTheme('stpatricks'));
-  const titles = page.getByRole('main').getByRole('heading', { level: 2 });
+  const titles = page
+    .getByRole('main')
+    .getByRole('heading', { level: 2 })
+    .filter({ hasNotText: 'Photos' });
 
-  await expect(titles).toHaveText(CARD_TITLES);
+  await expect(titles).toHaveText(SHOWN_TITLES);
   for (const title of await titles.all()) {
     await expect(title).toHaveCSS('color', accent);
   }
@@ -105,7 +109,7 @@ test("names the texts that a card's button covers, in the christmas theme, as on
   const { unjudged } = await scanPage(page);
 
   const unjudgedHtml = unjudged.map(({ html }) => html);
-  for (const text of [...COVERED_CARD_TITLES, FIRST_DAYS_LEFT]) {
+  for (const text of [...COVERED_TITLES, FIRST_DAYS_LEFT]) {
     expect(unjudgedHtml).toContainEqual(expect.stringContaining(`>${text}<`));
   }
 });
@@ -136,6 +140,9 @@ async function openWall(page: Page, theme: Theme): Promise<Theme> {
   );
   await openWithAnswer(page, '/wall', answerWith(theme), CHRISTMAS_EVE);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme.key);
+  await expect(card(page, 'Photos').getByRole('status')).toContainText(
+    'No photos yet.',
+  );
   await expect(card(page, 'Groceries').getByRole('paragraph')).toHaveText([
     SYNCED_JUST_NOW,
     'Nothing to buy.',

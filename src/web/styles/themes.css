@@ -11,6 +11,8 @@
  * The default's block is on :root too, so a theme that has no block here, such
  * as one whose rule came before its palette, shows the default's colors. It
  * stays first: a later block has the same specificity and wins by its order.
+ *
+ * The placard's two colors, the last in the file, belong to no theme.
  */
 
 /* A calm neutral, for a theme without a palette. */
@@ -252,4 +254,14 @@
   --accent: #b0107a;
   --border: #79d3c8;
   --banner: #ffd84d;
+}
+
+/*
+ * What a photo's placard is written on, and with. It lies on the photo, which
+ * looks the same in every theme, so the two are on html itself and in no
+ * theme's block.
+ */
+html {
+  --placard: #000000;
+  --placard-text: #ffffff;
 }

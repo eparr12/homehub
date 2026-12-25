@@ -23,6 +23,8 @@
   --color-accent: var(--accent);
   --color-border: var(--border);
   --color-banner: var(--banner);
+  --color-placard: var(--placard);
+  --color-placard-text: var(--placard-text);
 }
 
 @layer base {

@@ -1,6 +1,6 @@
 # HomeHub
 
-HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us. It has a grocery list that works with no signal in the store, and a countdown to the next holidays, with seasonal color themes. A display of photos saved from Lightroom is being built. HomeHub is never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
+HomeHub is our family's dashboard, on a 1920 by 1080 touchscreen in our entryway and on both of our phones. It's for the two of us. It has a grocery list that works with no signal in the store, a countdown to the next holidays, with seasonal color themes, and, on the wall, the photos that we save from Lightroom. HomeHub is never on the public internet: every device reaches it over Tailscale, and it costs $0 to run.
 
 ## What v0.3.0 holds
 
@@ -8,11 +8,12 @@ v0.3.0 closes Phase 3, as v0.2.0 closed Phase 2. HomeHub runs in Docker on the d
 
 - **The grocery list**, on the phones and on the wall. Each device keeps its own copy, changes that first and sends the change when it can, so the list works with no signal and catches up afterwards. With signal, a change shows on the other devices within a few seconds. A change that the server turns down shows with its reason.
 - **The countdown and the themes.** The wall's Countdown card and the phones' Holidays view show the next three holidays, the days left and a quote that changes every 20 seconds. The whole app takes the colors of the season, of a holiday or of a birthday in the family, from twenty palettes. Both stay on the screen while the server can't be reached.
+- **The photos**, on the wall, which came after v0.3.0. The Photos card shows a landscape or two portraits at a time, each for 30 seconds, with the camera's settings and the keywords on a small placard. The photos of the season and of the holiday come up more often. A tap shows them at the screen's full height. While the server can't be reached, the wall goes on with the photos that it has shown before.
 - **The server**, Node 26 and Hono in one Docker image. It keeps its data in SQLite and backs the database up before it applies a migration. It answers only to its own names, and its API, the health check aside, only to the Tailscale logins on its allowed list. GET /api/health reports its status, its database, its version and its last look for photos. It serves the web app with a Content Security Policy that allows only its own origin.
 - **The web app**, an installable PWA that loads offline, with the phone layout at / and the wall layout at /wall. The wall's Status card shows whether the server and its database answer, the server's version and when it last looked for photos.
-- **The checks:** unit tests in Vitest, end-to-end tests in Playwright on a wall, an iPhone and an Android phone, with a screenshot of every theme, and CI that builds the image, starts it as the host does and, on main, pushes it.
+- **The checks:** unit tests in Vitest, end-to-end tests in Playwright on a wall, an iPhone and an Android phone, with a screenshot of every theme and of the wall's photos, and CI that builds the image, starts it as the host does and, on main, pushes it.
 
-No screen shows photos yet. The server takes them from an inbox folder and makes the versions that the screens will show, but the wall's Photos card and the phones' Photos view are still placeholders. Their screens come in Phase 5, and more grocery features in Phase 4. Each phase ends at a gate (docs/build-plan.md), and each gate gets a release: v0.1.0 for Phase 1, up to v1.0.0 when HomeHub runs on the NAS in Phase 7.
+The phones show no photos yet. Their Photos view, still a placeholder, comes in Phase 5, with a heart for a favorite and a way to take a photo out of the rotation, and more grocery features come in Phase 4. Each phase ends at a gate (docs/build-plan.md), and each gate gets a release: v0.1.0 for Phase 1, up to v1.0.0 when HomeHub runs on the NAS in Phase 7.
 
 ## How a request travels
 
@@ -85,7 +86,7 @@ Playwright runs several tests at once, one in each worker, with half as many wor
 
 ### Screenshots
 
-The themes' tests compare a page with a screenshot in tests/e2e/screenshots: the wall in every theme and its open Countdown card, and, on the Android phone, the grocery list and the holidays in every theme. Only CI takes and compares them, because another system's fonts draw another picture. Anywhere else, `npm run e2e` skips the comparison and runs the rest of each test.
+Two kinds of tests compare a page with a screenshot in tests/e2e/screenshots. The themes' compare the wall in every theme and its open Countdown card, and, on the Android phone, the grocery list and the holidays in every theme. The photos' compare the wall's Photos card with a landscape on it, wall/photos/card.png, and the open card with two portraits, wall/photos/open-card.png. Only CI takes and compares them, because another system's fonts draw another picture. Anywhere else, `npm run e2e` skips the comparison and runs the rest of each test.
 
 In CI, a page that looks different is written over its committed screenshot, and its test passes, so that one run brings every new one. The e2e job then fails at the next step, which lists what changed, and uploads the whole folder as an artifact named screenshots, kept for 14 days. To take the new ones, delete the folder first, because gh won't overwrite a file:
 

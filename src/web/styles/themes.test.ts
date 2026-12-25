@@ -59,6 +59,8 @@ const NAMED_COLOR = new RegExp(
 );
 
 const THEME_BLOCK = /\[data-theme='([\w-]+)'\]\s*\{([^}]*)\}/g;
+// Any rule of the file: its selectors, and what it sets.
+const RULE = /([^{}]+)\{([^}]*)\}/g;
 const DECLARATION = /([\w-]+)\s*:\s*([^;]*);/g;
 const RRGGBB = /^#[\da-f]{6}$/i;
 
@@ -158,6 +160,26 @@ describe('themes.css', () => {
   // palette above it, the default's among them.
   it('gives :root to no other rule', () => {
     expect(readThemesCss().match(/:root/g)).toEqual([':root']);
+  });
+
+  // What they lie on is a photo, which looks the same in every theme.
+  it("gives the placard's two tokens to html alone, as #rrggbb, and to no theme", () => {
+    const rules = [...readThemesCss().matchAll(RULE)];
+
+    const placard = rules.flatMap(([, selectors = '', body = '']) =>
+      [...body.matchAll(DECLARATION)]
+        .filter(([, property = '']) => property.startsWith('--placard'))
+        .map(([, property, value = '']) => ({
+          selectors: selectors.trim(),
+          property,
+          isRrggbb: RRGGBB.test(value.trim()),
+        })),
+    );
+
+    expect(placard).toEqual([
+      { selectors: 'html', property: '--placard', isRrggbb: true },
+      { selectors: 'html', property: '--placard-text', isRrggbb: true },
+    ]);
   });
 
   it('has a palette for each theme on the list, and for no other', () => {

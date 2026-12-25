@@ -32,6 +32,7 @@ import {
   TEST_SHORT_NAME,
   testId,
 } from './test-support.ts';
+import type { LoadWallPhoto } from './wall-photo-loader.ts';
 
 const TEST_ORIGIN = 'http://homehub.test';
 // createTestClock's start, a whole second, at which an instant must keep its
@@ -74,6 +75,8 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 const PULL_FROM_0 = 'GET /api/grocery/sync/pull?since=0&catalogSince=0';
 const FIRST_SYNC = ['GET /api/me', PULL_FROM_0];
 const OK = { ok: true } as const;
+// The data layer hands it on, and never calls it.
+const LOAD_WALL_PHOTO: LoadWallPhoto = () => Promise.resolve(true);
 
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
@@ -252,6 +255,7 @@ function startTestApp(options: TestAppOptions = {}) {
     newId: options.newId ?? createTestIds(),
     logError,
     logWarning,
+    loadWallPhoto: LOAD_WALL_PHOTO,
     dexieOptions: {
       indexedDB: options.indexedDB ?? new IDBFactory(),
       IDBKeyRange,
@@ -383,6 +387,12 @@ describe('startAppData', () => {
     const app = startTestApp();
 
     expect(app.now).toBe(app.clock.now);
+  });
+
+  it('hands back the photo loader it was given, which the wall loads its photos through', () => {
+    const app = startTestApp();
+
+    expect(app.loadWallPhoto).toBe(LOAD_WALL_PHOTO);
   });
 
   it('logs a database that cannot open as sync failed, once, and sends nothing', async () => {

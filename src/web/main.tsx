@@ -25,6 +25,7 @@ import {
   createThemeRefresher,
   createThemeRequest,
 } from './data/theme-refresh.ts';
+import { createWallPhotoLoader } from './data/wall-photo-loader.ts';
 import './styles/index.css';
 
 const rootElement = document.getElementById('root');
@@ -46,6 +47,12 @@ const appData = startAppData({
   newId: v7,
   logError: console.error,
   logWarning: console.warn,
+  loadWallPhoto: createWallPhotoLoader({
+    // Not a bare `caches`, which throws where the browser has none.
+    caches: window.caches,
+    isOffline: connectivity.isOffline,
+    createImage: () => new Image(),
+  }),
 });
 // Beside the data layer, not inside it: the theme waits on no sync, and
 // app-data.test.ts holds the whole list of requests that a start makes.
@@ -60,7 +67,6 @@ createThemeRefresher({
 createPhotoRefresher({
   request: createPhotosRequest(apiClient),
   db: appData.db,
-  // Not a bare `caches`, which throws where the browser has none.
   thumbnails: createPhotoThumbnails({ caches: window.caches, fetch }),
   page: window,
   logError: console.error,
