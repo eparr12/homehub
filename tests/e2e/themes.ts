@@ -15,6 +15,8 @@ const ACCENT = /--accent\s*:\s*#([\da-f]{2})([\da-f]{2})([\da-f]{2})\s*;/i;
 const HEX = 16;
 // The theme that a page wears when the server answers that none shows.
 const DEFAULT_KEY = 'default';
+// The season of the day below, which is active too, whichever theme shows.
+const SEASON_KEY = 'winter';
 
 /** A theme, as themes.css has it. */
 export interface Theme {
@@ -55,8 +57,10 @@ export function findTheme(key: string): Theme {
  */
 export function answerWith({ key }: Theme): CurrentThemes {
   const { name, artwork, quotes } = CHRISTMAS;
+  const isShown = key !== DEFAULT_KEY;
   return {
-    theme: key === DEFAULT_KEY ? null : { key, name, artwork, quotes },
+    theme: isShown ? { key, name, artwork, quotes } : null,
+    active: isShown ? [...new Set([key, SEASON_KEY])].toSorted() : [],
     upcoming: [CHRISTMAS, NEW_YEARS, VALENTINES],
     nextChangeAt: '2026-12-25T05:00:00.000Z',
   };

@@ -19,6 +19,12 @@ export interface UpcomingTheme extends ShownTheme {
 export interface CurrentThemes {
   /** Null when no rule shows, which takes a table with no season on. */
   readonly theme: ShownTheme | null;
+  /**
+   * The keys of every theme whose dates hold today, each once, sorted: the
+   * season's too while a holiday's theme shows. They're the themes that a
+   * photo taken today belongs to, and the photos' rotation reads them.
+   */
+  readonly active: readonly string[];
   /** The next holidays, the soonest first, whether or not one's theme shows. */
   readonly upcoming: readonly UpcomingTheme[];
   /** When to ask again: the home's next midnight, as an instant in UTC. */
@@ -38,8 +44,8 @@ export interface ThemesServiceDependencies {
 /** What the themes' route and the photos ask for (ARCH-5). */
 export interface ThemesService {
   /**
-   * The theme that shows now, the holidays to come and when to ask again.
-   * Throws when a rule that's on is one the schema refuses.
+   * The theme that shows now, those that are active, the holidays to come and
+   * when to ask again. Throws when a rule that's on is one the schema refuses.
    */
   readonly current: () => CurrentThemes;
   /**
@@ -71,13 +77,20 @@ export function createThemesService({
       // Read and checked for every answer, not once as the server starts: a
       // rule that a migration got wrong then fails this answer alone, where
       // refusing to start would take the grocery list down for a theme.
+      const rules = listRules();
+      const now = clock();
       const { theme, upcoming, nextChangeAt } = resolveTheme(
-        listRules(),
-        clock(),
+        rules,
+        now,
         timeZone,
       );
+      // By these rules, and not by the finder below, which keeps those that it
+      // was made with.
+      const findThemesNow = createFindPhotoThemes(rules);
+      const takenNow = now.toZonedDateTimeISO(timeZone).toPlainDateTime();
       return {
         theme: theme?.shown ?? null,
+        active: findThemesNow(takenNow.toString(), []),
         upcoming: upcoming.map(({ rule, date }) => ({
           ...rule.shown,
           date: date.toString(),

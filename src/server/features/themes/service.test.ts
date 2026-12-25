@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Birthday } from '../../config.ts';
 import { openMigratedDatabase } from '../../test-support.ts';
 import { createThemesRepo } from './repo.ts';
@@ -182,11 +182,12 @@ function outline({ theme, upcoming }: CurrentThemes): unknown {
 describe('current', () => {
   // toStrictEqual, so that a field more, such as a rule's kind or its window,
   // fails, even one that's undefined.
-  it('answers with the theme, the next three holidays and the next midnight, on Dec 23, 2026', async () => {
+  it('answers with the theme, the active themes, the next three holidays and the next midnight, on Dec 23, 2026', async () => {
     const db = await openMigratedDatabase();
 
     expect(answerOn(db, '2026-12-23')).toStrictEqual({
       theme: CHRISTMAS,
+      active: ['christmas', 'winter'],
       upcoming: [
         { ...CHRISTMAS, date: '2026-12-25' },
         { ...NEW_YEAR, date: '2027-01-01' },
@@ -300,7 +301,94 @@ describe('current', () => {
   });
 });
 
+describe('current, the active themes', () => {
+  it.each([
+    { date: '2026-08-01', case: 'a season alone', active: ['summer'] },
+    {
+      date: '2026-07-04',
+      case: 'a holiday and the season that it hides',
+      active: ['july4', 'summer'],
+    },
+    {
+      date: '2026-10-12',
+      case: 'two holidays, of which one hides the other, and the season',
+      active: ['columbusday', 'fall', 'halloween'],
+    },
+    {
+      date: '2027-01-01',
+      case: 'a holiday and a season that began the year before',
+      active: ['newyear', 'winter'],
+    },
+  ])('are those of $case, on $date', async ({ date, active }) => {
+    const db = await openMigratedDatabase();
+
+    expect(answerOn(db, date).active).toEqual(active);
+  });
+
+  // 9 PM on Oct 31 in New York.
+  it.each([
+    { timeZone: 'America/New_York', active: ['fall', 'halloween'] },
+    { timeZone: 'UTC', active: ['fall'] },
+  ])(
+    'are those of the day in $timeZone, at 2026-11-01T01:00:00Z',
+    async ({ timeZone, active }) => {
+      const db = await openMigratedDatabase();
+      const clock = () => Temporal.Instant.from('2026-11-01T01:00:00Z');
+
+      expect(serviceOn(db, clock, { timeZone }).current().active).toEqual(
+        active,
+      );
+    },
+  );
+
+  it('hold birthday once on a day with two birthdays', async () => {
+    const db = await openMigratedDatabase();
+    const birthdays = [
+      { name: 'Sam', month: 8, day: 1 },
+      { name: 'Alex', month: 8, day: 1 },
+    ];
+
+    expect(answerOn(db, '2026-08-01', birthdays).active).toEqual([
+      'birthday',
+      'summer',
+    ]);
+  });
+
+  // The photo list asks first, because it keeps the rules that it then reads.
+  it("hold the theme of a rule that's turned on between two answers", async () => {
+    const db = await openMigratedDatabase();
+    db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'easter'");
+    const service = serviceOn(db, () => noonOn('2026-03-30'));
+    service.findPhotoThemes('2026-03-30T12:00:00', []);
+    const off = service.current().active;
+
+    db.exec("UPDATE theme_rules SET enabled = 1 WHERE key = 'easter'");
+
+    expect([off, service.current().active]).toEqual([
+      ['spring'],
+      ['easter', 'spring'],
+    ]);
+  });
+});
+
 describe('current, as the rules change', () => {
+  it('reads the rules once for an answer, and again for the next', async () => {
+    const db = await openMigratedDatabase();
+    const repo = createThemesRepo(db);
+    const listRules = vi.spyOn(repo, 'listEnabledRules');
+    const service = createThemesService({
+      repo,
+      clock: () => noonOn('2026-12-23'),
+      timeZone: NEW_YORK,
+      birthdays: [],
+    });
+
+    service.current();
+    service.current();
+
+    expect(listRules).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves out a rule that's off, and shows and lists it once it's on", async () => {
     const db = await openMigratedDatabase();
     db.exec("UPDATE theme_rules SET enabled = 0 WHERE key = 'easter'");
@@ -342,12 +430,13 @@ describe('current, as the rules change', () => {
     ]);
   });
 
-  it('answers with no theme, nothing upcoming and still the next midnight when every rule is off', async () => {
+  it('answers with no theme, none active, nothing upcoming and still the next midnight when every rule is off', async () => {
     const db = await openMigratedDatabase();
     db.exec('UPDATE theme_rules SET enabled = 0');
 
     expect(answerOn(db, '2026-12-23')).toStrictEqual({
       theme: null,
+      active: [],
       upcoming: [],
       nextChangeAt: '2026-12-24T05:00:00.000Z',
     });
@@ -397,6 +486,7 @@ describe('current, with birthdays', () => {
 
     expect(answerOn(db, '2026-12-09', [ALEX])).toStrictEqual({
       theme: ALEX_BIRTHDAY,
+      active: ['birthday', 'christmas', 'fall'],
       upcoming: [
         { ...ALEX_BIRTHDAY, date: '2026-12-09' },
         { ...CHRISTMAS, date: '2026-12-25' },

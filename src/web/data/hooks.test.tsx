@@ -15,6 +15,7 @@ import type { NewItem } from './grocery-actions.ts';
 import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { KeptPhoto } from './photo-list.ts';
 import { createTestAppData } from './test-app-data.ts';
 import {
   createRunningClock,
@@ -31,6 +32,7 @@ import { useGroceryActions } from './use-grocery-actions.ts';
 import { useGroceryItems } from './use-grocery-items.ts';
 import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
+import { usePhotos } from './use-photos.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useStaples } from './use-staples.ts';
 import { useSyncStatus } from './use-sync-status.ts';
@@ -230,6 +232,28 @@ const NEW_YEAR_ANSWER: ThemeAnswer = {
   nextChangeAt: '2026-12-27T05:00:00.000Z',
 };
 const NO_THEME_ANSWER: ThemeAnswer = { ...CHRISTMAS_ANSWER, theme: null };
+
+// A photo as the photo refresher keeps it, from a newer server: without most
+// of its fields, and with one that this version has never heard of. So a hook
+// that hands back what's kept, and not what readPhotos reads of it, shows.
+const KEPT_PHOTO: KeptPhoto = {
+  id: testId(1),
+  orientation: 'landscape',
+  themes: ['winter'],
+  stars: 5,
+};
+const READ_PHOTO = {
+  id: testId(1),
+  orientation: 'landscape',
+  isFavorite: false,
+  themes: ['winter'],
+  camera: null,
+  focalLength: null,
+  aperture: null,
+  shutter: null,
+  iso: null,
+  keywords: [],
+};
 
 /**
  * Renders the hook with the test's data layer in AppDataContext, with the
@@ -700,6 +724,28 @@ describe('useThemeAnswer', () => {
   });
 });
 
+describe('usePhotos', () => {
+  it('is undefined until its first read, null while the device has never had a list, and then what the screens show of each list as it is kept, an empty one too', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, usePhotos);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+
+    await app.db.meta.put({ key: 'photos', value: [KEPT_PHOTO] });
+    await waitFor(() => {
+      expect(result.current).toEqual([READ_PHOTO]);
+    });
+    await app.db.meta.put({ key: 'photos', value: [] });
+
+    await waitFor(() => {
+      expect(result.current).toEqual([]);
+    });
+    expect(first).toBeUndefined();
+  });
+});
+
 describe('useGroceryActions', () => {
   it("hands back the data layer's own actions", () => {
     const app = createTestAppData();
@@ -908,6 +954,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useStaples', useHook: useStaples },
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
+    { name: 'usePhotos', useHook: usePhotos },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
     { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },
   ])('$name throws an error that names the context', ({ useHook }) => {

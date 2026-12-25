@@ -22,6 +22,8 @@ export const themeAnswerSchema = z.looseObject({
 
 export type ThemeAnswer = z.infer<typeof themeAnswerSchema>;
 
+const activeThemesSchema = z.array(z.string());
+
 const quoteSchema = z.object({
   text: z.string().min(1),
   author: z.string().min(1),
@@ -74,6 +76,21 @@ export function readHolidays(answer: ThemeAnswer): Holiday[] {
 /** The quotes of the theme that shows in a kept answer, read as a holiday's are, and none when no theme does. */
 export function readThemeQuotes(answer: ThemeAnswer): Quote[] {
   return readEach(quoteSchema, quotesSchema.parse(answer.theme?.quotes));
+}
+
+/**
+ * The keys of the themes that are active in a kept answer: every theme whose
+ * dates hold the day, the season's too while a holiday's theme shows. An
+ * answer without a list that this version can read, as an older server's is
+ * after a rollback, has the theme that shows and no other.
+ */
+export function readActiveThemes({
+  theme,
+  active,
+}: ThemeAnswer): readonly string[] {
+  const list = activeThemesSchema.safeParse(active);
+  if (list.success) return list.data;
+  return theme === null ? [] : [theme.key];
 }
 
 /** What the schema reads of each entry, without the entries that it refuses. */
