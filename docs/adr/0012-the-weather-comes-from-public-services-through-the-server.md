@@ -47,12 +47,13 @@ The server asks the National Weather Service, and the app asks the server.
 - **It covers the United States alone.** For a place outside, the API refuses both, with a 404 for the forecast and a 400 for the warnings. A longitude without its minus sign is such a place, and only the log says so.
 - **It may take a key one day.** The API asks each client for a User-Agent that names it, and its page says that an API key will replace this in the future. The key would then go into .env, beside the location (SEC-1).
 - **The forecast grows old while the Weather Service can't be reached.** The last answer stays, with the time that it was asked for, and from step 8.2 the wall says how old it is. The light goes on without it.
-- **The Weather Service learns where home is, to about half a mile, and which repo asks**, because the User-Agent names it. Nobody else is told.
+- **The Weather Service learns where home is, to about half a mile, and not which repo asks.** Nobody else learns where home is. The API's page says that a client's User-Agent can be anything, and that a website or an email address in it is for reaching us. Ours is "HomeHub family dashboard", without a link, because it's the one place where someone outside would see this public repo beside where we live (GIT-7). So they have no way to reach us.
+- **An alert without an end can be gone for a while.** A flood that lasts until further notice leaves the Weather Service's list as its message runs out, and is back with the next one, so the wall can be without it in between. In the week to Dec 25, 2026, 20 of 63 such floods were, the longest for 2 h 23 min.
 - **Its answers are input from outside (SEC-5, TS-5).** A schema checks each one, and the server follows an address in one only to the Weather Service's own forecasts, and never a redirect.
 - **The radar of step 8.4 comes the same way.** Its pictures have to reach the page through the server too.
 
 I'd come back to this if:
 
-- The wall misses a warning that's in force.
+- The wall misses a warning that's in force, other than in such a gap.
 - The Weather Service starts to charge, or closes its API.
 - We move out of the country.

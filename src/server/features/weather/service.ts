@@ -108,8 +108,12 @@ export function createWeatherService({
       const now = clock();
       const updates = [
         update('warnings', signal, async () => {
-          const active = await source.warnings(signal, now);
+          const { active, unreadable } = await source.warnings(signal, now);
           warnings = { checkedAt: toWireInstant(now), active };
+          // Thrown only now, because the others count all the same, and so that
+          // it's logged as any failure is: once.
+          if (unreadable === undefined) return;
+          throw new Error("An alert can't be read", { cause: unreadable });
         }),
       ];
       if (forecast === null || isOld(forecast.updatedAt, now)) {

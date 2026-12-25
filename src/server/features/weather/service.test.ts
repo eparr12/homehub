@@ -22,7 +22,7 @@ const WEEK_URL = `${GRID}/forecast`;
 const ASKED = {
   redirect: 'manual',
   accept: 'application/geo+json',
-  'user-agent': 'HomeHub (https://github.com/eparr12/homehub)',
+  'user-agent': 'HomeHub family dashboard',
 };
 
 // 8 PM on Dec 24 in New York, when it's already Dec 25 in UTC.
@@ -143,13 +143,21 @@ function status(code: number): Answer {
   return () => new Response(null, { status: code });
 }
 
+/** A list of alerts, one for each of these changes. */
+function alerts(...changes: readonly object[]): Answer {
+  const features = changes.map((change) => ({
+    properties: { ...SENT_ALERT, ...change },
+  }));
+  return () => Response.json({ features });
+}
+
 /** A signal that never aborts. */
 function neverAborts(): AbortSignal {
   return new AbortController().signal;
 }
 
 /** The line that a failure logs, with its error's whole message. */
-function notUpdated(what: string, message: string): unknown {
+function notUpdated(what: string, message: unknown): unknown {
   const stack: unknown = expect.any(String);
   const err = { type: 'Error', message, stack };
   return { level: 'warn', what, err, msg: 'weather not updated' };
@@ -351,6 +359,45 @@ describe('the weather service, when a refresh fails', () => {
       notUpdated('warnings', 'The alerts answered 503'),
       updatesAgain('warnings'),
       notUpdated('warnings', 'The alerts answered 503'),
+    ]);
+  });
+
+  it("keeps the warnings that can be read beside one that can't be, and logs that once", async () => {
+    const { service, lines, texts, answerFromNow } = setUp(
+      answerAllBut(ALERTS_URL, alerts({ ends: 'Soon, in Columbia' }, {})),
+    );
+
+    for (let run = 1; run <= 2; run += 1) await service.refresh(neverAborts());
+    const during = service.current().warnings;
+    answerFromNow(answerAll);
+    await service.refresh(neverAborts());
+
+    expect(during).toEqual(WARNINGS);
+    expect(lines).toEqual([
+      notUpdated(
+        'warnings',
+        expect.stringMatching(/^An alert can't be read: .+"Not an instant"/s),
+      ),
+      updatesAgain('warnings'),
+    ]);
+    // What came can say where the home is, so the reason never quotes it.
+    expect(texts.join('')).not.toContain('Columbia');
+  });
+
+  it('keeps the last warnings when none of the alerts can be read', async () => {
+    const { service, lines, answerFromNow, moveOn } = setUp();
+    await service.refresh(neverAborts());
+
+    answerFromNow(answerAllBut(ALERTS_URL, alerts({ ends: 'soon' })));
+    moveOn({ minutes: 2 });
+    await service.refresh(neverAborts());
+
+    expect(service.current().warnings).toEqual(WARNINGS);
+    expect(lines).toEqual([
+      notUpdated(
+        'warnings',
+        expect.stringMatching(/^The alerts can't be read: .+"Not an instant"/s),
+      ),
     ]);
   });
 

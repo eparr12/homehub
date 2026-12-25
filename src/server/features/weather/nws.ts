@@ -6,7 +6,7 @@ import {
   readHours,
   readPeriods,
   readWarnings,
-  type Warning,
+  type WarningList,
 } from './forecast.ts';
 
 const API = 'https://api.weather.gov';
@@ -14,10 +14,11 @@ const API = 'https://api.weather.gov';
 // server to (SEC-5).
 const GRIDPOINTS = `${API}/gridpoints/`;
 
-// The API asks each client for a User-Agent of its own, with a website or an
-// email address in case something goes wrong. The repo is public already.
+// The API asks each client for a User-Agent of its own, which can be anything.
+// Ours has no link, because each address says where the home is, and nobody
+// outside should see that beside this public repo (GIT-7).
 const HEADERS = {
-  'User-Agent': 'HomeHub (https://github.com/eparr12/homehub)',
+  'User-Agent': 'HomeHub family dashboard',
   Accept: 'application/geo+json',
 };
 
@@ -39,7 +40,7 @@ export interface WeatherSource {
   readonly warnings: (
     signal: AbortSignal,
     now: Temporal.Instant,
-  ) => Promise<readonly Warning[]>;
+  ) => Promise<WarningList>;
 }
 
 const pointSchema = z.object({

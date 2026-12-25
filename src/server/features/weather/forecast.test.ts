@@ -34,9 +34,15 @@ const SENT_ALERT = {
   expires: '2026-12-24T20:00:00-05:00',
   ends: '2026-12-25T07:00:00-05:00',
   instruction: 'Stay off the roads.',
+  parameters: { VTEC: [codeOf('CON')] },
 };
 
 const NOW = Temporal.Instant.from('2026-12-24T18:00:00Z');
+
+/** An event's code, from an office that does this with the event. */
+function codeOf(action: string): string {
+  return `/O.${action}.KLWX.WS.W.0009.261225T0000Z-261225T1200Z/`;
+}
 
 /** A forecast's body, with these periods. */
 function forecastOf(...periods: readonly object[]): unknown {
@@ -61,7 +67,7 @@ function alertsOf(...alerts: readonly object[]): unknown {
 
 /** The names of the warnings in a body, in their order. */
 function listEvents(body: unknown): readonly string[] {
-  return readWarnings(body, NOW).map(({ event }) => event);
+  return readWarnings(body, NOW).active.map(({ event }) => event);
 }
 
 describe('readCondition', () => {
@@ -187,6 +193,31 @@ describe('readHours', () => {
       Array.from({ length: 36 }, (_, index) => index),
     );
   });
+
+  // The Weather Service sends null for what it has no data on.
+  it.each([
+    { what: 'temperature is null', changes: { temperature: null } },
+    {
+      what: 'temperature is null with a unit',
+      changes: { temperature: { unitCode: 'wmoUnit:degC', value: null } },
+    },
+    { what: 'words are null', changes: { shortForecast: null } },
+  ])('leaves out an hour whose $what, and keeps the others', ({ changes }) => {
+    const sent = Array.from({ length: 37 }, (_, index) => ({
+      ...SENT_HOUR,
+      temperature: index,
+      ...(index === 1 && changes),
+    }));
+
+    const hours = readHours(forecastOf(...sent));
+
+    // The 37th hour doesn't move up.
+    expect(hours.map(({ temperature }) => temperature)).toEqual(
+      Array.from({ length: 36 }, (_, index) => index).filter(
+        (index) => index !== 1,
+      ),
+    );
+  });
 });
 
 describe('readPeriods', () => {
@@ -234,6 +265,10 @@ describe.each([
       body: forecastOf({ ...sent, startTime: 'noon' }),
     },
     {
+      what: "a temperature that's null in the only period",
+      body: forecastOf({ ...sent, temperature: null }),
+    },
+    {
       what: 'a temperature in a unit that nobody here knows',
       body: forecastOf({
         ...sent,
@@ -252,32 +287,29 @@ describe.each([
 
 describe('readWarnings', () => {
   it('reads a warning, with its end in UTC', () => {
-    expect(readWarnings(alertsOf({}), NOW)).toEqual([
-      {
-        event: 'Winter Storm Warning',
-        endsAt: '2026-12-25T12:00:00.000Z',
-        instruction: 'Stay off the roads.',
-      },
-    ]);
+    expect(readWarnings(alertsOf({}), NOW)).toEqual({
+      active: [
+        {
+          event: 'Winter Storm Warning',
+          endsAt: '2026-12-25T12:00:00.000Z',
+          instruction: 'Stay off the roads.',
+        },
+      ],
+      unreadable: undefined,
+    });
   });
 
+  // Such as a flood that lasts until further notice.
   it.each([
     { what: 'null', value: null },
     { what: 'missing', value: undefined },
-  ])(
-    'takes when the message expires for the end, and no instruction for null, where both are $what',
-    ({ value }) => {
-      const body = alertsOf({ ends: value, instruction: value });
+  ])('reads null for an end and an instruction that are $what', ({ value }) => {
+    const body = alertsOf({ ends: value, instruction: value });
 
-      expect(readWarnings(body, NOW)).toEqual([
-        {
-          event: 'Winter Storm Warning',
-          endsAt: '2026-12-25T01:00:00.000Z',
-          instruction: null,
-        },
-      ]);
-    },
-  );
+    expect(readWarnings(body, NOW).active).toEqual([
+      { event: 'Winter Storm Warning', endsAt: null, instruction: null },
+    ]);
+  });
 
   it.each([
     'Flood Watch',
@@ -289,6 +321,43 @@ describe('readWarnings', () => {
       event,
     ]);
   });
+
+  // A long event outlives its messages, and its office can be late with the
+  // next one.
+  it.each([
+    {
+      what: 'an expired message whose event goes on',
+      changes: { expires: '2026-12-24T12:59:59-05:00' },
+    },
+    {
+      what: 'an expired message without an end',
+      changes: { expires: '2026-12-24T12:59:59-05:00', ends: null },
+    },
+    { what: 'a message that never expires', changes: { expires: undefined } },
+    { what: 'one without parameters', changes: { parameters: undefined } },
+    { what: 'one whose parameters are null', changes: { parameters: null } },
+    { what: 'one without a code', changes: { parameters: {} } },
+    { what: 'one whose code is null', changes: { parameters: { VTEC: null } } },
+    {
+      what: 'one with no code in its list',
+      changes: { parameters: { VTEC: [] } },
+    },
+    {
+      what: 'one with a code that goes on beside an upgraded one',
+      changes: { parameters: { VTEC: [codeOf('UPG'), codeOf('NEW')] } },
+    },
+  ])('reads $what', ({ changes }) => {
+    expect(listEvents(alertsOf(changes))).toEqual(['Winter Storm Warning']);
+  });
+
+  it.each(['NEW', 'CON', 'EXA', 'EXT', 'EXB', 'COR', 'EXP'])(
+    'reads one whose code says %s',
+    (action) => {
+      const body = alertsOf({ parameters: { VTEC: [codeOf(action)] } });
+
+      expect(listEvents(body)).toEqual(['Winter Storm Warning']);
+    },
+  );
 
   it.each([
     { what: 'a minor one', changes: { severity: 'Minor' } },
@@ -305,26 +374,23 @@ describe('readWarnings', () => {
       what: 'one that ends now',
       changes: { ends: '2026-12-24T13:00:00-05:00' },
     },
-    // A newer message has taken its place, though the event goes on.
+    // Though its own message still runs, beside the one in its place.
     {
-      what: 'an expired message whose event goes on',
-      changes: { expires: '2026-12-24T12:59:59-05:00' },
+      what: 'one that its office has upgraded',
+      changes: { parameters: { VTEC: [codeOf('UPG')] } },
     },
     {
-      what: 'a message that expires now',
-      changes: { expires: '2026-12-24T13:00:00-05:00' },
-    },
-    {
-      what: 'an expired message without an end',
-      changes: { expires: '2026-12-24T12:59:59-05:00', ends: null },
+      what: 'one that its office has cancelled',
+      changes: { parameters: { VTEC: [codeOf('CAN')] } },
     },
   ])('leaves out $what', ({ changes }) => {
-    expect(readWarnings(alertsOf(changes), NOW)).toEqual([]);
+    expect(listEvents(alertsOf(changes))).toEqual([]);
   });
 
-  it('sorts by severity, then by which ends first', () => {
-    const body = alertsOf(
+  it('sorts by severity, then by which ends first, with one without an end last', () => {
+    const alerts = [
       { event: 'Wind Advisory', severity: 'Moderate' },
+      { event: 'Lakeshore Flood Warning', ends: null },
       { event: 'Flood Warning', ends: '2026-12-25T09:00:00-05:00' },
       // Before the flood's in time, and after it as text.
       { event: 'Blizzard Warning', ends: '2026-12-25T13:00:00Z' },
@@ -333,35 +399,61 @@ describe('readWarnings', () => {
         severity: 'Extreme',
         ends: '2026-12-26T09:00:00-05:00',
       },
+    ];
+
+    // Both ways round, so that each of two is the first compared once.
+    const lists = [alerts, alerts.toReversed()].map((sent) =>
+      listEvents(alertsOf(...sent)),
     );
 
-    expect(listEvents(body)).toEqual([
+    const sorted = [
       'Tornado Warning',
       'Blizzard Warning',
       'Flood Warning',
+      'Lakeshore Flood Warning',
       'Wind Advisory',
-    ]);
+    ];
+    expect(lists).toEqual([sorted, sorted]);
   });
 
   it.each([
     { what: "one whose time isn't one", changes: { ends: 'soon' } },
     { what: 'one without a name', changes: { event: undefined } },
     { what: 'one without a severity', changes: { severity: undefined } },
-    { what: 'one that never expires', changes: { expires: undefined } },
-  ])("leaves out $what, which doesn't hide the other", ({ changes }) => {
-    const body = alertsOf(changes, { event: 'Tornado Warning' });
+    {
+      what: "one whose code isn't in a list",
+      changes: { parameters: { VTEC: codeOf('CON') } },
+    },
+  ])(
+    "leaves out $what, which doesn't hide the other, and says why",
+    ({ changes }) => {
+      const body = alertsOf(changes, { event: 'Tornado Warning' });
 
-    expect(listEvents(body)).toEqual(['Tornado Warning']);
+      const { active, unreadable } = readWarnings(body, NOW);
+
+      expect(active).toMatchObject([{ event: 'Tornado Warning' }]);
+      expect(unreadable).toBeInstanceOf(ZodError);
+    },
+  );
+
+  it("reads no warnings from a minor alert beside one that can't be read", () => {
+    const body = alertsOf({ severity: 'Minor' }, { ends: 'soon' });
+
+    expect(listEvents(body)).toEqual([]);
   });
 
   it('reads no warnings from an empty list', () => {
-    expect(readWarnings(alertsOf(), NOW)).toEqual([]);
+    expect(listEvents(alertsOf())).toEqual([]);
   });
 
   // Read as no warnings, it would say that all is well.
   it.each([
     { what: 'a problem', body: { title: 'Invalid Parameter', status: 400 } },
     { what: 'null', body: null },
+    {
+      what: 'a list of which none can be read',
+      body: alertsOf({ ends: 'soon' }, { event: undefined }),
+    },
   ])('throws on $what', ({ body }) => {
     expect(() => readWarnings(body, NOW)).toThrow(ZodError);
   });
