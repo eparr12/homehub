@@ -39,7 +39,7 @@ const MAX_TURNS = 1_000;
  * its manager syncs only when the test asks: nothing starts it, and the
  * actions ask for no sync. Its page is visible until the test finishes, so a
  * heartbeat after that does nothing, and a sync that throws fails the test.
- * Call it inside a test.
+ * Every photo loads at once. Call it inside a test.
  */
 export function createTestAppData(): TestAppData {
   const db = createTestDb();
@@ -84,7 +84,16 @@ export function createTestAppData(): TestAppData {
     });
     await untilOutcomes(outcomes, syncs);
   };
-  return { db, actions, sync, now: clock.now, server, clock, syncOnce };
+  return {
+    db,
+    actions,
+    sync,
+    now: clock.now,
+    loadWallPhoto: () => Promise.resolve(true),
+    server,
+    clock,
+    syncOnce,
+  };
 }
 
 /**

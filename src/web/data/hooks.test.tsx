@@ -39,6 +39,7 @@ import { useSyncStatus } from './use-sync-status.ts';
 import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
 import { useTryAgain } from './use-try-again.ts';
+import { useWallPhotoLoader } from './use-wall-photo-loader.ts';
 
 // createTestClock's start, a whole second, at which an instant must keep its
 // .000 (sync.md, One spelling).
@@ -756,6 +757,16 @@ describe('useGroceryActions', () => {
   });
 });
 
+describe('useWallPhotoLoader', () => {
+  it("hands back the data layer's own loader", () => {
+    const app = createTestAppData();
+
+    const { result } = renderWithData(app, useWallPhotoLoader);
+
+    expect(result.current).toBe(app.loadWallPhoto);
+  });
+});
+
 describe('useTryAgain', () => {
   beforeEach(() => {
     fakeTimersForDexie();
@@ -955,6 +966,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'usePhotos', useHook: usePhotos },
+    { name: 'useWallPhotoLoader', useHook: useWallPhotoLoader },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
     { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },
   ])('$name throws an error that names the context', ({ useHook }) => {

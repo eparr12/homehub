@@ -37,6 +37,8 @@ const CARDS = [
   testCard('Four', false),
 ] as const;
 
+const FULL_BLEED: WallCardSpec = { ...CARDS[0], isFullBleed: true };
+
 function Broken(): never {
   throw new Error('broken card');
 }
@@ -54,6 +56,18 @@ function renderGrid({
       <WallGrid cards={cards} />
     </ConnectivityContext>,
   );
+}
+
+/** The cards' titles in there: those on the screen, and those for screen readers alone. */
+function readTitles(place: HTMLElement) {
+  const titles = within(place).getAllByRole('heading', { level: 2 });
+  const read = (isForScreenReaders: boolean) =>
+    titles
+      .filter(
+        (title) => title.classList.contains('sr-only') === isForScreenReaders,
+      )
+      .map((title) => title.textContent);
+  return { onTheScreen: read(false), forScreenReaders: read(true) };
 }
 
 async function advance(ms: number): Promise<void> {
@@ -215,5 +229,33 @@ describe('WallGrid', () => {
       hasClose:
         within(dialog).queryByRole('button', { name: 'Close' }) !== null,
     }).toEqual({ hasFallback: true, hasClose: true });
+  });
+});
+
+describe('a full-bleed card', () => {
+  it('has its title for screen readers alone, on the grid and full screen, beside a card that shows its own', () => {
+    renderGrid({ cards: [FULL_BLEED, CARDS[1]] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    expect({
+      grid: readTitles(screen.getByRole('main')),
+      fullScreen: readTitles(screen.getByRole('dialog', { name: 'One' })),
+    }).toEqual({
+      grid: { onTheScreen: ['Two'], forScreenReaders: ['One'] },
+      fullScreen: { onTheScreen: [], forScreenReaders: ['One'] },
+    });
+  });
+
+  // With no content to know it by, the title is all that says which card it is.
+  it('shows its title once it has stopped working, as every other card does', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    renderGrid({ cards: [{ ...FULL_BLEED, Content: Broken }] });
+
+    expect(readTitles(screen.getByRole('main'))).toEqual({
+      onTheScreen: ['One'],
+      forScreenReaders: [],
+    });
   });
 });

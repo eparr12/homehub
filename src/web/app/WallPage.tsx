@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react';
 import { OfflineBadge } from '../components/OfflineBadge.tsx';
 import {
   WallGroceries,
   WallGroceryTile,
 } from '../features/grocery/WallGroceries.tsx';
+import {
+  PhotoRotationProvider,
+  WallOpenPhotos,
+  WallPhotoTile,
+} from '../features/photos/WallPhotos.tsx';
 import { StatusTile } from '../features/status/StatusTile.tsx';
 import {
   WallCountdown,
@@ -12,24 +16,27 @@ import {
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
 /**
- * The wall's cards in reading order. Placed on a 3 by 3 grid:
+ * The wall's cards in reading order. Placed on the grid, whose first column is
+ * as wide as a landscape photo over two rows is, and whose second is narrow:
  *
- *   photos     photos     countdown
- *   photos     photos     countdown
+ *   photos     countdown  countdown
+ *   photos     countdown  countdown
  *   groceries  groceries  status
  */
 export const WALL_CARDS: readonly WallCardSpec[] = [
   {
     id: 'photos',
     title: 'Photos',
-    placement: 'col-span-2 row-span-2',
-    Content: PhotosPlaceholder,
+    placement: 'row-span-2',
+    Content: WallPhotoTile,
+    FullContent: WallOpenPhotos,
     isExpandable: true,
+    isFullBleed: true,
   },
   {
     id: 'countdown',
     title: 'Countdown',
-    placement: 'row-span-2',
+    placement: 'col-span-2 row-span-2',
     Content: WallCountdownTile,
     FullContent: WallCountdown,
     isExpandable: true,
@@ -53,7 +60,11 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
 
 /** The wall layout at /wall, for the 1920 by 1080 touchscreen. */
 export function WallPage() {
-  return <WallGrid cards={WALL_CARDS} />;
+  return (
+    <PhotoRotationProvider>
+      <WallGrid cards={WALL_CARDS} />
+    </PhotoRotationProvider>
+  );
 }
 
 /**
@@ -67,12 +78,4 @@ function StatusCardContent() {
       <OfflineBadge />
     </div>
   );
-}
-
-function PhotosPlaceholder() {
-  return <Placeholder>Photos from Lightroom will appear here.</Placeholder>;
-}
-
-function Placeholder({ children }: { readonly children: ReactNode }) {
-  return <p className="text-2xl text-text-muted">{children}</p>;
 }
