@@ -358,6 +358,25 @@ describe('takeTurn, with portraits', () => {
     expect(turn?.waits).toEqual(waitsOf({ 1: 1.25, 2: 0.625, 3: 1.75 }));
   });
 
+  // Photos 3 and 4 are past the limit too, one on either side, but don't show.
+  // The portraits are favorites, so that a limit that goes by the weight shows.
+  it('counts what a partner had left, and how late a photo was, toward its new wait by at most one wait, and moves no other wait', () => {
+    const photos = [
+      portrait(1, { isFavorite: true }),
+      portrait(2, { isFavorite: true }),
+      photo(3),
+      photo(4),
+    ];
+    const waits = waitsOf({ 1: -5, 2: 5, 3: -2, 4: 5 });
+
+    const turn = turnOver(photos, { waits });
+
+    expect(turn).toEqual({
+      slide: [photos[0], photos[1]],
+      waits: waitsOf({ 1: 0, 2: 2, 3: -2, 4: 5 }),
+    });
+  });
+
   it('shows the only portrait alone', () => {
     const turn = turnOver([photo(1), portrait(2), photo(3)], {
       waits: waitsOf({ 1: 0.5, 2: 0.25, 3: 0.75 }),

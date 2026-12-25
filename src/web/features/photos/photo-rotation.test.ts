@@ -117,6 +117,17 @@ describe('createPhotoRotation', () => {
     });
   });
 
+  // As after a clock that was set back.
+  it('takes a turn that started earlier than the last for a new one too', async () => {
+    const rotation = startRotation([photo(1), photo(2)], { turnStart: 5 });
+    await rotation.loads(1);
+    await rotation.loads(2);
+
+    rotation.update({ turnStart: 3 });
+
+    expect(rotation.wall()).toEqual([2]);
+  });
+
   it('loads another photo next, though the one on the wall is due before it', async () => {
     // Photo 2 starts with most of its wait to go, and photo 1's new wait, once
     // it has shown, is only a half.
@@ -417,10 +428,12 @@ describe('createPhotoRotation, as the list changes', () => {
     const withNone = rotation.wall();
 
     rotation.update({ photos: [photo(1)] });
+    const whileItLoads = rotation.wall();
     await rotation.loads(1);
 
-    expect({ withNone, withOne: rotation.wall() }).toEqual({
-      withNone: null,
+    expect({ withNone, whileItLoads, withOne: rotation.wall() }).toEqual({
+      withNone: undefined,
+      whileItLoads: undefined,
       withOne: [1],
     });
   });
@@ -432,6 +445,16 @@ describe('createPhotoRotation, as the list changes', () => {
 
     rotation.update({ photos: [] });
 
-    expect(rotation.wall()).toBeNull();
+    expect(rotation.wall()).toBeUndefined();
+  });
+
+  it('holds nothing in place of null when a list of which none loaded has none left', async () => {
+    const rotation = startRotation([photo(1)]);
+    await rotation.fails(1);
+    const withOne = rotation.wall();
+
+    rotation.update({ photos: [] });
+
+    expect([withOne, rotation.wall()]).toEqual([null, undefined]);
   });
 });

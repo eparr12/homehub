@@ -7,6 +7,12 @@ const FAVORITE_WEIGHT = 2;
 // The new wait of a photo that has shown is this and up to 1 more, by chance: 1
 // on average.
 const SHORTEST_WAIT = 0.5;
+// How much of the old wait counts toward the new one at most, whether it's what
+// was left of it or how late the photo was. With no limit, photos that were
+// passed over for long have the wall to themselves afterwards. And a portrait
+// that's taken along as a partner more often than its weight asks for gets so
+// far ahead that it stays away for days once others have joined.
+const MOST_CARRIED_OVER = 1;
 
 /** What the wall shows at once: a landscape, two portraits with the older on the left, or the only portrait. */
 export type Slide = readonly ListedPhoto[];
@@ -100,7 +106,14 @@ function runDown(
     // One that joined beside the one that shows has its own turn next.
     if (wait === undefined && !isShown) continue;
     const left = (wait ?? 0) - time * weight;
-    waits.set(photo.id, isShown ? left + SHORTEST_WAIT + random() : left);
+    const carriedOver = Math.max(
+      -MOST_CARRIED_OVER,
+      Math.min(left, MOST_CARRIED_OVER),
+    );
+    waits.set(
+      photo.id,
+      isShown ? carriedOver + SHORTEST_WAIT + random() : left,
+    );
   }
   return waits;
 }

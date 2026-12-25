@@ -18,7 +18,10 @@ export interface RotationInput {
   readonly photos: readonly ListedPhoto[];
   /** The keys of the themes that are active. */
   readonly activeThemes: readonly string[];
-  /** When this turn started: another number is another turn. */
+  /**
+   * When this turn started. Any other number is another turn, an earlier one
+   * too, as after a clock that was set back.
+   */
   readonly turnStart: number;
 }
 
@@ -27,8 +30,9 @@ export interface PhotoRotation {
   /** Tells the rotation what it goes by now, as often as the caller likes. */
   readonly update: (input: RotationInput) => void;
   /**
-   * What's on the wall: undefined until the first slide has loaded, and null
-   * when none could be, or when the list is empty.
+   * What's on the wall: undefined until the first slide has loaded, and again
+   * once the list is empty, and null when the list has photos and none of them
+   * could be loaded.
    */
   readonly slide: () => Slide | null | undefined;
   /**
@@ -60,7 +64,7 @@ export function createPhotoRotation({
   let isLooking = false;
   const listeners = new Set<() => void>();
 
-  function show(slide: Slide | null): void {
+  function show(slide: Slide | null | undefined): void {
     if (slide === shown) return;
     shown = slide;
     for (const listener of listeners) listener();
@@ -109,7 +113,8 @@ export function createPhotoRotation({
       }
     }
     isLooking = false;
-    if (shown === undefined || photos.length === 0) show(null);
+    if (photos.length === 0) show(undefined);
+    else if (shown === undefined) show(null);
   }
 
   return {
