@@ -4,7 +4,7 @@ import { parseConfig } from './config.ts';
 const ALLOWED_USERS = 'alex@example.com=alex';
 
 describe('parseConfig', () => {
-  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev, is at home in America/New_York and has no birthdays when only ALLOWED_USERS is set', () => {
+  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev, is at home in America/New_York with no location, and has no birthdays when only ALLOWED_USERS is set', () => {
     expect(parseConfig({ ALLOWED_USERS })).toEqual({
       ok: true,
       value: {
@@ -14,6 +14,7 @@ describe('parseConfig', () => {
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
         homeTimeZone: 'America/New_York',
+        homeLocation: undefined,
         birthdays: [],
         version: 'dev',
       },
@@ -38,6 +39,7 @@ describe('parseConfig', () => {
         allowedUsers: new Map([['alex@example.com', 'alex']]),
         devUser: undefined,
         homeTimeZone: 'America/New_York',
+        homeLocation: undefined,
         birthdays: [],
         version: '0123456789abcdef0123456789abcdef01234567',
       },
@@ -216,6 +218,67 @@ describe('parseConfig with HOME_TZ', () => {
       assert(!result.ok);
       expect(result.error).toBe(
         "✖ Set HOME_TZ to the home's time zone by region and place, such as America/New_York\n  → at HOME_TZ",
+      );
+    },
+  );
+});
+
+// The Washington Monument stands in for the home, whose real place is in the
+// host's .env alone (GIT-7).
+describe('parseConfig with HOME_LOCATION', () => {
+  it.each([
+    { what: 'two decimals', value: '38.89,-77.04', at: [38.89, -77.04] },
+    { what: 'spaces', value: '  38.89 , -77.04 ', at: [38.89, -77.04] },
+    {
+      what: 'six decimals, rounded to two',
+      value: '38.889484,-77.035279',
+      at: [38.89, -77.04],
+    },
+    { what: 'whole numbers', value: '39,-77', at: [39, -77] },
+    { what: 'the last of each', value: '-90,180', at: [-90, 180] },
+  ])('reads a location with $what', ({ value, at }) => {
+    const result = parseConfig({ HOME_LOCATION: value, ALLOWED_USERS });
+
+    assert(result.ok);
+    const [latitude, longitude] = at;
+    expect(result.value.homeLocation).toEqual({ latitude, longitude });
+  });
+
+  it.each([
+    { what: "isn't set", value: undefined },
+    { what: 'is empty', value: '' },
+    { what: 'is only spaces', value: '  ' },
+  ])('has no location when it $what', ({ value }) => {
+    const result = parseConfig({ HOME_LOCATION: value, ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.homeLocation).toBeUndefined();
+  });
+
+  // The whole error, which never says where the home is (SEC-7).
+  it.each([
+    { what: 'one number', value: '38.89' },
+    { what: 'three numbers', value: '38.89,-77.04,12' },
+    { what: 'an empty latitude', value: ',-77.04' },
+    { what: 'an empty longitude', value: '38.89,' },
+    { what: 'a latitude past 90', value: '90.01,-77.04' },
+    { what: 'a latitude past -90', value: '-90.01,-77.04' },
+    // Rounded first, it would be 90.
+    { what: 'a latitude just past 90', value: '90.001,-77.04' },
+    { what: 'a longitude past 180', value: '38.89,180.01' },
+    { what: 'a longitude past -180', value: '38.89,-180.01' },
+    { what: "a place's name", value: 'Washington Monument' },
+    { what: 'compass letters', value: '38.89N,77.04W' },
+    { what: 'an exponent', value: '3.889e1,-77.04' },
+    { what: 'a semicolon for the comma', value: '38.89;-77.04' },
+  ])(
+    'rejects $what, naming the variable and an example but not the value',
+    ({ value }) => {
+      const result = parseConfig({ HOME_LOCATION: value, ALLOWED_USERS });
+
+      assert(!result.ok);
+      expect(result.error).toBe(
+        "✖ Set HOME_LOCATION to the home's latitude and longitude, such as 38.89,-77.04\n  → at HOME_LOCATION",
       );
     },
   );

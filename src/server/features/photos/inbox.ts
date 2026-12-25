@@ -2,6 +2,7 @@ import { readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, parse } from 'node:path';
 import type { Logger } from 'pino';
 import type { PhotoScan } from '../../../shared/health.ts';
+import { toWireInstant } from '../../wire-instant.ts';
 import {
   type AddPhoto,
   type AddPhotoResult,
@@ -30,9 +31,6 @@ const SYSTEM_FILES: ReadonlySet<string> = new Set(['desktop.ini', 'thumbs.db']);
 
 // What a reason's file adds to the name of the file that it's about.
 const REASON_SUFFIX = ' - why.txt';
-
-// Exactly three, the one spelling of an instant on the wire (SRV-5).
-const INSTANT_FRACTION_DIGITS = 3;
 
 const NOT_A_JPG: AddPhotoResult = {
   status: 'refused',
@@ -91,9 +89,7 @@ export function createPhotoInbox(
         await takeFile(name, dependencies);
       }
       lastScan = {
-        finishedAt: clock().toString({
-          fractionalSecondDigits: INSTANT_FRACTION_DIGITS,
-        }),
+        finishedAt: toWireInstant(clock()),
         failedFiles: await countFailedFiles(folders.failed),
       };
     },

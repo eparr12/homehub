@@ -1,0 +1,509 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureLogs, TEST_HOME_TIME_ZONE } from '../../test-support.ts';
+import { createWeatherSource } from './nws.ts';
+import {
+  createWeatherService,
+  FORECAST_MAX_AGE_MS,
+  REFRESH_INTERVAL_MS,
+} from './service.ts';
+
+// The Washington Monument stands in for the home (GIT-7), and its grid is
+// where the Weather Service keeps its forecast.
+const MONUMENT = { latitude: 38.89, longitude: -77.04 };
+const GRID = 'https://api.weather.gov/gridpoints/LWX/96,71';
+
+const ALERTS_URL =
+  'https://api.weather.gov/alerts/active?status=actual&point=38.89,-77.04';
+const POINT_URL = 'https://api.weather.gov/points/38.89,-77.04';
+const HOURLY_URL = `${GRID}/forecast/hourly`;
+const WEEK_URL = `${GRID}/forecast`;
+
+// How each is asked: a redirect would lead to an address that nobody checked.
+const ASKED = {
+  redirect: 'manual',
+  accept: 'application/geo+json',
+  'user-agent': 'HomeHub (https://github.com/eparr12/homehub)',
+};
+
+// 8 PM on Dec 24 in New York, when it's already Dec 25 in UTC.
+const CHRISTMAS_EVE = '2026-12-25T01:00:00.537Z';
+
+const LIGHT = [
+  {
+    date: '2026-12-24',
+    sunrise: '2026-12-24T12:24:32.000Z',
+    morningGoldEnds: '2026-12-24T13:06:34.000Z',
+    eveningGoldStarts: '2026-12-24T21:09:07.000Z',
+    sunset: '2026-12-24T21:51:10.000Z',
+  },
+  {
+    date: '2026-12-25',
+    sunrise: '2026-12-25T12:24:56.000Z',
+    morningGoldEnds: '2026-12-25T13:06:57.000Z',
+    eveningGoldStarts: '2026-12-25T21:09:45.000Z',
+    sunset: '2026-12-25T21:51:46.000Z',
+  },
+];
+
+const SENT_HOUR = {
+  startTime: '2026-12-24T20:00:00-05:00',
+  isDaytime: false,
+  temperature: 30,
+  probabilityOfPrecipitation: { unitCode: 'wmoUnit:percent', value: 80 },
+  shortForecast: 'Light Snow Likely',
+};
+const SENT_PERIOD = {
+  ...SENT_HOUR,
+  name: 'Tonight',
+  endTime: '2026-12-25T06:00:00-05:00',
+  temperature: 24,
+};
+const SENT_ALERT = {
+  event: 'Winter Weather Advisory',
+  severity: 'Moderate',
+  expires: '2026-12-25T03:00:00-05:00',
+  ends: '2026-12-25T07:00:00-05:00',
+  instruction: null,
+};
+
+const FORECAST = {
+  updatedAt: CHRISTMAS_EVE,
+  hours: [
+    {
+      startsAt: '2026-12-25T01:00:00.000Z',
+      temperature: 30,
+      precipitationChance: 80,
+      condition: 'snow',
+      text: 'Light Snow Likely',
+      isDay: false,
+    },
+  ],
+  periods: [
+    {
+      name: 'Tonight',
+      startsAt: '2026-12-25T01:00:00.000Z',
+      endsAt: '2026-12-25T11:00:00.000Z',
+      temperature: 24,
+      precipitationChance: 80,
+      condition: 'snow',
+      text: 'Light Snow Likely',
+      isDay: false,
+    },
+  ],
+};
+const WARNINGS = {
+  checkedAt: CHRISTMAS_EVE,
+  active: [
+    {
+      event: 'Winter Weather Advisory',
+      endsAt: '2026-12-25T12:00:00.000Z',
+      instruction: null,
+    },
+  ],
+};
+
+/** What the Weather Service sends for each address. */
+const SENT: Readonly<Record<string, unknown>> = {
+  [ALERTS_URL]: { features: [{ properties: SENT_ALERT }] },
+  [POINT_URL]: {
+    properties: { forecastHourly: HOURLY_URL, forecast: WEEK_URL },
+  },
+  [HOURLY_URL]: { properties: { periods: [SENT_HOUR] } },
+  [WEEK_URL]: { properties: { periods: [SENT_PERIOD] } },
+};
+
+type Answer = (request: Request) => Response | Promise<Response>;
+
+/** Answers as the Weather Service does. */
+function answerAll({ url }: Request): Response {
+  return Response.json(SENT[url]);
+}
+
+/** Answers as answerAll does, but for one address. */
+function answerAllBut(url: string, answer: Answer): Answer {
+  return (request) =>
+    request.url === url ? answer(request) : answerAll(request);
+}
+
+/** Never answers, and rejects as fetch does once the request's signal aborts. */
+function hang({ signal }: Request): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      reject(signal.reason as Error);
+    });
+  });
+}
+
+/** Answers nothing but where the forecast is, so that every other request hangs. */
+const hangAllButThePoint: Answer = (request) =>
+  request.url === POINT_URL ? answerAll(request) : hang(request);
+
+/** An answer without a body. */
+function status(code: number): Answer {
+  return () => new Response(null, { status: code });
+}
+
+/** A signal that never aborts. */
+function neverAborts(): AbortSignal {
+  return new AbortController().signal;
+}
+
+/** The line that a failure logs, with its error's whole message. */
+function notUpdated(what: string, message: string): unknown {
+  const stack: unknown = expect.any(String);
+  const err = { type: 'Error', message, stack };
+  return { level: 'warn', what, err, msg: 'weather not updated' };
+}
+
+/** The line that says that it works again. */
+function updatesAgain(what: string): unknown {
+  return { level: 'info', what, msg: 'weather updates again' };
+}
+
+/**
+ * The service at home at the Monument, over a stand-in for fetch, which
+ * answers as answerAll does until the test says otherwise and keeps every
+ * request, with a clock that stands still until the test moves it on.
+ */
+function setUp(answer: Answer = answerAll) {
+  let now = Temporal.Instant.from(CHRISTMAS_EVE);
+  let answerNow = answer;
+  const requests: Request[] = [];
+  const { log, lines, texts } = captureLogs('debug');
+  const source = createWeatherSource(MONUMENT, async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    return answerNow(request);
+  });
+  const service = createWeatherService({
+    home: { location: MONUMENT, source },
+    clock: () => now,
+    timeZone: TEST_HOME_TIME_ZONE,
+    log,
+  });
+  return {
+    service,
+    lines,
+    texts,
+    requests,
+    /** The addresses asked since the last look, in their order. */
+    takeAsked: () => requests.splice(0).map(({ url }) => url),
+    answerFromNow: (next: Answer) => {
+      answerNow = next;
+    },
+    moveOn: (time: Temporal.DurationLike) => {
+      now = now.add(time);
+    },
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('the weather service', () => {
+  it('asks for the warnings every 2 minutes, and for a forecast after 30', () => {
+    expect([REFRESH_INTERVAL_MS, FORECAST_MAX_AGE_MS]).toEqual([
+      120_000, 1_800_000,
+    ]);
+  });
+
+  // By UTC's date, today would be the 25th.
+  it("answers with the light of today and tomorrow, by the home's date, before the first refresh", () => {
+    const { service } = setUp();
+
+    expect(service.current()).toEqual({
+      isSetUp: true,
+      forecast: null,
+      warnings: null,
+      sun: LIGHT,
+    });
+  });
+
+  it('answers with everything after a refresh', async () => {
+    const { service, lines } = setUp();
+
+    await service.refresh(neverAborts());
+
+    expect(service.current()).toEqual({
+      isSetUp: true,
+      forecast: FORECAST,
+      warnings: WARNINGS,
+      sun: LIGHT,
+    });
+    expect(lines).toEqual([]);
+  });
+
+  it('answers with null for the light that a day is without', () => {
+    const { log } = captureLogs();
+    const location = { latitude: 71.29, longitude: -156.79 };
+    const service = createWeatherService({
+      home: { location, source: createWeatherSource(location, vi.fn()) },
+      clock: () => Temporal.Instant.from('2026-12-23T21:00:00Z'),
+      timeZone: 'America/Anchorage',
+      log,
+    });
+
+    expect(service.current().sun[0]).toEqual({
+      date: '2026-12-23',
+      sunrise: null,
+      morningGoldEnds: null,
+      eveningGoldStarts: null,
+      sunset: null,
+    });
+  });
+
+  it('names HomeHub in every request, and follows no redirect', async () => {
+    const { service, requests } = setUp();
+
+    await service.refresh(neverAborts());
+
+    expect(
+      requests.map(({ url, redirect, headers }) => ({
+        url,
+        redirect,
+        ...Object.fromEntries(headers),
+      })),
+    ).toEqual([
+      { url: ALERTS_URL, ...ASKED },
+      { url: POINT_URL, ...ASKED },
+      { url: HOURLY_URL, ...ASKED },
+      { url: WEEK_URL, ...ASKED },
+    ]);
+  });
+
+  it('asks for the warnings at each refresh, and for the forecast once the last is 30 minutes old', async () => {
+    const { service, takeAsked, moveOn } = setUp();
+    await service.refresh(neverAborts());
+    takeAsked();
+
+    moveOn({ minutes: 29, seconds: 59, milliseconds: 999 });
+    await service.refresh(neverAborts());
+    const justBefore = takeAsked();
+    moveOn({ milliseconds: 1 });
+    await service.refresh(neverAborts());
+    const atThirty = takeAsked();
+
+    expect(justBefore).toEqual([ALERTS_URL]);
+    expect(atThirty).toEqual([ALERTS_URL, POINT_URL, HOURLY_URL, WEEK_URL]);
+    expect(service.current()).toMatchObject({
+      forecast: { updatedAt: '2026-12-25T01:30:00.537Z' },
+      warnings: { checkedAt: '2026-12-25T01:30:00.537Z' },
+    });
+  });
+
+  it('asks nothing, logs nothing and has no weather without a location', async () => {
+    const { log, lines } = captureLogs('debug');
+    const service = createWeatherService({
+      home: undefined,
+      clock: () => Temporal.Instant.from(CHRISTMAS_EVE),
+      timeZone: TEST_HOME_TIME_ZONE,
+      log,
+    });
+
+    await service.refresh(neverAborts());
+
+    expect(service.current()).toEqual({
+      isSetUp: false,
+      forecast: null,
+      warnings: null,
+      sun: [],
+    });
+    expect(lines).toEqual([]);
+  });
+});
+
+describe('the weather service, when a refresh fails', () => {
+  it('keeps the last answer, and logs when it starts to fail and when it works again', async () => {
+    const { service, lines, answerFromNow, moveOn } = setUp();
+    await service.refresh(neverAborts());
+    const before = service.current();
+
+    answerFromNow(status(503));
+    moveOn({ minutes: 30 });
+    for (let run = 1; run <= 3; run += 1) await service.refresh(neverAborts());
+    const during = service.current();
+    answerFromNow(answerAll);
+    await service.refresh(neverAborts());
+
+    expect(during).toEqual(before);
+    expect(service.current()).toMatchObject({
+      forecast: { updatedAt: '2026-12-25T01:30:00.537Z' },
+      warnings: { checkedAt: '2026-12-25T01:30:00.537Z' },
+    });
+    expect(lines).toEqual([
+      notUpdated('warnings', 'The alerts answered 503'),
+      notUpdated('forecast', 'The point answered 503'),
+      updatesAgain('warnings'),
+      updatesAgain('forecast'),
+    ]);
+  });
+
+  it('logs a second failure after it worked in between', async () => {
+    const { service, lines, answerFromNow } = setUp();
+
+    for (const answer of [status(503), answerAll, status(503)]) {
+      answerFromNow(answerAllBut(ALERTS_URL, answer));
+      await service.refresh(neverAborts());
+    }
+
+    expect(lines).toEqual([
+      notUpdated('warnings', 'The alerts answered 503'),
+      updatesAgain('warnings'),
+      notUpdated('warnings', 'The alerts answered 503'),
+    ]);
+  });
+
+  it('has the forecast when the warnings fail', async () => {
+    const { service, lines } = setUp(answerAllBut(ALERTS_URL, status(500)));
+
+    await service.refresh(neverAborts());
+
+    expect(service.current()).toMatchObject({
+      forecast: FORECAST,
+      warnings: null,
+    });
+    expect(lines).toEqual([notUpdated('warnings', 'The alerts answered 500')]);
+  });
+
+  it.each([
+    { url: POINT_URL, message: 'The point answered 500' },
+    { url: HOURLY_URL, message: 'The hourly forecast answered 500' },
+    { url: WEEK_URL, message: "The week's forecast answered 500" },
+  ])('has the warnings when $url fails', async ({ url, message }) => {
+    const { service, lines } = setUp(answerAllBut(url, status(500)));
+
+    await service.refresh(neverAborts());
+
+    expect(service.current()).toMatchObject({
+      forecast: null,
+      warnings: WARNINGS,
+    });
+    expect(lines).toEqual([notUpdated('forecast', message)]);
+  });
+
+  // Each answer says where the home is, by its point or its grid.
+  it.each<{ what: string; answer: Answer; message: unknown }>([
+    {
+      what: 'a refusal',
+      answer: () =>
+        Response.json({ detail: 'No data for 38.89,-77.04' }, { status: 404 }),
+      message: 'The point answered 404',
+    },
+    {
+      what: 'a redirect',
+      answer: () =>
+        new Response(null, { status: 301, headers: { Location: WEEK_URL } }),
+      message: 'The point answered 301',
+    },
+    {
+      what: "a body that isn't JSON",
+      answer: () => new Response('38.89,-77.04 is down'),
+      message: "The point can't be read: It isn't JSON",
+    },
+    {
+      what: 'a body without the addresses',
+      answer: () => Response.json({ properties: { id: POINT_URL } }),
+      message: expect.stringMatching(/^The point can't be read: .+"forecast"/s),
+    },
+    {
+      what: 'a failed connection',
+      answer: () =>
+        Promise.reject(
+          new TypeError('fetch failed', { cause: new Error('ENOTFOUND') }),
+        ),
+      message: "The point didn't answer: fetch failed: ENOTFOUND",
+    },
+  ])(
+    'logs what went wrong with $what, and never where the home is',
+    async ({ answer, message }) => {
+      const { service, lines, texts } = setUp(answerAllBut(POINT_URL, answer));
+
+      await service.refresh(neverAborts());
+
+      expect(lines).toMatchObject([{ what: 'forecast', err: { message } }]);
+      expect(texts.join('')).not.toMatch(/38\.89|77\.04|LWX|96,71/);
+    },
+  );
+
+  // The first is another host, the second one that only starts as the right
+  // one does, the third has no TLS, and the fourth isn't a grid's.
+  it.each([
+    'https://example.com/gridpoints/LWX/96,71/forecast',
+    'https://api.weather.gov.example.com/gridpoints/LWX/96,71/forecast',
+    'http://api.weather.gov/gridpoints/LWX/96,71/forecast',
+    'https://api.weather.gov/points/38.89,-77.04/forecast',
+  ])('never asks %s, wherever the point names it', async (address) => {
+    for (const properties of [
+      { forecastHourly: address, forecast: WEEK_URL },
+      { forecastHourly: HOURLY_URL, forecast: address },
+    ]) {
+      const { service, lines, texts, takeAsked } = setUp(
+        answerAllBut(POINT_URL, () => Response.json({ properties })),
+      );
+
+      await service.refresh(neverAborts());
+
+      expect(takeAsked()).toEqual([ALERTS_URL, POINT_URL]);
+      expect(lines).toMatchObject([
+        { what: 'forecast', msg: 'weather not updated' },
+      ]);
+      expect(texts.join('')).not.toContain('96,71');
+    }
+  });
+
+  it('gives up on a request after 20 seconds', async () => {
+    const timer = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(timer.signal);
+    const { service, lines, requests } = setUp(hangAllButThePoint);
+
+    const refreshed = service.refresh(neverAborts());
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(4);
+    });
+    timer.abort(new DOMException('Too slow', 'TimeoutError'));
+    await refreshed;
+
+    expect(timeout.mock.calls.flat()).toEqual(Array(4).fill(20_000));
+    expect(lines).toEqual([
+      notUpdated('warnings', "The alerts didn't answer: Too slow"),
+      notUpdated('forecast', "The hourly forecast didn't answer: Too slow"),
+    ]);
+  });
+});
+
+describe('the weather service, when the jobs stop', () => {
+  it('ends every request and logs nothing', async () => {
+    const { service, lines, requests } = setUp(hangAllButThePoint);
+    const jobs = new AbortController();
+
+    const refreshed = service.refresh(jobs.signal);
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(4);
+    });
+    jobs.abort();
+    await refreshed;
+
+    expect(requests.every(({ signal }) => signal.aborted)).toBe(true);
+    expect(lines).toEqual([]);
+  });
+
+  it('logs nothing about an answer that still came', async () => {
+    const { service, lines, answerFromNow } = setUp(status(503));
+    await service.refresh(neverAborts());
+    const jobs = new AbortController();
+    answerFromNow((request) => {
+      jobs.abort();
+      return answerAll(request);
+    });
+
+    await service.refresh(jobs.signal);
+
+    expect(lines).toEqual([
+      notUpdated('warnings', 'The alerts answered 503'),
+      notUpdated('forecast', 'The point answered 503'),
+    ]);
+  });
+});

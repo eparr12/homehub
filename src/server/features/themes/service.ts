@@ -1,14 +1,10 @@
 import type { Birthday } from '../../config.ts';
+import { toWireInstant } from '../../wire-instant.ts';
 import { createBirthdayRules } from './birthdays.ts';
 import { resolveTheme } from './engine.ts';
 import { createFindPhotoThemes, type FindPhotoThemes } from './photo-themes.ts';
 import type { ThemesRepo } from './repo.ts';
 import { parseStoredTheme, type ShownTheme } from './rules.ts';
-
-// Exactly three, the one spelling of an instant on the wire (SRV-5):
-// Temporal's default toString() drops a whole second's fraction, and
-// nextChangeAt is always a whole second.
-const INSTANT_FRACTION_DIGITS = 3;
 
 /**
  * A holiday to come, today's included. Every birthday has one key, and two can
@@ -86,9 +82,7 @@ export function createThemesService({
           ...rule.shown,
           date: date.toString(),
         })),
-        nextChangeAt: nextChangeAt.toString({
-          fractionalSecondDigits: INSTANT_FRACTION_DIGITS,
-        }),
+        nextChangeAt: toWireInstant(nextChangeAt),
       };
     },
     findPhotoThemes: (takenLocal, keywords) => {

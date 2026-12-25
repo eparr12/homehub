@@ -49,7 +49,8 @@ The first release covers the wall display, grocery list, photos and holiday them
 - The Groceries card shows where the sync stands, or why it has stopped and that Try again is in the open card, then the first nine needed items in the list's order, each with its quantity above 1 and no notes, and how many more are needed. Until the wall's first sync has gone through, it says in the items' place that the list appears once the device has synced, since it holds nothing of the list before then. It only shows: a tap anywhere on a card opens it, so every change is made in the open card. That holds the whole grocery view, which asks a new wall for its name and offers wall, then puts the add form on one line at the top, because a touch keyboard covers the bottom of the screen, and the list under it in three columns, which scroll inside the card: the page never scrolls (WEB-10). An open card stays open until Close is tapped.
 - The Countdown card shows the next three holidays, the next one largest, and one quote at a time under them. It cuts a long name or quote to fit, and the open card shows the same countdown larger, with both whole.
 - Sleeps from 12 AM to 6 AM: a black screen in the app that wakes on touch, and the display turned off by the OS.
-- Room for future tiles: weather, chores and a security camera.
+- A Weather card comes with Phase 8, in the Status card's place: the weather now and tonight, and any warning in force. It opens on the hours, the week and the radar, and the server's status becomes a thin line along the bottom of the wall.
+- Room for future tiles: chores and a security camera.
 
 ### Grocery list
 
@@ -95,6 +96,7 @@ flowchart TB
         inbox["Photo inbox folder<br/>Lightroom downloads and uploads"]
         media["Photo web folder<br/>WebP versions"]
     end
+    nws["National Weather Service<br/>forecast and warnings"]
 
     wall <-->|"tailnet: push, pull, events"| serve
     phones <-->|"tailnet: push, pull, events"| serve
@@ -102,9 +104,10 @@ flowchart TB
     server <-->|"reads and writes"| db
     inbox -->|"scanned every 60 s"| server
     server -->|"sharp and ExifTool"| media
+    server -->|"asked every 2 minutes"| nws
 ```
 
-Phones and the wall only ever talk to Tailscale Serve on the host, and Serve is the only thing that talks to the server.
+Phones and the wall only ever talk to Tailscale Serve on the host, and Serve is the only thing that talks to the server. The server itself asks one service outside, the National Weather Service, and only when it knows where home is.
 
 The same server serves the web app: the production build that Vite writes to dist/web, with the same security headers as the API.
 
@@ -125,6 +128,7 @@ The same server serves the web app: the production build that Vite writes to dis
 | Real-time | Server-Sent Events | A contentless "pull now" nudge over plain HTTP, which the app opens again with its next sync |
 | Photos | sharp (libvips) and exiftool-vendored (ExifTool) | Fast WebP versions, and ExifTool reads Canon's EXIF data, the date taken and any keywords reliably |
 | Dates and themes | Temporal (built into Node 26) in America/New_York | Correct local holiday dates without a date library |
+| Weather | The National Weather Service's API, asked by the server | Free, with no account or key, and the source of the country's warnings |
 | Access and identity | Tailscale Personal (free) and Tailscale Serve | HTTPS on our own devices only: no open ports, no passwords and no sign-in code |
 | Hosting | One Docker image: Docker Desktop on the desktop now, Docker Engine on the NAS later | The same image and compose.yaml on both hosts |
 | CI/CD | GitHub Actions on a public repo, GitHub Container Registry, and a scheduled pull on the host | Free, and the host needs no inbound access and no CI runner |
@@ -410,6 +414,31 @@ Tests:
 - Vitest with a fixed clock: 9 PM on Oct 31 is still Halloween, Nov 2 is Fall, Thanksgiving week is right for 2026 and 2027, the Dec 31 to Jan 1 crossing works, and the daylight-saving change days behave.
 - Playwright opens /wall, / and /holidays in every theme that themes.css has, with the server's answer of Christmas Eve, 2026, and that theme in Christmas's place, so that two themes' pages differ in nothing but their colors. It compares each page with a committed screenshot, and axe has to judge every text on it and find nothing wrong. In one dark theme it also checks what's in the accent on the wall, and in Christmas's the open Countdown card has a screenshot too. The wall runs in Chromium, and the phone as the Android one alone, as both our phones are.
 
+## Weather
+
+The server asks the National Weather Service for the forecast and the warnings at home, works out the day's light, and answers all of it at GET /api/weather (ADR-0012). No screen shows it yet: the wall does from build-plan step 8.2 on.
+
+Where home is, is a setting for the reason that the birthdays are: HOME_LOCATION, in the host's .env. It's the latitude and the longitude in decimal degrees, such as `38.89,-77.04`, which is the Washington Monument, with spaces allowed around either. The server rounds both to two decimals as it reads them, about half a mile. A value that isn't two plain decimal numbers, or that's past 90 or 180 degrees, stops the server (SRV-9), with a message that never repeats it (SEC-7). Without the setting there's no weather, and the server asks nobody.
+
+How it runs:
+
+- A job asks for the warnings as the server starts and again 2 minutes after each run has ended, and for the forecast once the last one is 30 minutes old. A request ends after 20 s, and at once when the server shuts down.
+- A forecast takes three requests: one about the place, whose answer says where its forecasts are, then one for the hours and one for the week. The first is made each time, because the Weather Service says that its grids can change. The server follows only an address that starts with `https://api.weather.gov/gridpoints/`, and never a redirect (SEC-5).
+- What fails leaves the last answer in place. The log gets a line when the warnings or the forecast start to fail and one when they work again, so a night without the internet is four lines. A line says what was asked and what came of it, such as "The alerts answered 503", and never the address, which says where home is (SEC-7).
+- All of it is kept in memory, so a server that has just started has no weather until its first answers are in, within seconds.
+- The condition is read from the Weather Service's short words, such as Chance Light Snow. A text can name several, and the first of these counts: storm, ice, snow, rain, fog, partly-cloudy, cloudy, clear, wind. A text that names none is unknown.
+- An alert counts as a warning when its severity is Extreme, Severe or Moderate and its name doesn't end in Statement. It's in force while both its message and its event are, because a message that a newer one has replaced can stay in the Weather Service's list, expired, while its event goes on. An alert that can't be read is left out and doesn't hide the others.
+- The light is worked out from [NOAA's equations](https://gml.noaa.gov/grad/solcalc/calcdetails.html), from the date and the place alone. The sun rises and sets at -0.833 degrees, where its upper edge touches the horizon, and its light is golden while it's below 6 degrees.
+
+GET /api/weather answers any allowed user from memory, with four fields. Every time in it is a UTC instant with exactly three fraction digits (SRV-5):
+
+- isSetUp is false without HOME_LOCATION. Then forecast and warnings are null, and sun is empty.
+- forecast is null until one has come. It has updatedAt, when it was asked for; hours, the first 36; and periods, the week's first 14 days and nights. An hour has startsAt, temperature in whole degrees Fahrenheit, precipitationChance in percent, condition, text, the Weather Service's own words, and isDay. A period has the same, with its name, such as Tonight, and endsAt, and its temperature is the day's high or the night's low.
+- warnings is null until they've been asked for. It has checkedAt, and active, the warnings that were in force then, the most severe first, and of two alike the one that ends first. Each has its event, such as Winter Storm Warning, endsAt, and instruction, what to do, which can be null.
+- sun has today's and tomorrow's light, by the date in HOME_TZ. Each has its date, sunrise, morningGoldEnds, eveningGoldStarts and sunset, with null for one that the day is without, as the far north has in summer.
+
+The answer is as the last run left it, so a screen does the rest by its own clock: it passes over the hours that are gone and the warnings that have ended, takes the hour that goes on for now, and says how old the forecast is. The first hour can be gone as a forecast comes, because the Weather Service lets its answers be kept for an hour on their way.
+
 ## Wall kiosk setup
 
 Until the mini PC arrives, the UPERFECT is a second screen on the desktop, showing /wall full screen in an Edge app window, as README.md's The wall, until Phase 6 sets up. After that, the mini PC under the display runs a browser in kiosk mode, locked down so a stray swipe or pinch can't break it. Chromium launch flags:
@@ -476,9 +505,10 @@ homehub/
 │   │   ├── app.ts             # the Hono app; exports AppType
 │   │   ├── config.ts
 │   │   ├── jobs.ts            # runs the background jobs, each again its interval after a run
+│   │   ├── wire-instant.ts    # an instant as every answer writes it (SRV-5)
 │   │   ├── db/                # connection, migrator, migrations/*.sql, backups
 │   │   ├── middleware/        # Host check, identity, errors, request IDs, logging, web files
-│   │   └── features/          # grocery, events, shopping, photos, themes, status
+│   │   └── features/          # grocery, events, shopping, photos, themes, weather, status
 │   └── web/                   # React PWA (Vite root, its own tsconfig.json)
 │       ├── app/               # router, wall and phone layouts, error boundaries, app updates
 │       ├── data/              # Dexie database, the actions, the outbox's replay, the sync with its requests, manager and event stream, startAppData, which starts them with the app, the theme's reader and refresher, the photo list's, the photos' thumbnails and image cache, the tests' stand-in server and data layer, API client, the screens' hooks, now()
@@ -500,7 +530,7 @@ Tests target the riskiest parts first: sync correctness, time logic and the offl
 | Level | Tools | Key cases |
 | --- | --- | --- |
 | Shared | Vitest | Each intent's normal case and edge cases; the reducer gives the same answer on client and server; which staples are offered, and in what order |
-| Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; a check-off counts in its push's transaction, and once for a trip; the Host check, identity and same-origin rules; no photo and no image without an allowed login; theme dates in America/New_York |
+| Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; a check-off counts in its push's transaction, and once for a trip; the Host check, identity and same-origin rules; no photo and no image without an allowed login; theme dates in America/New_York; the weather's words, warnings and light, with a stand-in for the Weather Service, which no test asks |
 | Client | Vitest, fake-indexeddb, Testing Library, a stand-in for the server's sync | A change and its outbox entry save together; rebase after a pull; rejected mutations leave the outbox; loading, empty, offline and error states |
 | End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | With a phone and the wall on one server: two items that the phone checks off offline show checked on the wall within 5 s of the phone coming back, which only the browser's online event can do that soon; two that the wall adds while it can't reach the server show on the phone once the wall has tried again by itself; and an item that the phone checks off offline, once the wall has removed it, shows on the phone as a change that didn't go through, with why and a 48 px Dismiss; each theme looks as its committed screenshots do, on the wall and on the Android phone, with every text on them judged by axe, the list's checkboxes light in the dark themes too, and the wall's titles and the first holiday's days in the accent; the app installs and loads offline; after one visit, a page that a phone opens in airplane mode has the whole photo list and draws every thumbnail; on the wall, a photo that it has shown comes in airplane mode too, while the server has been asked for it once, and one that it hasn't shown isn't kept; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed; on the wall, an item added from the open card lists under its category and on the card once the card is closed, the open card never scrolls or spills at 1920 by 1080, on its list or an edit sheet, with the add form's controls on one line and 64 px targets, and a long list scrolls in three columns inside it, under the add form; the countdown lists the holidays that the server answers, on the wall's card, on the open card and in the phone's Holidays view, keeps the longest names and quote that the server allows inside their boxes, with no sideways scroll on a page 360 px wide and no axe violation, and on the wall moves no holiday when a longer quote takes its turn |
 
@@ -520,7 +550,7 @@ Claude Code writes the code, tests and config, and takes each change from branch
 
 ## Decision records
 
-ADR-0001 to ADR-0011 and ADR-0013 are written, in docs/adr, and ADR-0012 is kept for the weather. Each one records the alternatives considered:
+ADR-0001 to ADR-0013 are written, in docs/adr. Each one records the alternatives considered:
 
 1. ADR-0001: Record architecture decisions.
 2. ADR-0002: One TypeScript stack on Node 26, replacing .NET, Aspire, PostgreSQL and Azure.
@@ -533,7 +563,7 @@ ADR-0001 to ADR-0011 and ADR-0013 are written, in docs/adr, and ADR-0012 is kept
 9. ADR-0009: An item's name and category change by their own intents, RenameItem and SetCategory, never by one that carries the row.
 10. ADR-0010: Server-side theme engine with Temporal in HOME_TZ.
 11. ADR-0011: A polled photo inbox, over file-system watchers.
-12. ADR-0012: Kept for the weather, so docs/adr has a gap until that merges.
+12. ADR-0012: The weather comes from public services, through the server.
 13. ADR-0013: The staples catalog is counted on the server and has a cursor of its own.
 
 ## Roadmap
@@ -583,7 +613,13 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 
 - [ ] NAS host, data moved, the homehub name moved, off-site backups
 
-Later: weather, chores and security camera tiles.
+### Phase 8: Weather (any time after steps 3.5 and 5.2)
+
+- [x] The forecast, the warnings and the day's light, from the server
+- [ ] Weather card on the wall, with the server's status as a thin line
+- [ ] The open card, with the hours, the week and the radar
+
+Later: chores and security camera tiles.
 
 ## Open decisions
 
@@ -606,6 +642,7 @@ Everything HomeHub needs is free; the only paid tool is the Claude plan I alread
 | --- | --- | --- |
 | Tailscale Personal | Free for up to 6 users | Stay within the free plan's limits |
 | GitHub (Actions, Container Registry, CodeQL, Dependabot, secret scanning) | Free for a public repo | Keep the repo and the image package public |
+| National Weather Service | Free, with no account | Its page says that an API key will replace the User-Agent one day (ADR-0012) |
 | Docker Desktop | Free for personal use | Docker Engine on the NAS is free and open source |
 | Off-site backup (Phase 7) | A cloud drive's free tier | Database backups are small; photo originals stay in Lightroom |
 | Electricity | The desktop stays on until the NAS takes over | One more reason to finish the NAS |

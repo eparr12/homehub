@@ -24,7 +24,7 @@ Assumptions:
 
 ## At a glance
 
-Eight phases take HomeHub from installed tools to running on the NAS, and each one ends at a gate you can check.
+Nine phases take HomeHub from installed tools to running on the NAS, with the weather on the wall, and each one ends at a gate you can check.
 
 | Phase | Gate | Target |
 | --- | --- | --- |
@@ -36,8 +36,9 @@ Eight phases take HomeHub from installed tools to running on the NAS, and each o
 | 5. Photos | Photos saved from Lightroom appear on the wall by themselves | This winter |
 | 6. Wall hardware | The mini PC runs the wall unattended for a week | When the mini PC is ready |
 | 7. Move to the NAS | HomeHub runs on the NAS at the same address | When the NAS is built |
+| 8. Weather | The wall shows tonight's weather, and the radar moves | Any time after step 5.2 |
 
-After Phase 1, the feature phases don't depend on each other. If Phase 2 runs long, do Phase 3 first, so the Christmas theme doesn't wait a year.
+After Phase 1, the feature phases don't depend on each other. If Phase 2 runs long, do Phase 3 first, so the Christmas theme doesn't wait a year. Phase 8 needs steps 3.5 and 5.2 and nothing after them, so it needn't wait for Phases 6 and 7.
 
 ## Phase 0: Accounts, tools and Claude Code
 
@@ -1199,6 +1200,61 @@ guide. Extend update.sh to ping HEALTHCHECK_URL when it's set and
 **You:** disable the Task Scheduler task, delete C:\HomeHub after the week is up, let the desktop sleep again, and tag v1.0.0.
 
 **Done when:** HomeHub runs entirely on the NAS. This is the Phase 7 gate.
+
+## Phase 8: Weather
+
+Phase 8 puts the weather on the wall: what it's like outside now and tonight, the week, the warnings for where you live, and the radar. It needs steps 3.5 and 5.2 and nothing after them.
+
+### 8.1 Get the forecast and the warnings
+
+**What:** the server asks the National Weather Service for the forecast and the warnings at home, works out the day's light, and answers all of it at GET /api/weather.
+
+**Why:** a page may reach only its own server (SEC-8), and where home is stays on the host.
+
+**Built:** in one pull request (#81), with ADR-0012 recording why the weather comes from public services, and through the server. A job asks for the warnings every 2 minutes and for the forecast every 30, keeps the last answers in memory, and logs what fails once, until it works again. GET /api/weather answers the next 36 hours, the week's 14 days and nights, the warnings in force, and today's and tomorrow's sunrise, sunset and golden light, which the server works out itself from NOAA's equations. Without HOME_LOCATION it says that no weather is set up, and the server asks nobody. No screen shows any of it yet.
+
+**You:** put the home's latitude and longitude into C:\HomeHub\.env as HOME_LOCATION (deploy/README.md, Setting up, step 4), and nowhere else. The update task's next run starts the server with it. Then open /api/weather at HomeHub's address in a browser.
+
+**Done when:** /api/weather says isSetUp true, with a forecast for your home and the warnings that are in force there.
+
+**Learn:**
+
+- [The National Weather Service's API](https://www.weather.gov/documentation/services-web-api)
+- [NOAA: how its solar calculator works](https://gml.noaa.gov/grad/solcalc/calcdetails.html)
+
+### 8.2 Build the weather card
+
+**What:** a Weather card on the wall in the Status card's place, with the server's status as a thin line along the bottom of the wall.
+
+**Why:** the weather matters each time you go out, and the server's status only when something is wrong.
+
+**Check:** the card goes by the wall's own clock, because the server's answer can hold hours that are gone and a warning that has ended since (docs/project-overview.md, Weather). The thin line still says what OBS-6 asks for.
+
+**Done when:** the wall shows the weather now and tonight and any warning in force, and while the server can't be reached it keeps the last forecast and says how old it is.
+
+### 8.3 Open the weather card
+
+**What:** the open Weather card, with the hours to come and the week.
+
+**Why:** the card has room for today, and you plan by the week.
+
+**Done when:** a tap on the card opens the hours and the week, and nothing on it scrolls the page at 1920 by 1080 (WEB-10).
+
+### 8.4 Add the radar
+
+**What:** the radar around home, moving, in the open Weather card.
+
+**Why:** the forecast says that rain is likely, and the radar shows it on its way.
+
+**Check:** the pictures reach the page through the server, because the security policy allows the app's own origin alone (SEC-8), and no log line or committed screenshot shows where home is (GIT-7).
+
+**You:** tag the next minor version.
+
+**Done when:** the radar moves on the wall. With steps 8.1 to 8.3, this is the Phase 8 gate: the wall shows tonight's weather, and the radar moves.
+
+**Learn:**
+
+- [The Weather Service's radar data as OGC web services](https://opengeo.ncep.noaa.gov)
 
 ## Habits for every phase
 
