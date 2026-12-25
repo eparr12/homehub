@@ -1211,7 +1211,7 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 
 **Why:** a page may reach only its own server (SEC-8), and where home is stays on the host.
 
-**Built:** in one pull request (#81), with ADR-0012 recording why the weather comes from public services, and through the server. A job asks for the warnings every 2 minutes and for the forecast every 30, keeps the last answers in memory, and logs what fails once, until it works again. GET /api/weather answers the next 36 hours, the week's 14 days and nights, the warnings in force, and today's and tomorrow's sunrise, sunset and golden light, which the server works out itself from NOAA's equations. Without HOME_LOCATION it says that no weather is set up, and the server asks nobody. No screen shows any of it yet.
+**Built:** in one pull request (#82), with ADR-0012 recording why the weather comes from public services, and through the server. A job asks for the warnings every 2 minutes and for the forecast every 30, keeps the last answers in memory, and logs what fails once, until it works again. GET /api/weather answers the next 36 hours, the week's 14 days and nights, the warnings in force, and today's and tomorrow's sunrise, sunset and golden light, which the server works out itself from NOAA's equations. Without HOME_LOCATION it says that no weather is set up, and the server asks nobody. No screen shows any of it yet.
 
 **You:** put the home's latitude and longitude into C:\HomeHub\.env as HOME_LOCATION (deploy/README.md, Setting up, step 4), and nowhere else. The update task's next run starts the server with it. Then open /api/weather at HomeHub's address in a browser.
 
