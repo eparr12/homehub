@@ -18,31 +18,51 @@ import { FROM_THE_GRID, type OpenPhotoContext } from './OpenPhoto.tsx';
 import { usePhotoChange } from './use-photo-change.ts';
 
 /**
+ * The photos that the note and the focus are for. One state, because a Put back
+ * that goes through changes both, or neither once the note is another photo's.
+ */
+interface LastPhotos {
+  /** The photo that was removed last, until it's put back. */
+  readonly removedId?: string;
+  /** The photo that was open or put back last. */
+  readonly lastId?: string;
+}
+
+/**
  * The phone's second view: every photo in the rotation, the newest first, and
  * over them the one whose address is open. The grid stays in the page under it,
  * out of reach, so that it's scrolled where it was once the photo has closed.
  *
  * Closing a photo gives the focus back to its thumbnail, or, once it has been
- * removed, to Put back in the note at the grid's end.
+ * removed, to Put back in the note at the grid's end. Put back gives it to the
+ * thumbnail of the photo that came back.
  */
 export function PhoneGallery() {
   const photos = usePhotos();
-  const [removedId, setRemovedId] = useState<string>();
+  const [{ removedId, lastId }, setLastPhotos] = useState<LastPhotos>({});
   // The child route's, because only a photo's address has one.
   const openId = useMatches().at(-1)?.params.id;
-  const [lastOpenId, setLastOpenId] = useState<string>();
-  if (openId !== undefined && openId !== lastOpenId) setLastOpenId(openId);
-  const closedId = openId === undefined ? lastOpenId : undefined;
+  if (openId !== undefined && openId !== lastId) {
+    setLastPhotos({ removedId, lastId: openId });
+  }
+  const closedId = openId === undefined ? lastId : undefined;
   const openPhoto = useOutlet({
     photos,
-    onRemoved: setRemovedId,
+    onRemoved: (id) => {
+      setLastPhotos((last) => ({ ...last, removedId: id }));
+    },
   } satisfies OpenPhotoContext);
   return (
     <>
       <div inert={openId !== undefined}>
         <h1 className="mb-4 text-3xl font-semibold">Photos</h1>
         {photos && photos.length > 0 ? (
-          <Grid photos={photos} focusedId={closedId} />
+          <Grid
+            photos={photos}
+            // A removed photo can still be in the list for a moment, while the
+            // focus is on Put back.
+            focusedId={closedId === removedId ? undefined : closedId}
+          />
         ) : (
           <p role="status" className="text-text-muted">
             {explainNoPhotos(photos)}
@@ -55,7 +75,9 @@ export function PhoneGallery() {
             putBackRef={removedId === closedId ? focusInPlace : undefined}
             onPutBack={() => {
               // Another photo can have been removed meanwhile.
-              setRemovedId((id) => (id === removedId ? undefined : id));
+              setLastPhotos((last) =>
+                last.removedId === removedId ? { lastId: removedId } : last,
+              );
             }}
           />
         )}
@@ -75,10 +97,20 @@ function explainNoPhotos(
 
 /**
  * A ref callback that focuses its element and scrolls nothing. Defined once, as
- * focusOnMount is, so that React calls it only as an element gets it.
+ * focusOnMount is, so that React calls it only as an element gets it. A Link
+ * undoes that: it gives its <a> a new ref at every render, which calls this one
+ * again.
  */
 function focusInPlace(element: HTMLElement | null): void {
   element?.focus({ preventScroll: true });
+}
+
+/**
+ * The same for the link in an <li>, from the <li>'s ref. On the Link itself,
+ * every change of the list took the focus back from wherever it had gone.
+ */
+function focusLinkInPlace(item: HTMLElement | null): void {
+  focusInPlace(item?.querySelector('a') ?? null);
 }
 
 interface GridProps {
@@ -93,12 +125,11 @@ function Grid({ photos, focusedId }: GridProps) {
     <ul className="grid grid-cols-3 gap-2">
       {photos
         .map((photo, index) => (
-          <li key={photo.id}>
-            <Thumbnail
-              ref={photo.id === focusedId ? focusInPlace : undefined}
-              photo={photo}
-              name={namePhoto(photos, index)}
-            />
+          <li
+            key={photo.id}
+            ref={photo.id === focusedId ? focusLinkInPlace : undefined}
+          >
+            <Thumbnail photo={photo} name={namePhoto(photos, index)} />
           </li>
         ))
         .toReversed()}
@@ -107,16 +138,14 @@ function Grid({ photos, focusedId }: GridProps) {
 }
 
 interface ThumbnailProps {
-  readonly ref: Ref<HTMLAnchorElement> | undefined;
   readonly photo: ListedPhoto;
   readonly name: string;
 }
 
 /** A photo cut to a square, which leads to the whole one, with a small heart in its corner when it's a favorite. */
-function Thumbnail({ ref, photo, name }: ThumbnailProps) {
+function Thumbnail({ photo, name }: ThumbnailProps) {
   return (
     <Link
-      ref={ref}
       to={photo.id}
       state={FROM_THE_GRID}
       aria-label={photo.isFavorite ? `${name}, a favorite` : name}

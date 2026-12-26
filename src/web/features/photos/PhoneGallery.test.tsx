@@ -466,6 +466,19 @@ describe('closing a photo', () => {
     },
   );
 
+  it('gives the focus to the thumbnail once, and a list that changes later leaves it where it has gone', async () => {
+    const { app } = await openGallery([photo(1), photo(2)]);
+    await openFromGrid(1);
+    tap(CLOSE);
+    await waitForClosed();
+    thumbnail(2).focus();
+
+    await keepPhotos(app, [photo(1), photo(2), photo(3)]);
+    await waitForGrid([3, 2, 1]);
+
+    expect(document.activeElement).toBe(thumbnail(2));
+  });
+
   it('is one step back for two taps on Close', async () => {
     const gallery = await openGallery([photo(1)]);
     await openFromGrid(1);
@@ -737,7 +750,12 @@ describe('Remove', () => {
     expect({
       grid: readGrid(),
       note: screen.queryByText(PHOTO_REMOVED),
-    }).toEqual({ grid: [1], note: expect.any(HTMLElement) as HTMLElement });
+      focused: document.activeElement?.textContent,
+    }).toEqual({
+      grid: [1],
+      note: expect.any(HTMLElement) as HTMLElement,
+      focused: PUT_BACK,
+    });
   });
 
   it("keeps the photo open, and in the grid, when it doesn't go through", async () => {
@@ -855,6 +873,33 @@ describe('the note of a removed photo', () => {
     expect(document.activeElement).toBe(thumbnail(2));
   });
 
+  it('gives the focus to the photo that it puts back, also when another has been open since', async () => {
+    await openGallery([photo(1), photo(2)]);
+    await removeFromGrid(1);
+    await openFromGrid(2);
+    tap(CLOSE);
+    await waitForClosed();
+
+    tap(PUT_BACK);
+    await waitForGrid([2, 1]);
+
+    expect(document.activeElement).toBe(thumbnail(1));
+  });
+
+  // As when the phone can't write its list, so its thumbnail never went.
+  it("gives the focus to the photo that it puts back while the phone's own list has had it all along", async () => {
+    const { photoActions } = await openGallery([photo(1)]);
+    vi.spyOn(photoActions, 'remove').mockResolvedValue(true);
+    await removeFromGrid(1);
+
+    tap(PUT_BACK);
+    await waitFor(() => {
+      expect(screen.queryByText(PHOTO_REMOVED)).toBeNull();
+    });
+
+    expect(document.activeElement).toBe(thumbnail(1));
+  });
+
   it('is for the last of two photos', async () => {
     const { sent } = await openGallery([photo(1), photo(2), photo(3)]);
     await removeFromGrid(1);
@@ -935,7 +980,13 @@ describe('the note of a removed photo', () => {
     answer.resolve('made');
     await waitForGrid([3, 1]);
 
-    expect(screen.queryByText(PHOTO_REMOVED)).not.toBeNull();
+    expect({
+      note: screen.queryByText(PHOTO_REMOVED),
+      focused: document.activeElement?.textContent,
+    }).toEqual({
+      note: expect.any(HTMLElement) as HTMLElement,
+      focused: PUT_BACK,
+    });
   });
 
   it('is gone once the gallery has been left and opened again', async () => {
