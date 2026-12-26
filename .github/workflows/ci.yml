@@ -153,10 +153,10 @@ jobs:
       # one with a runtime package in devDependencies passes check and e2e,
       # then exits as it starts. The server must first refuse a backups folder
       # that it can't write to, such as one that Docker makes for root, then
-      # start with a writable one, take a photo from its inbox, which nothing
-      # else does with the image's own Perl and libvips, and last stop cleanly
-      # while it holds an event stream, which nothing else runs main.ts's
-      # shutdown against.
+      # start with a writable one, take a photo from its inbox and one that a
+      # device sends, which nothing else does with the image's own Perl and
+      # libvips, and last stop cleanly while it holds an event stream and a slow
+      # upload, which nothing else runs main.ts's shutdown against.
       - name: Smoke test
         id: smoke
         run: |
@@ -174,8 +174,9 @@ jobs:
           docker compose logs | grep --count "EACCES: permission denied, access '/data/backups'"
           docker compose down
           chmod 0777 data/backups
-          # A photo for the server to find, made up here by the image's own
-          # sharp, with a date, a camera and one keyword for ExifTool to read.
+          # A photo for the server to find in its inbox, and one outside it to
+          # send, made up here by the image's own sharp, each with a date, a
+          # camera and one keyword for ExifTool to read.
           docker compose run --rm --pull never homehub node --eval '
             const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/">
               <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -184,14 +185,16 @@ jobs:
                 </rdf:Description>
               </rdf:RDF>
             </x:xmpmeta>`;
-            const color = { r: 200, g: 100, b: 100 };
-            require("sharp")({ create: { width: 3000, height: 2000, channels: 3, background: color } })
-              .withExif({
-                IFD0: { Model: "Smoke test" },
-                IFD2: { DateTimeOriginal: "2026:11:22 16:17:14" },
-              })
-              .withXmp(xmp)
-              .toFile("/data/photos/inbox/smoke.jpg");
+            const makePhoto = (path, color) =>
+              require("sharp")({ create: { width: 3000, height: 2000, channels: 3, background: color } })
+                .withExif({
+                  IFD0: { Model: "Smoke test" },
+                  IFD2: { DateTimeOriginal: "2026:11:22 16:17:14" },
+                })
+                .withXmp(xmp)
+                .toFile(path);
+            makePhoto("/data/photos/inbox/smoke.jpg", { r: 200, g: 100, b: 100 });
+            makePhoto("/data/photos/sent.jpg", { r: 100, g: 100, b: 200 });
           '
           docker compose up --detach --wait --wait-timeout 60 --pull never
           test "$(docker compose exec -T homehub id -un)" = node
@@ -207,32 +210,56 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8080/ | grep --quiet '<div id="root">'
           # The real server reads the Host from the header, unlike app.request() (SEC-3).
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header 'Host: attacker.example' http://127.0.0.1:8080/api/health)" = 421
-          # The second scan takes the photo, a minute after the first. This
-          # takes sharp, ExifTool on the image's Perl, and a folder that the
-          # server can write to. --count, for the reason above.
-          timeout 90 bash -c 'until docker compose logs | grep --count "\"takenLocal\":\"2026-11-22T16:17:14\",\"camera\":\"Smoke test\",\"keywords\":1,.*\"msg\":\"photo added\"" > /dev/null; do sleep 1; done'
-          test -s data/photos/web/*/wall.webp
+          # Sends a photo as a device does. Sec-Fetch-Site, which every browser
+          # sets by itself, is what lets a form in (SEC-4).
+          curl --fail --silent --show-error --header 'Tailscale-User-Login: ci@example.com' \
+            --header 'Sec-Fetch-Site: same-origin' --form 'photo=@data/photos/sent.jpg' \
+            http://127.0.0.1:8080/api/photos/upload | jq --exit-status '.status == "received"'
+          # The second scan takes both photos, a minute after the first, each by
+          # its own name. This takes sharp, ExifTool on the image's Perl, and a
+          # folder that the server can write to. --count, for the reason above.
+          for photo in smoke.jpg sent.jpg; do
+            timeout 90 bash -c 'until docker compose logs | grep --count "\"file\":\"$1\",.*\"takenLocal\":\"2026-11-22T16:17:14\",\"camera\":\"Smoke test\",\"keywords\":1,.*\"msg\":\"photo added\"" > /dev/null; do sleep 1; done' bash "$photo"
+          done
+          test "$(find data/photos/web -name wall.webp -not -empty | wc --lines)" = 2
           curl --fail --silent --show-error http://127.0.0.1:8080/api/health |
             jq --exit-status '.photoScan.failedFiles == 0'
-          # A deploy stops the server while every device holds an event
-          # stream, and Tailscale Serve keeps sending the devices' requests
-          # down the connections it has. So curl holds a stream and, once it
-          # ends, sends a request a second down the same connection, and the
-          # stop below must still end the server cleanly. curl's stderr goes
-          # too, because once the script ends, the runner waits up to 5 s for
-          # a background process to let go of the step's output. The wait is
-          # for a stream to be held when the stop comes, so it looks for
-          # "streams":1, which only a held stream's request line has: a
-          # refused request logs the same path, and a server that held no
-          # stream would pass. --count, for the reason above. A server that
-          # kept the stream open, or went on answering on its connection,
-          # reaches its own 8 s limit and exits with 1, which the last line
-          # refuses.
-          curl --silent --no-buffer --rate 1/s --header 'Tailscale-User-Login: ci@example.com' \
-            http://127.0.0.1:8080/api/events 'http://127.0.0.1:8080/api/health?[1-10]' > /dev/null 2>&1 &
+          # A deploy can stop the server while a device sends a photo over a
+          # slow line. So curl sends 5 MB at 100 kB a second, which takes 50 s,
+          # and the stop below must still end the server cleanly: one that waits
+          # for the photo reaches its own 8 s limit and exits with 1. A small
+          # file would prove nothing, because curl sends the first 64 kB at once,
+          # whatever its limit. Each background curl's output goes elsewhere,
+          # because once the script ends, the runner waits up to 5 s for a
+          # background process to let go of the step's.
+          truncate --size 5M data/slow.jpg
+          curl --silent --limit-rate 100K --header 'Tailscale-User-Login: ci@example.com' \
+            --header 'Sec-Fetch-Site: same-origin' --form 'photo=@data/slow.jpg' \
+            http://127.0.0.1:8080/api/photos/upload > /dev/null 2>&1 &
+          slow_upload=$!
+          # And every device holds an event stream then, and Tailscale Serve
+          # keeps sending the devices' requests down the connections it has. So
+          # another curl holds a stream and, once it ends, sends a request a
+          # second down the same connection. It writes how each of them ended,
+          # as an exit code. The wait is for a stream to be held when the stop
+          # comes, so it looks for "streams":1, which only a held stream's
+          # request line has: a refused request logs the same path, and a server
+          # that held no stream would pass. --count, for the reason above.
+          curl --silent --no-buffer --rate 1/s --write-out '%{stderr}%{exitcode}\n' \
+            --header 'Tailscale-User-Login: ci@example.com' \
+            http://127.0.0.1:8080/api/events 'http://127.0.0.1:8080/api/health?[1-10]' > /dev/null 2> data/ends.txt &
           timeout 10 bash -c 'until docker compose logs | grep --count "\"streams\":1" > /dev/null; do sleep 0.2; done'
+          kill -0 "$slow_upload"
           docker compose stop
           test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps --all --quiet)")" = 0
+          # The exit code can't tell a server that kept the stream open, or went
+          # on answering on its connection, because after 6 s that server closes
+          # every connection, the slow upload's with them. So the stream has to
+          # have ended as it should, not cut off, and at most one request after
+          # it, sent before the connection closed, can have had an answer.
+          cat data/ends.txt
+          test "$(head --lines 1 data/ends.txt)" = 0
+          test "$(grep --count --line-regexp 0 data/ends.txt)" -le 2
       # Only the smoke test leaves a container to read.
       - if: failure() && steps.smoke.outcome == 'failure'
         run: docker compose logs
