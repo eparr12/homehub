@@ -223,6 +223,17 @@ describe('Radar', () => {
 
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('looks at no theme that comes once it has gone', async () => {
+    const { unmount } = render(<Radar radar={RADAR} />);
+    const readStyle = vi.spyOn(window, 'getComputedStyle');
+
+    unmount();
+    document.documentElement.setAttribute('data-theme', 'night');
+    await moveOn(0);
+
+    expect(readStyle).not.toHaveBeenCalled();
+  });
 });
 
 describe('Radar, when a new answer comes', () => {
@@ -239,6 +250,19 @@ describe('Radar, when a new answer comes', () => {
 
     const newest = [pathOf('22:44:51'), '10:44 PM'];
     expect(seen).toEqual([NEWEST, newest, newest, SECOND]);
+  });
+
+  // The wall asks each minute, and the server has a new one every five.
+  it('keeps to its times when the answer brings the same pictures', async () => {
+    const { rerender } = render(<Radar radar={RADAR} />);
+    await moveOn(300);
+
+    rerender(<Radar radar={structuredClone(RADAR)} />);
+    await moveOn(99);
+    const before = readShown();
+    await moveOn(1);
+
+    expect([before, readShown()]).toEqual([FIRST, SECOND]);
   });
 
   it('keeps the element of each picture that was there, so that none loads again', () => {

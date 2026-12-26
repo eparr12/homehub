@@ -104,11 +104,12 @@ test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and a
   const warnings = dialog.getByRole('list', { name: 'Warnings' });
   const hours = dialog.getByRole('region', { name: 'Next 24 hours' });
   const week = dialog.getByRole('region', { name: 'Next 7 days' });
+  const age = dialog.getByText('Last updated 5:44 PM');
   const radar = dialog.getByRole('region', { name: 'Radar' });
   await expect(warnings.getByRole('listitem')).toHaveCount(2);
   await expect(hours.getByRole('listitem')).toHaveCount(24);
   await expect(week.getByRole('listitem')).toHaveCount(7);
-  await expect(dialog.getByText('Last updated 5:44 PM')).toBeVisible();
+  await expect(age).toBeVisible();
   await waitForPictures(radar);
   // The last hours have no picture, and the first day, a night, has no high.
   const temperatures = hours.locator('li > :nth-child(3)');
@@ -123,6 +124,9 @@ test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and a
     hours: await findSpills(hours),
     week: await findSpills(week),
     radar: await findSpills(radar),
+    // The days' rows need 3 px more than there are, and their panel's own
+    // padding takes those, not the card's, where nothing else would see them.
+    ends: [await readEnd(age), await readEnd(radar)],
     smallTargets: await findSmallTargets(
       { Close: dialog.getByRole('button') },
       WALL_TARGET_PX,
@@ -135,6 +139,7 @@ test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and a
     hours: [],
     week: [],
     radar: [],
+    ends: [OPEN_CARD_END_PX, OPEN_CARD_END_PX],
     smallTargets: [],
     scan: CLEAN_SCAN,
   });

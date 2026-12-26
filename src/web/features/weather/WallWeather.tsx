@@ -90,7 +90,9 @@ export function WallWeather() {
       <OpenWarnings warnings={listWarnings(answer, nowMs)} nowMs={nowMs} />
       {forecast && <Hours hours={forecast.hours} nowMs={nowMs} />}
       <div className="flex min-h-0 flex-1 gap-6">
-        <OpenDays answer={answer} forecast={forecast} nowMs={nowMs} />
+        <div className="flex flex-1 flex-col gap-2">
+          <OpenDays answer={answer} forecast={forecast} nowMs={nowMs} />
+        </div>
         {radar && <Radar radar={radar} />}
       </div>
     </div>
@@ -182,17 +184,17 @@ interface OpenDaysProps {
 function OpenDays({ answer, forecast, nowMs }: OpenDaysProps) {
   const age = describeAge(answer, nowMs);
   if (answer.forecast !== null && forecast === null) {
-    return <p className="flex-1 text-3xl">{age}</p>;
+    return <p className="text-3xl">{age}</p>;
   }
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <>
       {forecast ? (
         <Week periods={forecast.periods} nowMs={nowMs} />
       ) : (
         <p className="text-3xl">{NO_FORECAST}</p>
       )}
       {age !== undefined && <p className="text-xl text-text-muted">{age}</p>}
-    </div>
+    </>
   );
 }
 

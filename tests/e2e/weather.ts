@@ -190,7 +190,7 @@ function radarUntil(newest: string): Radar {
  * river and two roads that cross at the home, with a ring around it, which
  * shows when the map isn't as wide as it's high, and on each picture a round
  * patch of rain, further to the right and in another color than on the one
- * before it.
+ * before it. The newest has it over the home, whose dot has to show on it.
  */
 async function drawRadar({
   mapPath,
@@ -204,7 +204,7 @@ async function drawRadar({
   `);
   const rains = await Promise.all(
     frames.map(async ({ path }, index) => {
-      const left = String(100 + index * 40);
+      const left = String(51 + index * 25);
       const color = `rgb(${String(index * 20)}, ${String(250 - index * 15)}, 60)`;
       const rain = await draw(
         `<circle cx="${left}" cy="300" r="90" fill="${color}" />`,

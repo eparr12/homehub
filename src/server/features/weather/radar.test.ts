@@ -384,6 +384,14 @@ describe("the radar's loop", () => {
     expect(radar.list()).toEqual(listing(LOOP));
   });
 
+  it('has the same pictures when the newest time comes first', async () => {
+    const { radar } = setUp({ answer: answerWith(LISTED.toReversed()) });
+
+    await radar.refresh(neverAborts());
+
+    expect(radar.list()).toEqual(listing(LOOP));
+  });
+
   it("leaves out a time that it can't read", async () => {
     const { radar } = setUp({
       answer: answerWith(['soon', ...LISTED, at('24:61:00'), '']),
