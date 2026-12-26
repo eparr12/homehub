@@ -6,6 +6,7 @@ import { FOCUS_RING } from '../../components/focus-ring.ts';
 import type { ListedPhoto } from '../../data/photo-list.ts';
 import { usePhotoActions } from '../../data/use-photo-actions.ts';
 import { usePhotos } from '../../data/use-photos.ts';
+import { AddPhotos } from './AddPhotos.tsx';
 import { Heart } from './Heart.tsx';
 import {
   LOADING_PHOTOS,
@@ -29,9 +30,10 @@ interface LastPhotos {
 }
 
 /**
- * The phone's second view: every photo in the rotation, the newest first, and
- * over them the one whose address is open. The grid stays in the page under it,
- * out of reach, so that it's scrolled where it was once the photo has closed.
+ * The phone's second view: every photo in the rotation, the newest first, below
+ * the title and what adds more, and over them the one whose address is open. The
+ * grid stays in the page under it, out of reach, so that it's scrolled where it
+ * was once the photo has closed.
  *
  * Closing a photo gives the focus back to its thumbnail, or, once it has been
  * removed, to Put back in the note at the grid's end. Put back gives it to the
@@ -55,7 +57,9 @@ export function PhoneGallery() {
   return (
     <>
       <div inert={openId !== undefined}>
-        <h1 className="mb-4 text-3xl font-semibold">Photos</h1>
+        <AddPhotos>
+          <h1 className="text-3xl font-semibold">Photos</h1>
+        </AddPhotos>
         {photos && photos.length > 0 ? (
           <Grid
             photos={photos}
@@ -156,6 +160,9 @@ function Thumbnail({ photo, name }: ThumbnailProps) {
         alt=""
         // As it comes near the screen.
         loading="lazy"
+        // A dragged picture brings a file, and dropped here by accident ours
+        // would be on the list as no JPG, because it's WebP.
+        draggable={false}
         className="aspect-square w-full rounded-lg object-cover"
       />
       {photo.isFavorite && (

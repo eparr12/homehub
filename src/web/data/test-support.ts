@@ -1,9 +1,12 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { expect, onTestFinished, vi } from 'vitest';
+import type { PhotoReceived } from '../../shared/photos.ts';
 import { createGroceryDb, type GroceryDb, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { Now } from './now.ts';
+import { createPhotoUploads, type PhotoUploads } from './photo-uploads.ts';
 import { replayOutbox } from './replay.ts';
+import type { SyncAnswer } from './sync-api.ts';
 import type { EventStream } from './sync-events.ts';
 
 /** The short name that setUpDevice gives the device. */
@@ -155,6 +158,101 @@ export function createFakeEventStreams(): FakeEventStreams {
     return stream;
   };
   return { openStream, streams };
+}
+
+/** What an upload comes to once HomeHub has the photo. */
+export const PHOTO_RECEIVED: SyncAnswer<PhotoReceived> = {
+  kind: 'ok',
+  body: { status: 'received' },
+};
+
+const JPEG_START = [0xff, 0xd8, 0xff];
+const PNG_START = [0x89, 0x50, 0x4e, 0x47];
+
+// When each made-up file was saved, unless its test says: a File made without a
+// time takes the clock's.
+const LONG_AGO = 0;
+
+/** What a test can say of a made-up JPG. */
+interface JpgFields {
+  /** When it was saved, in milliseconds. */
+  readonly lastModified?: number;
+  /** The size that it gives, in bytes. */
+  readonly size?: number;
+}
+
+/** What a file or a part of one comes to when the device can't read it. */
+function refuseToBeRead(): Promise<never> {
+  return Promise.reject(
+    new DOMException("It can't be read", 'NotReadableError'),
+  );
+}
+
+/**
+ * A made-up JPG of that name. It has no more than a JPEG's first bytes, whatever
+ * size it gives, and it can't be read whole, because the app reads no others.
+ */
+export function testJpg(
+  name: string,
+  { lastModified = LONG_AGO, size = JPEG_START.length }: JpgFields = {},
+): File {
+  const jpg = new File([Uint8Array.from(JPEG_START)], name, { lastModified });
+  return Object.defineProperties(jpg, {
+    size: { value: size },
+    arrayBuffer: { value: refuseToBeRead },
+  });
+}
+
+/** A made-up PNG, whatever its name says. */
+export function testPng(name: string): File {
+  return new File([Uint8Array.from(PNG_START)], name, {
+    lastModified: LONG_AGO,
+  });
+}
+
+/**
+ * What a browser hands over for a folder of that name: a file that can't be
+ * read. On Windows it gives a size of 0, and then a part of it reads as empty.
+ */
+export function testFolder(name: string, { size = 0 } = {}): File {
+  const part = new Blob();
+  if (size > 0) part.arrayBuffer = refuseToBeRead;
+  const folder = new File([], name, { lastModified: LONG_AGO });
+  return Object.defineProperties(folder, {
+    size: { value: size },
+    arrayBuffer: { value: refuseToBeRead },
+    slice: { value: () => part },
+  });
+}
+
+/** A queue of uploads, each of which waits until its test answers it. */
+export interface HeldUploads {
+  readonly photoUploads: PhotoUploads;
+  /** The names of the files that it has sent, in that order. */
+  readonly sent: readonly string[];
+  /** Answers the upload that's on its way. */
+  readonly answer: (answer: SyncAnswer<PhotoReceived>) => void;
+}
+
+/** Creates a queue of uploads whose test plays the server. */
+export function createHeldUploads(): HeldUploads {
+  const sent: string[] = [];
+  const onTheirWay: ((answer: SyncAnswer<PhotoReceived>) => void)[] = [];
+  const photoUploads = createPhotoUploads(({ name }) => {
+    sent.push(name);
+    return new Promise((resolve) => {
+      onTheirWay.push(resolve);
+    });
+  });
+  return {
+    photoUploads,
+    sent,
+    answer: (answer) => {
+      const resolve = onTheirWay.shift();
+      if (resolve === undefined) throw new Error('No upload is on its way');
+      resolve(answer);
+    },
+  };
 }
 
 /**

@@ -505,6 +505,7 @@ describe('the phone layout', () => {
     const all = [
       'Wall',
       'Reload',
+      'Add photos',
       'Photo 1 of 1',
       'Groceries',
       'Photos',
