@@ -342,7 +342,19 @@ describe('WallWeatherTile', () => {
     expect(region.textContent).toBe('Blizzard Warning until 6 AM Thu');
   });
 
-  // jsdom draws nothing and lays nothing out, so the next two read a class.
+  // jsdom draws nothing and lays nothing out, so the next three read a class.
+  it("has an edge of 1 px on each side in the muted text's color around the picture alone", async () => {
+    const { view } = await renderCard(ANSWER);
+    const sides = ['1px_0', '-1px_0', '0_1px', '0_-1px'].map(
+      (offset) => `[class*="drop-shadow(${offset}_var(--text-muted))"]`,
+    );
+
+    // Whatever has all four of them.
+    const edged = view.container.querySelectorAll(sides.join(''));
+
+    expect([...edged].map((part) => part.textContent)).toEqual([SNOW_CLOUD]);
+  });
+
   it("has a warning alone in the offline badge's colors", async () => {
     const { view } = await renderCard(answerWarning(BLIZZARD, WIND));
 

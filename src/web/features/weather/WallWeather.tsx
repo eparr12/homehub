@@ -28,6 +28,15 @@ const NOT_HERE_YET = 'The weather appears once the server has it.';
 const NOT_SET_UP = 'Set HOME_LOCATION on the server to see the weather here.';
 
 /**
+ * An edge around a picture of the weather, 1 px on each side in the muted
+ * text's color, because a cloud, fog or wind is nearly the color of a light
+ * card and no text says which it is (WEB-6). It's one long literal, because
+ * Tailwind finds a class only when it's whole.
+ */
+const PICTURE_EDGE =
+  '[filter:drop-shadow(1px_0_var(--text-muted))_drop-shadow(-1px_0_var(--text-muted))_drop-shadow(0_1px_var(--text-muted))_drop-shadow(0_-1px_var(--text-muted))]';
+
+/**
  * What the wall's Weather card shows: the time and the day, whatever happens,
  * because they come from the wall's own clock, with this hour's weather beside
  * them, and at the bottom the most serious warning and the lines. A line that
@@ -74,7 +83,7 @@ function WeatherNow({ forecast, nowMs }: WeatherNowProps) {
     <div className="flex flex-col items-end">
       {hour !== undefined && (
         <p className="flex items-center gap-4">
-          <span className="text-5xl">{pickEmoji(hour)}</span>
+          <span className={`text-5xl ${PICTURE_EDGE}`}>{pickEmoji(hour)}</span>
           <span className="text-6xl font-semibold">{hour.temperature}°</span>
         </p>
       )}

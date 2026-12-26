@@ -8,6 +8,8 @@ import type {
 } from '../../data/weather-answer.ts';
 
 const AN_HOUR_MS = 3_600_000;
+const A_DAY_MS = 24 * AN_HOUR_MS;
+const DAYS_IN_A_WEEK = 7;
 
 /** From here on the Weather Service's own words start to say "chance", in percent. */
 const LIKELY_CHANCE = 30;
@@ -58,14 +60,20 @@ export function describeDay(nowMs: number): string {
   });
 }
 
-/** A moment, as 5:45 PM, or 5 PM on the hour, and as 6 AM Thu when it isn't today. */
+/**
+ * A moment, as 5:45 PM, or 5 PM on the hour. When it isn't today it has its
+ * weekday, as 6 AM Thu, and from a week away on its date, as 6 AM Dec 31,
+ * because by then the weekday is also a nearer day's.
+ */
 export function describeMoment(momentMs: number, nowMs: number): string {
   const time = describeShortTime(momentMs);
   if (isSameDay(momentMs, nowMs)) return time;
-  const weekday = new Date(momentMs).toLocaleDateString('en-US', {
-    weekday: 'short',
-  });
-  return `${time} ${weekday}`;
+  const isWithinAWeek = countDaysApart(momentMs, nowMs) < DAYS_IN_A_WEEK;
+  const day = new Date(momentMs).toLocaleDateString(
+    'en-US',
+    isWithinAWeek ? { weekday: 'short' } : { month: 'short', day: 'numeric' },
+  );
+  return `${time} ${day}`;
 }
 
 /** The answer's forecast until it's TOO_OLD_MS old, and null from then on or without one. */
@@ -204,6 +212,17 @@ function describeShortTime(momentMs: number): string {
 
 function isSameDay(aMs: number, bMs: number): boolean {
   return new Date(aMs).toDateString() === new Date(bMs).toDateString();
+}
+
+/** How many days lie between two moments' dates on the device's calendar, whichever comes first. */
+function countDaysApart(aMs: number, bMs: number): number {
+  return Math.abs(readDateInUtc(aMs) - readDateInUtc(bMs)) / A_DAY_MS;
+}
+
+/** A moment's date on the device's calendar, as that date's midnight UTC, where every day has 24 hours. */
+function readDateInUtc(momentMs: number): number {
+  const moment = new Date(momentMs);
+  return Date.UTC(moment.getFullYear(), moment.getMonth(), moment.getDate());
 }
 
 function isTooOld(instant: string, nowMs: number): boolean {

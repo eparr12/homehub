@@ -217,13 +217,51 @@ describe('describeMoment', () => {
       said: '9:50 PM Tue',
     },
     {
+      is: 'six days from today, at 11:59 PM',
+      moment: '2026-12-29T23:59-05:00',
+      said: '11:59 PM Tue',
+    },
+    {
+      is: 'seven days from today, at midnight',
+      moment: '2026-12-30T00:00-05:00',
+      said: '12 AM Dec 30',
+    },
+    {
       is: 'a week from today',
       moment: '2026-12-30T17:00-05:00',
-      said: '5 PM Wed',
+      said: '5 PM Dec 30',
+    },
+    {
+      is: 'six days before today, at midnight',
+      moment: '2026-12-17T00:00-05:00',
+      said: '12 AM Thu',
+    },
+    {
+      is: 'seven days before today, at 11:59 PM',
+      moment: '2026-12-16T23:59-05:00',
+      said: '11:59 PM Dec 16',
+    },
+    {
+      is: "on today's date a month from now",
+      moment: '2027-01-23T17:00-05:00',
+      said: '5 PM Jan 23',
     },
   ])('says $said for one that is $is', ({ moment, said }) => {
     expect(describeMoment(Date.parse(moment), NOW)).toBe(said);
   });
+
+  // The clocks go forward on Mar 14, so these seven days are an hour short.
+  it.each([
+    { on: 'sixth', moment: '2027-03-16T23:30-04:00', said: '11:30 PM Tue' },
+    { on: 'seventh', moment: '2027-03-17T00:00-04:00', said: '12 AM Mar 17' },
+  ])(
+    'says $said for one on the $on day of a week in which the clocks go forward',
+    ({ moment, said }) => {
+      const noon = Date.parse('2027-03-10T12:00-05:00');
+
+      expect(describeMoment(Date.parse(moment), noon)).toBe(said);
+    },
+  );
 });
 
 describe('describeHighAndLow', () => {
@@ -271,6 +309,11 @@ describe('describePrecipitation', () => {
         'a stretch that goes on, by its highest chance, until the first hour below 30%',
       hours: hoursFrom(wednesday('14:00'), [40, 85, 30, 29, 95]),
       said: 'Snow until 5 PM · 85%',
+    },
+    {
+      given: 'a stretch with three dry hours between it and the next one',
+      hours: hoursFrom(wednesday('14:00'), [40, 0, 0, 0, 90, 0]),
+      said: 'Snow until 3 PM · 40%',
     },
     {
       given: 'a stretch that goes on past midnight',
