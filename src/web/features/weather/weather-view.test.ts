@@ -7,7 +7,9 @@ import type {
   WeatherAnswer,
 } from '../../data/weather-answer.ts';
 import {
+  daysFrom,
   describeAge,
+  describeChance,
   describeDay,
   describeHighAndLow,
   describeLight,
@@ -54,6 +56,7 @@ function hoursFrom(
     temperature: 20,
     precipitationChance,
     condition: conditions[index] ?? 'snow',
+    text: 'Made up',
     isDay: true,
   }));
 }
@@ -63,25 +66,42 @@ function hoursOf<Thing>(count: number, thing: Thing): Thing[] {
   return Array.from({ length: count }, () => thing);
 }
 
+// As the server sends them, each with words, a picture and a chance of its own.
 const WEDNESDAY: ForecastPeriod = {
+  name: 'Today',
+  text: 'Mostly Sunny',
+  condition: 'partly-cloudy',
+  precipitationChance: 5,
   startsAt: wednesday('06:00'),
   endsAt: wednesday('18:00'),
   temperature: 31,
   isDay: true,
 };
 const WEDNESDAY_NIGHT: ForecastPeriod = {
+  name: 'Tonight',
+  text: 'Freezing Rain Likely',
+  condition: 'ice',
+  precipitationChance: 65,
   startsAt: wednesday('18:00'),
   endsAt: thursday('06:00'),
   temperature: 12,
   isDay: false,
 };
 const THURSDAY: ForecastPeriod = {
+  name: 'Christmas Eve',
+  text: 'Heavy Snow',
+  condition: 'snow',
+  precipitationChance: 90,
   startsAt: thursday('06:00'),
   endsAt: thursday('18:00'),
   temperature: 18,
   isDay: true,
 };
 const THURSDAY_NIGHT: ForecastPeriod = {
+  name: 'Thursday Night',
+  text: 'Mostly Clear',
+  condition: 'clear',
+  precipitationChance: 20,
   startsAt: thursday('18:00'),
   endsAt: '2026-12-25T06:00-05:00',
   temperature: -7,
@@ -294,6 +314,64 @@ describe('describeHighAndLow', () => {
     },
   ])('says "$said" $at', ({ now, said }) => {
     expect(describeHighAndLow(PERIODS, Date.parse(now))).toBe(said);
+  });
+});
+
+describe('daysFrom', () => {
+  // Its night's chance is the higher, and tomorrow's own is.
+  const TODAY = { ...WEDNESDAY, precipitationChance: 65, high: 31, low: 12 };
+  const TONIGHT = { ...WEDNESDAY_NIGHT, high: undefined, low: 12 };
+  const TOMORROW = { ...THURSDAY, high: 18, low: -7 };
+
+  it.each([
+    {
+      given: "today first, until the day's last second",
+      now: wednesday('17:59:59'),
+      periods: PERIODS,
+      days: [TODAY, TOMORROW],
+    },
+    {
+      given: 'tonight alone at the top, from 6 PM on',
+      now: wednesday('18:00'),
+      periods: PERIODS,
+      days: [TONIGHT, TOMORROW],
+    },
+    {
+      given: "no low for a day whose night isn't in the forecast",
+      now: wednesday('14:20'),
+      periods: [WEDNESDAY, THURSDAY],
+      days: [
+        { ...WEDNESDAY, high: 31, low: undefined },
+        { ...TOMORROW, low: undefined },
+      ],
+    },
+  ])('has $given', ({ now, periods, days }) => {
+    expect(daysFrom(periods, Date.parse(now))).toEqual(days);
+  });
+
+  it("has seven of 20 half-days' days, and tonight as one of the seven", () => {
+    const halfDays = Array.from({ length: 10 }, (_, index) => [
+      { ...WEDNESDAY, name: `Day ${String(index + 1)}` },
+      WEDNESDAY_NIGHT,
+    ]).flat();
+
+    const names = [halfDays, halfDays.slice(1)].map((periods) =>
+      daysFrom(periods, NOW).map(({ name }) => name),
+    );
+
+    const next = ['Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7'];
+    expect(names).toEqual([
+      ['Day 1', ...next],
+      ['Tonight', ...next],
+    ]);
+  });
+});
+
+describe('describeChance', () => {
+  it('says 10% or more, and nothing below', () => {
+    expect([100, 40, 10, 9, 0].map((chance) => describeChance(chance))).toEqual(
+      ['100%', '40%', '10%', undefined, undefined],
+    );
   });
 });
 
@@ -593,12 +671,18 @@ describe('listWarnings and describeWarning', () => {
   const BLIZZARD: Warning = {
     event: 'Blizzard Warning',
     endsAt: thursday('06:00'),
+    instruction: null,
   };
   const WIND: Warning = {
     event: 'Wind Advisory',
     endsAt: wednesday('14:20'),
+    instruction: null,
   };
-  const FLOOD: Warning = { event: 'Flood Warning', endsAt: null };
+  const FLOOD: Warning = {
+    event: 'Flood Warning',
+    endsAt: null,
+    instruction: null,
+  };
 
   // Not the order in which they end.
   it('list each warning until its end, in the order of the answer', () => {

@@ -17,6 +17,12 @@ const LIKELY_CHANCE = 30;
 /** How far ahead the card looks for rain or snow: a day out of the house. */
 const HOURS_AHEAD = 12;
 
+/** How many hours the open card shows. */
+const HOURS_SHOWN = 24;
+
+/** Below this chance, in percent, an hour or a day says nothing of rain or snow. */
+const LOWEST_CHANCE_SAID = 10;
+
 /** From this age on the card says how old the weather is. */
 const OLD_MS = AN_HOUR_MS;
 
@@ -42,6 +48,14 @@ const EMOJIS: ReadonlyMap<string, string> = new Map([
   ['storm', '⛈️'],
 ]);
 const SEEN_AS_THE_MOON: readonly string[] = ['clear', 'partly-cloudy'];
+
+/** A day of the open card's week, with the higher of its chance and its night's. */
+export type ForecastDay = ForecastPeriod & {
+  /** Undefined for a night whose day is over. */
+  readonly high: number | undefined;
+  /** Undefined for a day whose night the forecast doesn't have. */
+  readonly low: number | undefined;
+};
 
 /** The time on the device's clock, as 10:40 PM. */
 export function describeTime(nowMs: number): string {
@@ -93,6 +107,23 @@ export function findThisHour(
   return listHoursToCome(hours, nowMs).find((hour) => hasBegun(hour, nowMs));
 }
 
+/** The next HOURS_SHOWN hours, the one that goes on first. */
+export function listNextHours(
+  hours: readonly ForecastHour[],
+  nowMs: number,
+): readonly ForecastHour[] {
+  return listHoursToCome(hours, nowMs).filter((hour) =>
+    isWithin(HOURS_SHOWN, hour, nowMs),
+  );
+}
+
+/** Now for the hour that goes on, and the time for any other, as 5 PM. */
+export function describeHour(hour: ForecastHour, nowMs: number): string {
+  return hasBegun(hour, nowMs)
+    ? 'Now'
+    : describeShortTime(Date.parse(hour.startsAt));
+}
+
 /** The picture of an hour's weather, or undefined for a condition this version doesn't know. */
 export function pickEmoji({
   condition,
@@ -121,6 +152,40 @@ export function describeHighAndLow(
 }
 
 /**
+ * The days ahead, this one first, DAYS_IN_A_WEEK at most. A day has its own
+ * night's low and the higher chance of the two, and a night whose day is over,
+ * such as Tonight, is a day of its own.
+ */
+export function daysFrom(
+  periods: readonly ForecastPeriod[],
+  nowMs: number,
+): readonly ForecastDay[] {
+  const halfDays = periods.filter(({ endsAt }) => Date.parse(endsAt) > nowMs);
+  return halfDays
+    .flatMap((halfDay, index) => {
+      const { isDay, temperature, precipitationChance } = halfDay;
+      // A night is in its day's row, and one whose day is over has its own.
+      if (!isDay && halfDays[index - 1]?.isDay) return [];
+      if (!isDay) return { ...halfDay, high: undefined, low: temperature };
+      const next = halfDays[index + 1];
+      const night = next?.isDay ? undefined : next;
+      const chances = [precipitationChance, night?.precipitationChance ?? 0];
+      return {
+        ...halfDay,
+        precipitationChance: Math.max(...chances),
+        high: temperature,
+        low: night?.temperature,
+      };
+    })
+    .slice(0, DAYS_IN_A_WEEK);
+}
+
+/** A chance of rain or snow, as 40%, or undefined for one that's too low to say. */
+export function describeChance(chance: number): string | undefined {
+  return chance < LOWEST_CHANCE_SAID ? undefined : `${String(chance)}%`;
+}
+
+/**
  * What falls next, and when: the first hour of the next HOURS_AHEAD, this one
  * included, with LIKELY_CHANCE or more, and the hours after it until one has
  * less, by their highest chance.
@@ -132,7 +197,7 @@ export function describePrecipitation(
   const toCome = listHoursToCome(hours, nowMs);
   const start = toCome.findIndex(isWet);
   const first = toCome[start];
-  if (first === undefined || !isSoon(first, nowMs)) {
+  if (first === undefined || !isWithin(HOURS_AHEAD, first, nowMs)) {
     return `No rain or snow in the next ${String(HOURS_AHEAD)} hours`;
   }
   const firstDry = toCome.slice(start).find((hour) => !isWet(hour));
@@ -256,10 +321,14 @@ function isWet({ precipitationChance }: ForecastHour): boolean {
   return precipitationChance >= LIKELY_CHANCE;
 }
 
-/** Whether an hour is one of the next HOURS_AHEAD, counted by the clock, because the list can have gaps. */
-function isSoon({ startsAt }: ForecastHour, nowMs: number): boolean {
+/** Whether an hour is one of the next so many, this one included, counted by the clock, because the list can have gaps. */
+function isWithin(
+  count: number,
+  { startsAt }: ForecastHour,
+  nowMs: number,
+): boolean {
   const thisHourMs = nowMs - (nowMs % AN_HOUR_MS);
-  return Date.parse(startsAt) < thisHourMs + HOURS_AHEAD * AN_HOUR_MS;
+  return Date.parse(startsAt) < thisHourMs + count * AN_HOUR_MS;
 }
 
 /** When a wet stretch starts or, once it has, when it ends, unless it outlasts the forecast and has no first dry hour. */

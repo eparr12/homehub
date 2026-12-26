@@ -372,6 +372,37 @@ describe('useWeatherRefresh, without an answer it can keep', () => {
         warnings: { checkedAt: 'soon', active: [] },
       }),
     },
+    // And these but for one field, because JSON leaves out an undefined one.
+    {
+      case: 'an hour without its words',
+      reply: answer({
+        ...NEXT_ANSWER,
+        forecast: {
+          ...FORECAST,
+          hours: [{ ...FORECAST.hours[0], text: undefined }],
+        },
+      }),
+    },
+    {
+      case: 'a half-day without its name',
+      reply: answer({
+        ...NEXT_ANSWER,
+        forecast: {
+          ...FORECAST,
+          periods: [{ ...FORECAST.periods[0], name: undefined }],
+        },
+      }),
+    },
+    {
+      case: 'a warning without its instruction',
+      reply: answer({
+        ...NEXT_ANSWER,
+        warnings: {
+          ...WARNINGS,
+          active: [{ ...WARNINGS.active[0], instruction: undefined }],
+        },
+      }),
+    },
   ])(
     'keeps the last answer after $case, logs nothing, and asks again a minute later',
     async ({ reply }) => {

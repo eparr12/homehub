@@ -165,6 +165,33 @@ async function createAppCountingToChristmas(): Promise<TestAppData> {
   return app;
 }
 
+/** A wall that has kept a new forecast of one hour, the one that goes on, and no day. */
+async function createAppWithWeather(): Promise<TestAppData> {
+  const app = createTestAppData();
+  const hour = {
+    startsAt: '2026-11-28T16:00:00.000Z',
+    temperature: 41,
+    precipitationChance: 0,
+    condition: 'clear',
+    text: 'Sunny',
+    isDay: true,
+  };
+  await app.db.meta.put({
+    key: 'weatherAnswer',
+    value: {
+      isSetUp: true,
+      forecast: {
+        updatedAt: '2026-11-28T16:05:00.000Z',
+        hours: [hour],
+        periods: [],
+      },
+      warnings: null,
+      sun: [],
+    },
+  });
+  return app;
+}
+
 /**
  * Watches the device's database, and returns a function that says whether the
  * kept answer has been read from it.
@@ -333,7 +360,7 @@ afterEach(() => {
 });
 
 describe('/wall', () => {
-  it('shows the photos, countdown, groceries and weather cards, and the first three open', async () => {
+  it('shows the photos, countdown, groceries and weather cards, and all four open', async () => {
     await renderRoute('/wall');
 
     expect({
@@ -343,10 +370,7 @@ describe('/wall', () => {
       opening: WALL_CARDS.filter(
         (name) => screen.queryByRole('button', { name }) !== null,
       ),
-    }).toEqual({
-      cards: WALL_CARDS,
-      opening: ['Photos', 'Countdown', 'Groceries'],
-    });
+    }).toEqual({ cards: WALL_CARDS, opening: WALL_CARDS });
   });
 
   it('shows the status it reads from /api/health on the status line', async () => {
@@ -398,6 +422,28 @@ describe('/wall', () => {
     expect(within(dialog).getByRole('list').className).not.toBe(
       within(card).getByRole('list').className,
     );
+  });
+
+  it("opens the Weather card on the hours, which the card on the grid doesn't show, with nothing to tap but Close", async () => {
+    const app = await createAppWithWeather();
+    await renderRoute('/wall', { app });
+    const card = screen.getByRole('region', { name: 'Weather' });
+    await settleUntil(() => within(card).queryByText('41°') !== null);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Weather' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Weather' });
+    await settleUntil(() => within(dialog).queryByText('41°') !== null);
+    const [onTheCard, onTheOpenCard] = [card, dialog].map(
+      (view) => within(view).queryAllByText('Now').length,
+    );
+    expect({
+      onTheCard,
+      onTheOpenCard,
+      buttons: within(dialog)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    }).toEqual({ onTheCard: 0, onTheOpenCard: 1, buttons: ['Close'] });
   });
 });
 

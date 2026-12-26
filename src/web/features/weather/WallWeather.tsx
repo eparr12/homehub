@@ -6,6 +6,8 @@ import type {
   Warning,
   WeatherAnswer,
 } from '../../data/weather-answer.ts';
+import { Hours } from './Hours.tsx';
+import { PICTURE_EDGE } from './picture-edge.ts';
 import {
   describeAge,
   describeDay,
@@ -19,22 +21,18 @@ import {
   pickEmoji,
   readFreshForecast,
 } from './weather-view.ts';
+import { Week } from './Week.tsx';
 
-/** How often the card moves on: its time counts in minutes. */
+/** How often the card moves on, open or not: its time counts in minutes. */
 const STEP_MS = 60_000;
 
 const LOADING = 'Loading the weather…';
 const NOT_HERE_YET = 'The weather appears once the server has it.';
 const NOT_SET_UP = 'Set HOME_LOCATION on the server to see the weather here.';
+const NO_FORECAST = 'No forecast right now.';
 
-/**
- * An edge around a picture of the weather, 1 px on each side in the muted
- * text's color, because a cloud, fog or wind is nearly the color of a light
- * card and no text says which it is (WEB-6). It's one long literal, because
- * Tailwind finds a class only when it's whole.
- */
-const PICTURE_EDGE =
-  '[filter:drop-shadow(1px_0_var(--text-muted))_drop-shadow(-1px_0_var(--text-muted))_drop-shadow(0_1px_var(--text-muted))_drop-shadow(0_-1px_var(--text-muted))]';
+/** How many warnings the open card has room for. The card on the grid says how many there are. */
+const MAX_OPEN_WARNINGS = 2;
 
 /**
  * What the wall's Weather card shows: the time and the day, whatever happens,
@@ -71,6 +69,25 @@ export function WallWeatherTile() {
   );
 }
 
+/**
+ * What the open Weather card shows: the most serious warnings, each with what
+ * to do about it, the next hours and the next days, and how old they are. It
+ * only shows, so there's nothing to tap.
+ */
+export function WallWeather() {
+  const answer = useWeatherAnswer();
+  const nowMs = useClockStep(STEP_MS);
+  if (!answer?.isSetUp) {
+    return <p className="text-3xl">{explainNoWeather(answer)}</p>;
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-6">
+      <OpenWarnings warnings={listWarnings(answer, nowMs)} nowMs={nowMs} />
+      <OpenForecast answer={answer} nowMs={nowMs} />
+    </div>
+  );
+}
+
 interface WeatherNowProps {
   readonly forecast: Forecast;
   readonly nowMs: number;
@@ -94,14 +111,14 @@ function WeatherNow({ forecast, nowMs }: WeatherNowProps) {
   );
 }
 
-interface WarningPillProps {
+interface WarningsProps {
   /** The most serious first. */
   readonly warnings: readonly Warning[];
   readonly nowMs: number;
 }
 
 /** The most serious warning, and how many more there are, or nothing without one. */
-function WarningPill({ warnings, nowMs }: WarningPillProps) {
+function WarningPill({ warnings, nowMs }: WarningsProps) {
   const [first, ...others] = warnings;
   if (first === undefined) return null;
   return (
@@ -111,6 +128,64 @@ function WarningPill({ warnings, nowMs }: WarningPillProps) {
       </span>
       {others.length > 0 && <span>+{others.length}</span>}
     </p>
+  );
+}
+
+/** The most serious warnings, one above the other, each with what to do beside it, or nothing without any. */
+function OpenWarnings({ warnings, nowMs }: WarningsProps) {
+  if (warnings.length === 0) return null;
+  return (
+    <ul
+      aria-label="Warnings"
+      className="grid grid-cols-[fit-content(60%)_minmax(0,1fr)] gap-x-8 gap-y-4"
+    >
+      {warnings.slice(0, MAX_OPEN_WARNINGS).map((warning, place) => (
+        <li
+          // Not its words: two can be alike in all of them, as the floods of
+          // two rivers are.
+          key={place}
+          className="col-span-full grid grid-cols-subgrid items-center"
+        >
+          <p
+            className={`${BADGE} max-w-full justify-self-start truncate text-3xl`}
+          >
+            {describeWarning(warning, nowMs)}
+          </p>
+          <p className="line-clamp-2 text-2xl">{warning.instruction}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface OpenForecastProps {
+  readonly answer: WeatherAnswer;
+  readonly nowMs: number;
+}
+
+/**
+ * The next hours and the next days, or that there's no forecast, and under them
+ * how old the weather is, once it's old. A forecast too old to show leaves only
+ * since when there's none.
+ */
+function OpenForecast({ answer, nowMs }: OpenForecastProps) {
+  const forecast = readFreshForecast(answer, nowMs);
+  const age = describeAge(answer, nowMs);
+  if (answer.forecast !== null && forecast === null) {
+    return <p className="text-3xl">{age}</p>;
+  }
+  return (
+    <>
+      {forecast && <Hours hours={forecast.hours} nowMs={nowMs} />}
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {forecast ? (
+          <Week periods={forecast.periods} nowMs={nowMs} />
+        ) : (
+          <p className="text-3xl">{NO_FORECAST}</p>
+        )}
+        {age !== undefined && <p className="text-xl text-text-muted">{age}</p>}
+      </div>
+    </>
   );
 }
 
@@ -127,9 +202,7 @@ interface WeatherLinesProps {
  * line, or in their place why there are none.
  */
 function WeatherLines({ answer, forecast, nowMs }: WeatherLinesProps) {
-  if (answer === undefined) return <Message text={LOADING} />;
-  if (answer === null) return <Message text={NOT_HERE_YET} />;
-  if (!answer.isSetUp) return <Message text={NOT_SET_UP} />;
+  if (!answer?.isSetUp) return <Message text={explainNoWeather(answer)} />;
   if (answer.forecast === null && answer.warnings === null) {
     return <Message text={NOT_HERE_YET} />;
   }
@@ -154,4 +227,10 @@ function WeatherLines({ answer, forecast, nowMs }: WeatherLinesProps) {
 /** A sentence in the lines' place, which can be longer than one of them. */
 function Message({ text }: { readonly text: string }) {
   return <p className="text-2xl">{text}</p>;
+}
+
+/** Why there's no weather at all: it loads, none has come yet, or the server doesn't know where home is. */
+function explainNoWeather(answer: WeatherAnswer | null | undefined): string {
+  if (answer === undefined) return LOADING;
+  return answer === null ? NOT_HERE_YET : NOT_SET_UP;
 }

@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
+import { PANEL } from '../../components/panel.ts';
 import type { Quote } from '../../data/theme-answer.ts';
 import { useClockStep } from '../../data/use-clock-step.ts';
 import { useThemeAnswer } from '../../data/use-theme-answer.ts';
@@ -43,7 +44,6 @@ const STACKED =
 // The emoji, then the name above the date, then the days at the line's end.
 const IN_LINE =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] content-center items-center';
-const PANEL = 'rounded-3xl border border-border bg-surface-raised';
 
 // The card can't grow, so it cuts a long name and a long quote, and the open
 // card shows them whole. There the quote has a box of its own, as tall as the

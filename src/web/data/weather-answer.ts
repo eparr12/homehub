@@ -13,21 +13,24 @@ const hourSchema = z.looseObject({
   precipitationChance: z.number(),
   /** Such as partly-cloudy, and any text, because a newer server can name more. */
   condition: z.string(),
+  /** The Weather Service's own words, such as Chance Light Snow. */
+  text: z.string(),
   isDay: z.boolean(),
 });
 
 // A day or a night, whose temperature is its high or its low.
-const periodSchema = z.looseObject({
-  startsAt: instantSchema,
+const periodSchema = hourSchema.extend({
+  /** The Weather Service's own, such as Tonight, Saturday or Christmas Day. */
+  name: z.string(),
   endsAt: instantSchema,
-  temperature: z.number(),
-  isDay: z.boolean(),
 });
 
 const warningSchema = z.looseObject({
   event: z.string(),
   /** Null while no end is known. */
   endsAt: instantSchema.nullable(),
+  /** What to do, or null when the Weather Service doesn't say. */
+  instruction: z.string().nullable(),
 });
 
 // Each is null on a day without it.
@@ -44,8 +47,8 @@ const dayLightSchema = z.looseObject({
  * (TS-5).
  *
  * Read loosely and kept whole, as theme-answer.ts reads the theme's: only what
- * this version acts on has a rule, and every other field is kept as it came,
- * at every level, for the screens that will show it.
+ * this version reads has a rule, and every other field is kept as it came, at
+ * every level, for the screens that will show it.
  */
 export const weatherAnswerSchema = z.looseObject({
   /** False on a server without HOME_LOCATION, which has no weather. */

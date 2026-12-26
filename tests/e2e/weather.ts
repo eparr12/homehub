@@ -11,8 +11,19 @@ type Period = Forecast['periods'][number];
 
 const WEATHER_PATH = '/api/weather';
 const AN_HOUR_MS = 3_600_000;
+const HALF_A_DAY_MS = 12 * AN_HOUR_MS;
 // As many as the server keeps.
 const HOURS = 36;
+const HALF_DAYS = 14;
+// What the Weather Service calls the third Monday in February.
+const LONGEST_NAME = "Washington's Birthday";
+// Neither has a limit, so both are longer than the two lines that they get.
+const LONGEST_WORDS =
+  'Chance Freezing Rain then Showers And Thunderstorms Likely '.repeat(5);
+const LONGEST_INSTRUCTION =
+  'Stay off the roads, or keep a flashlight, food and water in the car. '.repeat(
+    6,
+  );
 
 /**
  * The weather at noon at home on Christmas Eve, which is CHRISTMAS_EVE in
@@ -60,7 +71,9 @@ export const AT_THE_LONGEST_WEATHER = '2026-12-23T22:44:00.000-05:00';
 /**
  * An answer with which every line is on the card at once at the instant above,
  * each as long as it gets: the forecast is five hours old, and the sun is up as
- * late as it is near the Arctic Circle.
+ * late as it is near the Arctic Circle. The open card has as much as it can
+ * hold, with every text at its longest there too, and its last hours have no
+ * picture, because their words name no weather that the server knows.
  */
 export const LONGEST_WEATHER: CurrentWeather = {
   isSetUp: true,
@@ -69,28 +82,21 @@ export const LONGEST_WEATHER: CurrentWeather = {
     hours: listHours('2026-12-23T22:00:00.000Z', (hour) => ({
       temperature: -12,
       precipitationChance: 100,
-      condition: hour < 12 ? 'snow' : 'rain',
+      condition: hour < 12 ? 'snow' : hour < 24 ? 'rain' : 'unknown',
     })),
-    periods: [
-      halfDay(
-        '2026-12-23T23:00:00.000Z',
-        '2026-12-24T11:00:00.000Z',
-        -12,
-        false,
-      ),
-      halfDay(
-        '2026-12-24T11:00:00.000Z',
-        '2026-12-24T23:00:00.000Z',
-        -18,
-        true,
-      ),
-    ],
+    periods: listLongestHalfDays('2026-12-23T23:00:00.000Z'),
   },
   warnings: {
     checkedAt: '2026-12-24T03:43:00.000Z',
     active: [
-      warning('Severe Thunderstorm Warning', '2026-12-25T03:45:00.000Z'),
-      warning('Tropical Storm Warning', null),
+      {
+        ...warning('Severe Thunderstorm Warning', '2026-12-25T03:45:00.000Z'),
+        instruction: LONGEST_INSTRUCTION,
+      },
+      {
+        ...warning('Tropical Storm Warning', null),
+        instruction: LONGEST_INSTRUCTION,
+      },
       warning('Winter Weather Advisory', '2026-12-25T03:45:00.000Z'),
       warning('Flood Watch', null),
     ],
@@ -133,6 +139,25 @@ function listHours(
     isDay: false,
     ...describe(hour),
   }));
+}
+
+/** A week from that night on, as the server keeps it, with every text at its longest. */
+function listLongestHalfDays(start: string): Period[] {
+  return Array.from({ length: HALF_DAYS }, (_, index) => {
+    const startMs = Date.parse(start) + index * HALF_A_DAY_MS;
+    const isDay = index % 2 === 1;
+    return {
+      ...halfDay(
+        new Date(startMs).toISOString(),
+        new Date(startMs + HALF_A_DAY_MS).toISOString(),
+        isDay ? -18 : -12,
+        isDay,
+      ),
+      name: LONGEST_NAME,
+      text: LONGEST_WORDS,
+      precipitationChance: 100,
+    };
+  });
 }
 
 /** A day with its high, or a night with its low. */

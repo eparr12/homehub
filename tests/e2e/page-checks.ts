@@ -64,6 +64,33 @@ async function countPulls(page: Page): Promise<number> {
   );
 }
 
+/**
+ * Taps the wall's card with that title and waits until its dialog covers the
+ * screen: until then it's scaled down from 0.96 (WEB-8), and so is everything
+ * in it. Returns the open card.
+ */
+export async function openCard(page: Page, title: string): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: title });
+  await page.getByRole('button', { name: title }).tap();
+  await expect
+    .poll(() => dialog.boundingBox())
+    .toEqual({ x: 0, y: 0, ...page.viewportSize() });
+  return dialog;
+}
+
+/**
+ * Hides the buttons that cover the wall's cards. They show nothing, but axe
+ * takes the texts under them for hidden behind something, and judges none.
+ */
+export async function uncoverCards(page: Page): Promise<void> {
+  await page
+    .getByRole('main')
+    .getByRole('button')
+    .evaluateAll((buttons: HTMLElement[]) => {
+      for (const button of buttons) button.hidden = true;
+    });
+}
+
 /** How far the page can scroll each way: 0 by 0 when it can't (WEB-10). */
 export async function readOverflow(page: Page): Promise<Overflow> {
   return page.evaluate(() => {
@@ -71,6 +98,18 @@ export async function readOverflow(page: Page): Promise<Overflow> {
       document.documentElement;
     return { x: scrollWidth - clientWidth, y: scrollHeight - clientHeight };
   });
+}
+
+/**
+ * How far an open card's content reaches past its dialog's box: its
+ * scrollHeight less its clientHeight. The dialog is a fixed box, and what
+ * leaves a fixed box is no part of the page's overflow, which readOverflow
+ * reads.
+ */
+export async function readSpill(dialog: Locator): Promise<number> {
+  return dialog.evaluate(
+    (element) => element.scrollHeight - element.clientHeight,
+  );
 }
 
 /**
