@@ -49,7 +49,7 @@ One strict TypeScript codebase runs in three places: Node 26 on the server, the 
 - **TS-5** Validate data at every trust boundary with a Zod schema: request bodies and query strings, environment variables, JSON stored in SQLite, and photo metadata. Types come from the schemas (`z.infer`), never written twice; inside the boundary, trust the types.
 - **TS-6** No floating promises: every promise is awaited, returned, or explicitly voided with a comment. Never pass an async function where a synchronous callback is expected.
 - **TS-7** Expected outcomes, such as not found, invalid input or a rejected mutation, are returned as discriminated unions (`{ ok: true, value }` or `{ ok: false, error }`), not thrown. Throw only for the unexpected, and only Error objects.
-- **TS-8** Logic never reads the clock directly (`Date.now()`, `new Date()`, `Temporal.Now`). Server code takes a `clock` from main.ts; web code calls one `now()` helper that tests can fake. Instants are UTC; local dates use HOME_TZ. The countdown's days left are the one exception: each device counts them from its own date, because the web app doesn't know HOME_TZ.
+- **TS-8** Logic never reads the clock directly (`Date.now()`, `new Date()`, `Temporal.Now`). Server code takes a `clock` from main.ts; web code calls one `now()` helper that tests can fake. Instants are UTC; local dates use HOME_TZ. What a screen shows is the exception, such as the countdown's days left and the Weather card's day: each device goes by its own clock and date, because the web app doesn't know HOME_TZ.
 - **TS-9** IDs are UUIDv7 from the uuid package's `v7()`, on clients and the server; `crypto.randomUUID()` only makes v4. Request IDs are the one exception: Hono's requestId middleware makes a v4 one, or keeps a valid one the client sent, because a request ID only ties a response to its log lines.
 - **TS-10** Use named exports only. Default exports are allowed only where a tool requires one, such as vite.config.ts or playwright.config.ts.
 - **TS-11** Modules get their dependencies (database, clock, logger, config, API client) as parameters from a composition root, never by importing a mutable singleton, so tests can pass fakes.
@@ -182,7 +182,7 @@ Failures are logged once, with structure, and every request can be traced throug
 - **OBS-3** Never swallow an error. Catch only what you can handle, and log an error once, where it's handled.
 - **OBS-4** Unhandled errors go through `app.onError`, which logs them and returns Problem Details. An unhandled rejection or exception at process level is logged and exits, and Docker restarts the container.
 - **OBS-5** Every request gets a request ID that appears in its log lines and in any error response.
-- **OBS-6** GET /api/health reports the version (Git commit), database status and the times of the last photo scan and backup, and the wall's status tile shows them.
+- **OBS-6** GET /api/health reports the version (Git commit), database status and the times of the last photo scan and backup, and the wall's status line shows them.
 - **OBS-7 (SHOULD)** Log counts and durations for each sync push and pull and each processed photo, so a shopping trip can be reconstructed from the logs.
 
 ## Documentation

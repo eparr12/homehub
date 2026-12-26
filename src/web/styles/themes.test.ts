@@ -112,10 +112,12 @@ const UI_PART = 3;
 
 /**
  * The text and background pairs the shell draws: text and text-muted on
- * pages, cards and the navigation; accent on cards for the wall's titles, on
- * the navigation for the current view, on pages for an open card's title,
+ * pages, cards and the navigation, and text-muted on cards for the edge of the
+ * weather's pictures too; accent on cards for the wall's titles and its time,
+ * on the navigation for the current view, on pages for an open card's title,
  * which is large text, and a checked box, and on all three for the focus
- * outlines; surface on text for the offline badge and the wall's buttons; and
+ * outlines; surface on text for the offline badge, whose look a warning and
+ * whatever is wrong on the status line have too, and the wall's buttons; and
  * text on banner for step 4.4's Shopping Mode banner.
  */
 const SHELL_PAIRS = [

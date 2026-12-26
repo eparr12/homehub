@@ -1,4 +1,4 @@
-import { OfflineBadge } from '../components/OfflineBadge.tsx';
+import { useWeatherRefresh } from '../data/weather-refresh.ts';
 import {
   WallGroceries,
   WallGroceryTile,
@@ -8,11 +8,12 @@ import {
   WallOpenPhotos,
   WallPhotoTile,
 } from '../features/photos/WallPhotos.tsx';
-import { StatusTile } from '../features/status/StatusTile.tsx';
+import { StatusLine } from '../features/status/StatusLine.tsx';
 import {
   WallCountdown,
   WallCountdownTile,
 } from '../features/themes/WallCountdown.tsx';
+import { WallWeatherTile } from '../features/weather/WallWeather.tsx';
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
 /**
@@ -21,7 +22,7 @@ import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
  *
  *   photos     countdown  countdown
  *   photos     countdown  countdown
- *   groceries  groceries  status
+ *   groceries  groceries  weather
  */
 export const WALL_CARDS: readonly WallCardSpec[] = [
   {
@@ -50,32 +51,25 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
     isExpandable: true,
   },
   {
-    id: 'status',
-    title: 'Status',
+    id: 'weather',
+    title: 'Weather',
     placement: '',
-    Content: StatusCardContent,
+    Content: WallWeatherTile,
     isExpandable: false,
+    isTitleHidden: true,
   },
 ];
 
-/** The wall layout at /wall, for the 1920 by 1080 touchscreen. */
+/**
+ * The wall layout at /wall, for the 1920 by 1080 touchscreen, with the
+ * server's status along the bottom. It alone asks for the weather, because the
+ * phones don't show it.
+ */
 export function WallPage() {
+  useWeatherRefresh();
   return (
     <PhotoRotationProvider>
-      <WallGrid cards={WALL_CARDS} />
+      <WallGrid cards={WALL_CARDS} status={<StatusLine />} />
     </PhotoRotationProvider>
-  );
-}
-
-/**
- * The server's status, then the offline badge. The badge sits in the card's
- * flow, on a card with no button, so it never covers something to tap.
- */
-function StatusCardContent() {
-  return (
-    <div className="flex flex-col items-start gap-4 text-2xl">
-      <StatusTile />
-      <OfflineBadge />
-    </div>
   );
 }

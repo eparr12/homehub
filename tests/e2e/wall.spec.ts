@@ -14,24 +14,24 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Status' })).toBeVisible();
 });
 
-test('reports the server and its database OK in the status tile', async ({
+test('reports the server and its database OK in the status line', async ({
   page,
 }) => {
-  const statusCard = page.getByRole('region', { name: 'Status' });
+  const statusLine = page.getByRole('region', { name: 'Status' });
 
-  await expect(statusCard.getByRole('status')).toContainText([
+  await expect(statusLine.getByRole('status')).toContainText([
     'Server and database OK',
   ]);
 });
 
-test('shows the version that the server reports in the status tile', async ({
+test('shows the version that the server reports in the status line', async ({
   page,
 }) => {
-  const statusCard = page.getByRole('region', { name: 'Status' });
+  const statusLine = page.getByRole('region', { name: 'Status' });
 
   // dev, because the test server's launcher removes GIT_SHA.
   await expect(
-    statusCard.getByText('Version dev', { exact: true }),
+    statusLine.getByText('Version dev', { exact: true }),
   ).toBeVisible();
 });
 

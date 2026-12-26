@@ -41,6 +41,8 @@ import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
 import { useTryAgain } from './use-try-again.ts';
 import { useWallPhotoLoader } from './use-wall-photo-loader.ts';
+import { useWeatherAnswer } from './use-weather-answer.ts';
+import type { WeatherAnswer } from './weather-answer.ts';
 
 // createTestClock's start, a whole second, at which an instant must keep its
 // .000 (sync.md, One spelling).
@@ -234,6 +236,19 @@ const NEW_YEAR_ANSWER: ThemeAnswer = {
   nextChangeAt: '2026-12-27T05:00:00.000Z',
 };
 const NO_THEME_ANSWER: ThemeAnswer = { ...CHRISTMAS_ANSWER, theme: null };
+
+// The server's answers about the weather, as useWeatherRefresh keeps them.
+const NO_LOCATION_ANSWER: WeatherAnswer = {
+  isSetUp: false,
+  forecast: null,
+  warnings: null,
+  sun: [],
+};
+const QUIET_ANSWER: WeatherAnswer = {
+  ...NO_LOCATION_ANSWER,
+  isSetUp: true,
+  warnings: { checkedAt: CLOCK_START, active: [] },
+};
 
 // A photo as the photo refresher keeps it, from a newer server: without most
 // of its fields, and with one that this version has never heard of. So a hook
@@ -726,6 +741,28 @@ describe('useThemeAnswer', () => {
   });
 });
 
+describe('useWeatherAnswer', () => {
+  it('is undefined until its first read, null while no answer is kept, and then each whole answer as it is kept', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useWeatherAnswer);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+
+    await app.db.meta.put({ key: 'weatherAnswer', value: QUIET_ANSWER });
+    await waitFor(() => {
+      expect(result.current).toEqual(QUIET_ANSWER);
+    });
+    await app.db.meta.put({ key: 'weatherAnswer', value: NO_LOCATION_ANSWER });
+
+    await waitFor(() => {
+      expect(result.current).toEqual(NO_LOCATION_ANSWER);
+    });
+    expect(first).toBeUndefined();
+  });
+});
+
 describe('usePhotos', () => {
   it('is undefined until its first read, null while the device has never had a list, and then what the screens show of each list as it is kept, an empty one too', async () => {
     const app = createTestAppData();
@@ -981,6 +1018,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useWallPhotoLoader', useHook: useWallPhotoLoader },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
     { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },
+    { name: 'useWeatherAnswer', useHook: useWeatherAnswer },
   ])('$name throws an error that names the context', ({ useHook }) => {
     expect(() => renderHook(useHook)).toThrow(
       'useAppData needs an AppDataContext above it',
