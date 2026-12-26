@@ -25,7 +25,7 @@ The server asks NOAA for the radar and the USGS for the map, and the app asks th
 
 ## Alternatives considered
 
-**RainViewer.** It needs no key and covers more than 150 countries. But [its page](https://www.rainviewer.com/api.html) allows personal and educational use alone, and says that a credit with a link has to show in the app. And [since January 1, 2026](https://www.rainviewer.com/api/transition-faq.html) it has a zoom of 7 at most, which is coarse for this map: there, a pixel of a 256-pixel tile is as wide as nearly three of ours. It has a picture every 10 minutes, where NOAA has one about every two.
+**RainViewer.** It needs no key and covers more than 150 countries. But [its page](https://www.rainviewer.com/api.html) allows personal and educational use alone, and says that a credit with a link has to show in the app. And [since January 1, 2026](https://www.rainviewer.com/api/transition-faq.html) it gives away less than it did: a zoom of 7 at most, one color scheme, and no forecast of the rain. The zoom alone wouldn't rule it out: at the Washington Monument, a pixel of a 256-pixel tile is then about 950 m of ground, as fine as NOAA's grid. But it has a picture every 10 minutes, where NOAA has one about every two.
 
 **The Iowa Environmental Mesonet's own service of the same radars.** Iowa State University puts the country's radars together [every 5 minutes](https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/), serves the pictures by their time as NOAA does, and lets [anyone use them](https://mesonet.agron.iastate.edu/disclaimer.php) for any lawful purpose. NOAA's come from the source, as the warnings do. If NOAA's stop, this is the way back: another service in radar.ts, while the app stays as it is.
 
@@ -33,7 +33,7 @@ The server asks NOAA for the radar and the USGS for the map, and the app asks th
 
 - **NOAA's radar server and the USGS now learn where home is, too.** ADR-0012 says that nobody but the Weather Service does. That was true until now, and that record keeps its words, so this one says what has changed: the middle of each picture's box is home, to the same half mile that the Weather Service knows. They don't learn which repo asks. Each request has the same User-Agent, "HomeHub family dashboard", without a link, and an error never names an address, because the box in it says where home is.
 - **It covers the lower 48 states.** Alaska, Hawaii, the Caribbean and Guam each have a layer of their own.
-- **It costs NOAA about 580 requests a day**, for 5 MB while the sky is empty and up to 45 MB in storms.
+- **It costs NOAA about 660 requests a day**, for 6 MB while the sky is empty and up to 60 MB in storms. That's more than two for each five minutes, because the newest picture often gives way to one that's nearer to its five minutes.
 - **The loop is some minutes behind the sky.** NOAA lists a picture one to four minutes after its time, the server looks every 5 minutes, and the wall asks the server every minute. So each picture has its time on it.
 - **The radar can be missing while the forecast is there, and the other way round**, because they come from different services. The card doesn't say that a radar is missing. The log does.
 - **A picture of the wall says where home is**, because the map has it in the middle. So the tests draw a map of their own, and no picture of the real one goes into the repo or on GitHub.
