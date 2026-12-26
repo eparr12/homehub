@@ -4,9 +4,11 @@ import type { SyncPage } from './sync-manager.ts';
 export interface RefresherDependencies {
   /**
    * Asks the server, keeps what it answers, and says how long to wait, in
-   * milliseconds, before the next time. It never rejects.
+   * milliseconds, before the next time. It never rejects. isAskedAgain() says
+   * whether an askNow() has come since it began. Then its answer may be older
+   * than what there is to ask for, and the next refresh waits for it to end.
    */
-  readonly refresh: () => Promise<number>;
+  readonly refresh: (isAskedAgain: () => boolean) => Promise<number>;
   /** window: the refresher asks as it becomes visible, and never while it's hidden. */
   readonly page: Pick<SyncPage, 'document'>;
 }
@@ -16,9 +18,9 @@ export interface Refresher {
   /** Listens to the page and asks at once. */
   readonly start: () => void;
   /**
-   * Asks at once, or once more after the refresh that's out, whose answer may
-   * be older than what there is to ask for. A hidden page asks for nothing,
-   * because it asks as it shows.
+   * Asks at once, or once more after the refresh that's out, which hears of it
+   * through isAskedAgain(). A hidden page asks for nothing, because it asks as
+   * it shows.
    */
   readonly askNow: () => void;
 }
@@ -51,7 +53,7 @@ export function createRefresher({
 
   async function run(): Promise<void> {
     isAsking = true;
-    const waitMs = await refresh();
+    const waitMs = await refresh(() => isAskedAgain);
     isAsking = false;
     if (isAskedAgain) ask();
     else wait = setTimeout(ask, waitMs);

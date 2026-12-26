@@ -41,9 +41,11 @@ function startTestRefresher(visibility: DocumentVisibilityState = 'visible') {
   const startedAt = Date.now();
   const askedAt: number[] = [];
   let answer: (waitMs: number) => void = () => undefined;
+  let hears: () => boolean = () => false;
   const refresher = createRefresher({
-    refresh: () => {
+    refresh: (isAskedAgain) => {
       askedAt.push(Date.now() - startedAt);
+      hears = isAskedAgain;
       return new Promise<number>((resolve) => {
         answer = resolve;
       });
@@ -57,6 +59,8 @@ function startTestRefresher(visibility: DocumentVisibilityState = 'visible') {
     hide,
     /** When each refresh began, in milliseconds since the start. */
     askedAt,
+    /** What the newest refresh hears now: whether it was asked again since it began. */
+    isAskedAgain: () => hears(),
     /** Ends the refresh that's out, which says to wait 20 s, and lets what follows run. */
     endRefresh: async () => {
       answer(THE_WAIT_MS);
@@ -119,6 +123,28 @@ describe('createRefresher, askNow', () => {
       askedAfter: [0, 7_000],
       askedBefore: [0, 7_000],
       askedAt: [0, 7_000, 27_000],
+    });
+  });
+
+  // So that it can leave out an answer from before the change.
+  it('lets the refresh that is out hear that it was asked again, and not the one after it', async () => {
+    const test = startTestRefresher();
+    const before = test.isAskedAgain();
+
+    test.askNow();
+    const after = test.isAskedAgain();
+    await test.endRefresh();
+
+    expect({
+      before,
+      after,
+      inTheNextOne: test.isAskedAgain(),
+      askedAt: test.askedAt,
+    }).toEqual({
+      before: false,
+      after: true,
+      inTheNextOne: false,
+      askedAt: [0, 0],
     });
   });
 
