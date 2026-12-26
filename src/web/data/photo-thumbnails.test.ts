@@ -15,6 +15,9 @@ const THE_LAST_MS = 1;
 
 type FetchImage = PhotoThumbnailsDependencies['fetch'];
 
+// What a look at the thumbnails hears while nothing has changed since.
+const NOT_ASKED_AGAIN = () => false;
+
 // The images' paths, spelled out as the server answers them.
 function thumb(n: number): string {
   return `/media/photos/${testId(n)}/thumb.webp`;
@@ -138,7 +141,10 @@ describe('createPhotoThumbnails', () => {
       fetch: server.fetch,
     });
 
-    const isThrough = await thumbnails.keepReady(photoIds(1, 4));
+    const isThrough = await thumbnails.keepReady(
+      photoIds(1, 4),
+      NOT_ASKED_AGAIN,
+    );
 
     expect({
       isThrough,
@@ -165,9 +171,9 @@ describe('createPhotoThumbnails', () => {
       fetch: server.fetch,
     });
 
-    await thumbnails.keepReady(photoIds(1, 201));
+    await thumbnails.keepReady(photoIds(1, 201), NOT_ASKED_AGAIN);
     // Now the oldest is the newest that's missing, and it isn't asked for.
-    await thumbnails.keepReady(photoIds(1, 201));
+    await thumbnails.keepReady(photoIds(1, 201), NOT_ASKED_AGAIN);
 
     expect({
       count: server.asked.length,
@@ -192,7 +198,10 @@ describe('createPhotoThumbnails', () => {
       fetch: server.fetch,
     });
 
-    const isThrough = await thumbnails.keepReady(photoIds(2, 3));
+    const isThrough = await thumbnails.keepReady(
+      photoIds(2, 3),
+      NOT_ASKED_AGAIN,
+    );
 
     expect({ isThrough, paths: store.paths() }).toEqual({
       isThrough: false,
@@ -234,7 +243,10 @@ describe('createPhotoThumbnails', () => {
         fetch: server.fetch,
       });
 
-      const isThrough = await thumbnails.keepReady(photoIds(1, 3));
+      const isThrough = await thumbnails.keepReady(
+        photoIds(1, 3),
+        NOT_ASKED_AGAIN,
+      );
 
       expect({
         isThrough,
@@ -258,7 +270,10 @@ describe('createPhotoThumbnails', () => {
       fetch: server.fetch,
     });
 
-    const isThrough = await thumbnails.keepReady(photoIds(1, 3));
+    const isThrough = await thumbnails.keepReady(
+      photoIds(1, 3),
+      NOT_ASKED_AGAIN,
+    );
 
     expect({ isThrough, asked: server.asked, paths: store.paths() }).toEqual({
       isThrough: true,
@@ -274,8 +289,40 @@ describe('createPhotoThumbnails', () => {
       fetch: createFakeFetch(() => image()).fetch,
     });
 
-    await expect(thumbnails.keepReady(photoIds(1, 2))).rejects.toBe(diskFull);
+    await expect(
+      thumbnails.keepReady(photoIds(1, 2), NOT_ASKED_AGAIN),
+    ).rejects.toBe(diskFull);
   });
+
+  // The list has changed by then, and the next one brings the rest.
+  it.each([
+    {
+      when: 'as the second of three is on its way',
+      isAskedAgain: (asked: readonly string[]) => asked.includes(thumb(2)),
+      came: [thumb(3), thumb(2)],
+    },
+    { when: 'before the first', isAskedAgain: () => true, came: [] },
+  ])(
+    'stops before the next thumbnail when it is asked again $when, keeps those that came, and answers false',
+    async ({ isAskedAgain, came }) => {
+      const store = createFakeCaches();
+      const server = createFakeFetch(() => image());
+      const thumbnails = createPhotoThumbnails({
+        caches: store.caches,
+        fetch: server.fetch,
+      });
+
+      const isThrough = await thumbnails.keepReady(photoIds(1, 3), () =>
+        isAskedAgain(server.asked),
+      );
+
+      expect({ isThrough, asked: server.asked, paths: store.paths() }).toEqual({
+        isThrough: false,
+        asked: came,
+        paths: came,
+      });
+    },
+  );
 
   it('asks for nothing on a page with no Cache Storage, and says it got through', async () => {
     const server = createFakeFetch(() => image());
@@ -284,7 +331,10 @@ describe('createPhotoThumbnails', () => {
       fetch: server.fetch,
     });
 
-    const isThrough = await thumbnails.keepReady(photoIds(1, 2));
+    const isThrough = await thumbnails.keepReady(
+      photoIds(1, 2),
+      NOT_ASKED_AGAIN,
+    );
 
     expect({ isThrough, asked: server.asked }).toEqual({
       isThrough: true,
@@ -336,7 +386,7 @@ describe('createPhotoThumbnails, on a server that stops answering', () => {
       });
       const ends: boolean[] = [];
       void thumbnails
-        .keepReady(photoIds(1, 2))
+        .keepReady(photoIds(1, 2), NOT_ASKED_AGAIN)
         .then((isThrough) => ends.push(isThrough));
 
       await vi.advanceTimersByTimeAsync(SLOW_IMAGE_MS);

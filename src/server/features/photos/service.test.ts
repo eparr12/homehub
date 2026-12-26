@@ -28,6 +28,11 @@ const BARE_PHOTO: Photo = {
   createdAt: Temporal.Instant.from('2026-12-24T15:29:00.000Z'),
 };
 
+// How a photo can stand.
+const SHOWN = { isFavorite: false, isRemoved: false };
+const FAVORITE = { isFavorite: true, isRemoved: false };
+const REMOVED = { isFavorite: true, isRemoved: true };
+
 // More pages than any table here fills.
 const MAX_PAGES = 5;
 
@@ -36,17 +41,28 @@ function photoId(n: number): string {
   return `01a2a6ea-94de-7047-b7ff-${n.toString(16).padStart(12, '0')}`;
 }
 
-/** The service on an empty table, with a photo in no theme unless a test says. */
+/**
+ * The service on an empty table, with a photo in no theme unless a test says.
+ * `told` has the table's flags as they were each time it told onChanged.
+ */
 async function openService(
   findPhotoThemes: PhotosServiceDependencies['findPhotoThemes'] = () => [],
 ): Promise<{
   readonly db: Database.Database;
   readonly repo: PhotosRepo;
   readonly service: PhotosService;
+  readonly told: readonly unknown[];
 }> {
   const db = await openMigratedDatabase();
   const repo = createPhotosRepo(db);
-  return { db, repo, service: createPhotosService({ repo, findPhotoThemes }) };
+  const told: unknown[] = [];
+  const onChanged = (): void => {
+    told.push(
+      db.prepare('SELECT id, is_favorite, is_removed FROM photos').all(),
+    );
+  };
+  const service = createPhotosService({ repo, findPhotoThemes, onChanged });
+  return { db, repo, service, told };
 }
 
 /** Inserts photos 1 to `count`, in one transaction. */
@@ -152,5 +168,65 @@ describe('list', () => {
       pages: [200, 200, 1],
       ids: Array.from({ length: 401 }, (_, index) => photoId(index + 1)),
     });
+  });
+});
+
+describe('change', () => {
+  it.each([
+    {
+      what: 'a heart',
+      before: SHOWN,
+      change: { isFavorite: true },
+      flags: FAVORITE,
+    },
+    {
+      what: 'a heart taken away',
+      before: FAVORITE,
+      change: { isFavorite: false },
+      flags: SHOWN,
+    },
+    {
+      what: 'a removal',
+      before: FAVORITE,
+      change: { isRemoved: true },
+      flags: REMOVED,
+    },
+    {
+      what: 'a photo put back',
+      before: REMOVED,
+      change: { isRemoved: false },
+      flags: FAVORITE,
+    },
+    {
+      what: 'a heart for a photo that has one',
+      before: FAVORITE,
+      change: { isFavorite: true },
+      flags: FAVORITE,
+    },
+  ])(
+    'stores $what, tells of it once after that, and answers with how the photo stands now',
+    async ({ before, change, flags }) => {
+      const { repo, service, told } = await openService();
+      repo.insertPhoto(BARE_PHOTO);
+      repo.changePhoto(photoId(1), before);
+
+      const answer = service.change(photoId(1), change);
+
+      const stored = {
+        id: photoId(1),
+        is_favorite: Number(flags.isFavorite),
+        is_removed: Number(flags.isRemoved),
+      };
+      expect({ answer, told }).toEqual({ answer: flags, told: [[stored]] });
+    },
+  );
+
+  it("answers undefined for a photo that isn't there, and tells nobody", async () => {
+    const { repo, service, told } = await openService();
+    repo.insertPhoto(BARE_PHOTO);
+
+    const flags = service.change(photoId(2), { isRemoved: true });
+
+    expect({ flags, told }).toEqual({ flags: undefined, told: [] });
   });
 });

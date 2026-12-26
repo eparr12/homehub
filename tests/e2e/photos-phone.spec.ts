@@ -79,6 +79,27 @@ test('has the whole photo list and every thumbnail in airplane mode after one vi
   if (browserName === 'chromium') expect(notFromWorker).toEqual([]);
 });
 
+// Only the event can bring it that soon: the page asks for its list by itself
+// every five minutes.
+test('drops a photo from an open page within moments of its removal on another device', async ({
+  page,
+  request,
+}) => {
+  const listed = await readServerList(request);
+  const [removed, ...others] = listed;
+  await page.goto('/');
+  // By then the page's event stream is open.
+  await waitForBothPulls(page);
+  await expect.poll(() => readKeptList(page)).toEqual(listed);
+
+  const response = await request.patch(`${LIST_PATH}/${String(removed?.id)}`, {
+    data: { isRemoved: true },
+  });
+
+  await expect(response).toBeOK();
+  await expect.poll(() => readKeptList(page)).toEqual(others);
+});
+
 /** The photos as the server lists them. */
 async function readServerList(
   request: APIRequestContext,

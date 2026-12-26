@@ -61,8 +61,9 @@ const THE_FIRST_RETRY_MS = 1_000;
 const THE_STREAMS_WAIT_MS = 5_000;
 const THE_WAIT_LATER = '2026-11-28T16:10:05.000Z';
 
-// The two logs' messages, as the app writes them.
+// The logs' messages, as the app writes them.
 const SYNC_FAILED = 'sync failed';
+const PHOTO_NOT_KEPT = 'photo change not kept';
 const KEEP_STORAGE_FAILED = 'persistent storage request failed';
 
 const ME: MeResponse = { shortName: TEST_SHORT_NAME, displayName: 'Alex' };
@@ -75,6 +76,9 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 const PULL_FROM_0 = 'GET /api/grocery/sync/pull?since=0&catalogSince=0';
 const FIRST_SYNC = ['GET /api/me', PULL_FROM_0];
 const OK = { ok: true } as const;
+// A photo on the device, and the request for a change of it.
+const PHOTO = { id: testId(1), isFavorite: false, orientation: 'portrait' };
+const CHANGE_THE_PHOTO = `PATCH /api/photos/${PHOTO.id}`;
 // The data layer hands it on, and never calls it.
 const LOAD_WALL_PHOTO: LoadWallPhoto = () => Promise.resolve(true);
 
@@ -117,7 +121,8 @@ function describeRequest(request: Request): string {
 /**
  * A fetch that plays the server and keeps each request it's sent: it answers
  * /api/me, reads each push with the shared push schema and answers every
- * mutation applied, and answers a pull with an empty page.
+ * mutation applied, answers a pull with an empty page, and says of PHOTO that
+ * it's a favorite.
  */
 function createTestServer() {
   const requests: string[] = [];
@@ -147,6 +152,8 @@ function createTestServer() {
           catalog: { staples: [], cursor: catalogCursor },
         });
       }
+      case CHANGE_THE_PHOTO:
+        return Response.json({ isFavorite: true, isRemoved: false });
       default:
         return new Response(null, { status: HTTP_NOT_FOUND });
     }
@@ -239,6 +246,8 @@ function startTestApp(options: TestAppOptions = {}) {
   const clock = createTestClock();
   const logError = vi.fn<Log>();
   const logWarning = vi.fn<Log>();
+  // The requests that had gone out each time the photo list was asked for.
+  const photosAsks: (readonly string[])[] = [];
   const storage =
     'storage' in options
       ? options.storage
@@ -256,6 +265,9 @@ function startTestApp(options: TestAppOptions = {}) {
     logError,
     logWarning,
     loadWallPhoto: LOAD_WALL_PHOTO,
+    onPhotosChanged: () => {
+      photosAsks.push([...server.requests]);
+    },
     dexieOptions: {
       indexedDB: options.indexedDB ?? new IDBFactory(),
       IDBKeyRange,
@@ -274,6 +286,7 @@ function startTestApp(options: TestAppOptions = {}) {
     clock,
     logError,
     logWarning,
+    photosAsks,
   };
 }
 
@@ -584,6 +597,30 @@ describe('startAppData and the event stream', () => {
     });
   });
 
+  it("asks for the photo list at once on a 'photos-changed' event, and for no sync", async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+
+    stream.emit('photos-changed');
+    const askedAtOnce = app.photosAsks.length;
+    await advance(THE_SOON_SYNC_MS);
+
+    expect({
+      askedAtOnce,
+      photosAsks: app.photosAsks.length,
+      requests: app.server.requests,
+    }).toEqual({ askedAtOnce: 1, photosAsks: 1, requests: FIRST_SYNC });
+  });
+
+  it("asks for no photo list on a 'changed' event, or when the stream opens or breaks", async () => {
+    const app = startTestApp();
+    const stream = await firstStream(app);
+
+    for (const type of ['open', 'changed', 'error']) stream.emit(type);
+
+    expect(app.photosAsks).toEqual([]);
+  });
+
   it("pulls once more when the stream reports 'open', and keeps that stream", async () => {
     const app = startTestApp();
     const stream = await firstStream(app);
@@ -636,5 +673,42 @@ describe('startAppData and the event stream', () => {
     app.hide();
 
     expect(stream.isClosed()).toBe(true);
+  });
+});
+
+describe("startAppData and the photos' actions", () => {
+  it("sends a change through the client it was given, keeps it in the device's list, and then asks for the whole one", async () => {
+    const app = startTestApp();
+    await synced(app.db);
+    await app.db.meta.put({ key: 'photos', value: [PHOTO] });
+
+    const wentThrough = await app.photoActions.setFavorite(PHOTO.id, true);
+
+    expect({
+      wentThrough,
+      kept: await readMeta(app.db, 'photos'),
+      photosAsks: app.photosAsks,
+    }).toEqual({
+      wentThrough: true,
+      kept: [{ ...PHOTO, isFavorite: true }],
+      photosAsks: [[...FIRST_SYNC, CHANGE_THE_PHOTO]],
+    });
+  });
+
+  it("logs a change that the device's database refuses as an error, once", async () => {
+    const app = startTestApp();
+    await synced(app.db);
+    await app.db.meta.put({ key: 'photos', value: [PHOTO] });
+    const diskFull = new Error('The disk is full');
+    app.db.meta.hook('updating', () => {
+      throw diskFull;
+    });
+
+    await app.photoActions.setFavorite(PHOTO.id, true);
+
+    expect({
+      errors: app.logError.mock.calls,
+      warnings: app.logWarning.mock.calls,
+    }).toEqual({ errors: [[PHOTO_NOT_KEPT, diskFull]], warnings: [] });
   });
 });

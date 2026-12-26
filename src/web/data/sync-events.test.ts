@@ -14,9 +14,9 @@ const THE_LAST_MS = 1;
 const THE_WAIT_MS = 5_000;
 // Far longer than the wait, so that the wait holds nothing back.
 const A_MINUTE_MS = 60_000;
-// Events the server never sends: a message without a name, and a name a slip
-// could take for changed.
-const OTHER_EVENTS = ['message', 'change'];
+// Events the server never sends: a message without a name, and names a slip
+// could take for changed and photos-changed.
+const OTHER_EVENTS = ['message', 'change', 'photo-changed'];
 
 /** A stand-in for window: the document's visibility, which the test changes, and its event. */
 function createTestPage() {
@@ -45,18 +45,21 @@ function createTestPage() {
 
 /**
  * The events on a visible stand-in page, with fake streams, the test clock
- * and a spy for onPullNow, started unless the test says otherwise.
+ * and spies for onPullNow and onPhotosChanged, started unless the test says
+ * otherwise.
  */
 function createTestEvents({ isStarted = true } = {}) {
   const { page, show, hide } = createTestPage();
   const { openStream, streams } = createFakeEventStreams();
   const clock = createTestClock();
   const onPullNow = vi.fn<() => void>();
+  const onPhotosChanged = vi.fn<() => void>();
   const events = createSyncEvents({
     openStream,
     page,
     now: clock.now,
     onPullNow,
+    onPhotosChanged,
   });
   if (isStarted) events.start();
   return {
@@ -76,6 +79,8 @@ function createTestEvents({ isStarted = true } = {}) {
     },
     /** How many syncs the events have asked for. */
     asked: () => onPullNow.mock.calls.length,
+    /** How many times they have asked for the photo list. */
+    photosAsked: () => onPhotosChanged.mock.calls.length,
   };
 }
 
@@ -141,7 +146,10 @@ describe('createSyncEvents, asking for a sync', () => {
 
     for (const type of OTHER_EVENTS) test.stream(1).emit(type);
 
-    expect(test.asked()).toBe(0);
+    expect({ asked: test.asked(), photosAsked: test.photosAsked() }).toEqual({
+      asked: 0,
+      photosAsked: 0,
+    });
   });
 
   it("asks for a sync again when the next stream reports 'open', after one that had opened broke", () => {
@@ -155,6 +163,33 @@ describe('createSyncEvents, asking for a sync', () => {
     test.stream(2).emit('open');
 
     expect(test.asked() - askedBefore).toBe(1);
+  });
+});
+
+describe('createSyncEvents, asking for the photo list', () => {
+  it("asks for the list on each 'photos-changed' event, three for three, and for no sync", () => {
+    const test = createOpenEvents();
+
+    test.stream(1).emit('photos-changed');
+    test.stream(1).emit('photos-changed');
+    test.stream(1).emit('photos-changed');
+
+    expect({ photosAsked: test.photosAsked(), asked: test.asked() }).toEqual({
+      photosAsked: 3,
+      asked: 0,
+    });
+  });
+
+  // The page asked for its list as it opened, so the stream's opening doesn't.
+  it("asks for no list when a stream reports 'open', on a 'changed' event or when it breaks", () => {
+    const test = createOpenEvents();
+
+    for (const type of ['open', 'changed', 'error']) test.stream(1).emit(type);
+
+    expect({ photosAsked: test.photosAsked(), asked: test.asked() }).toEqual({
+      photosAsked: 0,
+      asked: 3,
+    });
   });
 });
 

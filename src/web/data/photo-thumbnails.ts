@@ -27,10 +27,13 @@ export interface PhotoThumbnails {
   /**
    * Deletes every image whose photo isn't among these IDs, the whole list's
    * with the newest last, then downloads the thumbnails that are missing among
-   * its newest READY_THUMBNAILS. Answers whether it got through, and rejects
-   * when the cache fails.
+   * its newest READY_THUMBNAILS, until isAskedAgain() says that a newer list is
+   * asked for. Answers whether it got through, and rejects when the cache fails.
    */
-  readonly keepReady: (ids: readonly string[]) => Promise<boolean>;
+  readonly keepReady: (
+    ids: readonly string[],
+    isAskedAgain: () => boolean,
+  ) => Promise<boolean>;
 }
 
 /**
@@ -56,7 +59,7 @@ export function createPhotoThumbnails({
   }
 
   return {
-    keepReady: async (ids) => {
+    keepReady: async (ids, isAskedAgain) => {
       if (caches === undefined) return true;
       const cache = await caches.open(PHOTO_CACHE_NAME);
       const images = await cache.keys();
@@ -69,7 +72,8 @@ export function createPhotoThumbnails({
         .filter((path) => !kept.has(path));
       // One at a time, so that a phone's sync never waits behind them.
       for (const path of missing) {
-        if (!(await download(cache, path))) return false;
+        // The next list waits for this to end, and has the rest downloaded.
+        if (isAskedAgain() || !(await download(cache, path))) return false;
       }
       return true;
     },

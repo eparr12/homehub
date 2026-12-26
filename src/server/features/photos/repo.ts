@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import type { PhotoChange, PhotoFlags } from '../../../shared/photos.ts';
 import type { PhotoMetadata } from './metadata.ts';
 
 /** A photo whose files the server has made. */
@@ -20,6 +21,10 @@ export interface Photo extends PhotoMetadata {
 /** What tells whether a new file is another save of a photo. */
 export type ShownPhoto = Pick<Photo, 'id' | 'fileName' | 'isFavorite'>;
 
+/** A saved file's photo: how it stands, and what tells its other saves. */
+export type SavedPhoto = Pick<Photo, 'id' | 'fileName' | 'takenLocal'> &
+  PhotoFlags;
+
 /** What the photo list is made of. */
 export type ListedPhoto = Pick<
   Photo,
@@ -39,10 +44,10 @@ export type ListedPhoto = Pick<
 /** The photos table's reads and writes. */
 export interface PhotosRepo {
   /**
-   * The ID of the photo made from the file with this hash, removed or not, or
-   * undefined when there's none.
+   * The photo made from the file with this hash, removed or not, or undefined
+   * when there's none.
    */
-  readonly findIdBySha256: (sha256: string) => string | undefined;
+  readonly findBySha256: (sha256: string) => SavedPhoto | undefined;
   /** The photos taken at this second that haven't been removed, by ID. */
   readonly listShownTakenAt: (takenLocal: string) => readonly ShownPhoto[];
   /**
@@ -56,13 +61,22 @@ export interface PhotosRepo {
   ) => readonly ListedPhoto[];
   /** Adds a photo to the rotation. A second one of the same file throws. */
   readonly insertPhoto: (photo: Photo) => void;
-  /** Takes a photo out of the rotation. Its row and its files stay. */
-  readonly removePhoto: (id: string) => void;
+  /**
+   * Changes the flags that the change names and leaves the others alone, and
+   * returns both as they are now, or undefined when there's no such photo. A
+   * removed photo's row and files stay.
+   */
+  readonly changePhoto: (
+    id: string,
+    change: PhotoChange,
+  ) => PhotoFlags | undefined;
 }
 
-// A photos row as the INSERT below writes it. better-sqlite3 binds no boolean,
-// so a flag is 0 or 1 (DATA-3). is_removed isn't here: a new photo is in the
-// rotation.
+// How a flag is stored (DATA-3), because better-sqlite3 binds no boolean.
+type Flag = 0 | 1;
+
+// A photos row as the INSERT below writes it. is_removed isn't here: a new
+// photo is in the rotation.
 interface PhotoRow {
   readonly id: string;
   readonly sha256: string;
@@ -77,8 +91,23 @@ interface PhotoRow {
   readonly shutter: string | null;
   readonly iso: number | null;
   readonly keywords: string;
-  readonly is_favorite: 0 | 1;
+  readonly is_favorite: Flag;
   readonly created_at: number;
+}
+
+interface FlagsRow {
+  readonly is_favorite: Flag;
+  readonly is_removed: Flag;
+}
+
+type SavedPhotoRow = Pick<PhotoRow, 'id' | 'file_name' | 'taken_local'> &
+  FlagsRow;
+
+// null for a flag that the change doesn't name.
+interface ChangeRow {
+  readonly id: string;
+  readonly is_favorite: Flag | null;
+  readonly is_removed: Flag | null;
 }
 
 type ShownPhotoRow = Pick<PhotoRow, 'id' | 'file_name' | 'is_favorite'>;
@@ -101,7 +130,10 @@ type ListedPhotoRow = Pick<
 // The keywords column's JSON (TS-5).
 const keywordsSchema = z.array(z.string());
 
-const SELECT_ID_BY_SHA256_SQL = 'SELECT id FROM photos WHERE sha256 = ?';
+const SELECT_BY_SHA256_SQL = `
+  SELECT id, file_name, taken_local, is_favorite, is_removed
+  FROM photos
+  WHERE sha256 = ?`;
 
 /**
  * listShownTakenAt's query, exported so that a test can read its plan. It
@@ -140,7 +172,12 @@ const INSERT_PHOTO_SQL = `
     :created_at
   )`;
 
-const REMOVE_PHOTO_SQL = 'UPDATE photos SET is_removed = 1 WHERE id = ?';
+const CHANGE_PHOTO_SQL = `
+  UPDATE photos
+  SET is_favorite = coalesce(:is_favorite, is_favorite),
+    is_removed = coalesce(:is_removed, is_removed)
+  WHERE id = :id
+  RETURNING is_favorite, is_removed`;
 
 /**
  * Creates the photos repo: the SQL for photos, and no rules (ARCH-5). Its
@@ -150,17 +187,18 @@ const REMOVE_PHOTO_SQL = 'UPDATE photos SET is_removed = 1 WHERE id = ?';
  * on.
  */
 export function createPhotosRepo(db: Database.Database): PhotosRepo {
-  const selectId = db.prepare<[string], Pick<PhotoRow, 'id'>>(
-    SELECT_ID_BY_SHA256_SQL,
-  );
+  const selectSaved = db.prepare<[string], SavedPhotoRow>(SELECT_BY_SHA256_SQL);
   const selectShown = db.prepare<[string], ShownPhotoRow>(SHOWN_TAKEN_AT_SQL);
   const selectShownAfter = db.prepare<[string, number], ListedPhotoRow>(
     SHOWN_AFTER_SQL,
   );
   const insertRow = db.prepare<PhotoRow>(INSERT_PHOTO_SQL);
-  const removeRow = db.prepare<[string]>(REMOVE_PHOTO_SQL);
+  const changeRow = db.prepare<ChangeRow, FlagsRow>(CHANGE_PHOTO_SQL);
   return {
-    findIdBySha256: (sha256) => selectId.get(sha256)?.id,
+    findBySha256: (sha256) => {
+      const row = selectSaved.get(sha256);
+      return row && toSavedPhoto(row);
+    },
     listShownTakenAt: (takenLocal) =>
       selectShown.all(takenLocal).map((row) => ({
         id: row.id,
@@ -172,9 +210,34 @@ export function createPhotosRepo(db: Database.Database): PhotosRepo {
     insertPhoto: (photo) => {
       insertRow.run(toRow(photo));
     },
-    removePhoto: (id) => {
-      removeRow.run(id);
+    changePhoto: (id, { isFavorite, isRemoved }) => {
+      const row = changeRow.get({
+        id,
+        is_favorite: isFavorite === undefined ? null : toFlag(isFavorite),
+        is_removed: isRemoved === undefined ? null : toFlag(isRemoved),
+      });
+      return row && toPhotoFlags(row);
     },
+  };
+}
+
+function toFlag(value: boolean): Flag {
+  return value ? 1 : 0;
+}
+
+function toPhotoFlags(row: FlagsRow): PhotoFlags {
+  return {
+    isFavorite: row.is_favorite === 1,
+    isRemoved: row.is_removed === 1,
+  };
+}
+
+function toSavedPhoto(row: SavedPhotoRow): SavedPhoto {
+  return {
+    id: row.id,
+    fileName: row.file_name,
+    takenLocal: row.taken_local,
+    ...toPhotoFlags(row),
   };
 }
 
@@ -209,7 +272,7 @@ function toRow(photo: Photo): PhotoRow {
     shutter: photo.shutter,
     iso: photo.iso,
     keywords: JSON.stringify(photo.keywords),
-    is_favorite: photo.isFavorite ? 1 : 0,
+    is_favorite: toFlag(photo.isFavorite),
     created_at: photo.createdAt.epochMilliseconds,
   };
 }
