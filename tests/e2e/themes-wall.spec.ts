@@ -3,7 +3,7 @@ import { HEALTH_PATH, type HealthResponse } from '../../src/shared/health.ts';
 import { openCountdown, openWithAnswer } from './countdown.ts';
 import { expect, test } from './fixtures.ts';
 import { SYNCED_JUST_NOW } from './grocery-list.ts';
-import { CLEAN_SCAN, scanPage } from './page-checks.ts';
+import { CLEAN_SCAN, scanPage, uncoverCards } from './page-checks.ts';
 import {
   answerWith,
   CHRISTMAS_EVE,
@@ -170,17 +170,4 @@ function card(page: Page, title: string): Locator {
 /** The first holiday's days left, on the card or on the open card. */
 function firstDaysLeft(screen: Locator): Locator {
   return screen.getByText(FIRST_DAYS_LEFT, { exact: true });
-}
-
-/**
- * Hides the buttons that cover the cards. They show nothing, but axe takes the
- * texts under them for hidden behind something, and judges none.
- */
-async function uncoverCards(page: Page): Promise<void> {
-  await page
-    .getByRole('main')
-    .getByRole('button')
-    .evaluateAll((buttons: HTMLElement[]) => {
-      for (const button of buttons) button.hidden = true;
-    });
 }

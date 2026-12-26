@@ -6,7 +6,7 @@ import type {
 } from '../../src/server/features/photos/service.ts';
 import { PHOTO_IMAGES_PATH } from '../../src/shared/photos.ts';
 import { openWithAnswer } from './countdown.ts';
-import { expect } from './fixtures.ts';
+import { openCard } from './page-checks.ts';
 import { answerWith, CHRISTMAS_EVE, findTheme } from './themes.ts';
 
 // What the specs of how the photos look share: a page with made-up photos in
@@ -82,17 +82,9 @@ export async function openWithPhotos(
   await openWithAnswer(page, path, answerWith(findTheme('christmas')), now);
 }
 
-/**
- * Taps the Photos card and waits until its dialog covers the screen: until then
- * it's scaled down from 0.96 (WEB-8), and so is everything in it.
- */
+/** Opens the wall's Photos card, as openCard does. */
 export async function openPhotos(page: Page): Promise<Locator> {
-  const dialog = page.getByRole('dialog', { name: 'Photos' });
-  await page.getByRole('button', { name: 'Photos' }).tap();
-  await expect
-    .poll(() => dialog.boundingBox())
-    .toEqual({ x: 0, y: 0, ...page.viewportSize() });
-  return dialog;
+  return openCard(page, 'Photos');
 }
 
 /**

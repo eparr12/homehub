@@ -20,7 +20,9 @@ import {
 import {
   findSmallTargets,
   findViolations,
+  openCard,
   readOverflow,
+  readSpill,
   waitForBothPulls,
 } from './page-checks.ts';
 import { ANY_TEST_SERVER_ORIGIN, TEST_LOGIN_HEADERS } from './test-server.ts';
@@ -269,32 +271,14 @@ test('scrolls a long list in three columns, which no section breaks across, insi
 });
 
 /**
- * Taps the Groceries card and waits until its dialog covers the screen, as
- * wall.spec.ts does: until then it's scaled down from 0.96 (WEB-8), and so is
- * everything in it. Then saves the name that the card offers a new device,
- * wall, and waits for the add form.
+ * Opens the Groceries card, saves the name that it offers a new device, wall,
+ * and waits for the add form.
  */
 async function openGroceries(page: Page): Promise<Locator> {
-  const dialog = page.getByRole('dialog', { name: 'Groceries' });
-  await page.getByRole('button', { name: 'Groceries' }).tap();
-  await expect
-    .poll(() => dialog.boundingBox())
-    .toEqual({ x: 0, y: 0, ...viewportOf(page) });
+  const dialog = await openCard(page, 'Groceries');
   await saveDeviceName(dialog, 'wall');
   await expect(addForm(dialog)).toBeVisible();
   return dialog;
-}
-
-/**
- * How far the open card's content reaches past its dialog's box: its
- * scrollHeight less its clientHeight. The dialog is a fixed box, and what
- * leaves a fixed box is no part of the page's overflow, which readOverflow
- * reads.
- */
-async function readSpill(dialog: Locator): Promise<number> {
-  return dialog.evaluate(
-    (element) => element.scrollHeight - element.clientHeight,
-  );
 }
 
 function viewportOf(page: Page): { width: number; height: number } {

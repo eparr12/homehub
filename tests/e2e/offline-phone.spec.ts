@@ -15,6 +15,7 @@ import {
 import {
   findSmallTargets,
   findViolations,
+  openCard,
   waitForBothPulls,
 } from './page-checks.ts';
 import { ANY_TEST_SERVER_ORIGIN, TEST_SHORT_NAME } from './test-server.ts';
@@ -223,18 +224,14 @@ async function openPhone(phone: Page): Promise<void> {
 }
 
 /**
- * Opens the wall as a second device, opens its Groceries card, waits until
- * the card covers the screen and names the device, as grocery-wall.spec.ts
- * does. Returns the open card, whose page() is the wall's page.
+ * Opens the wall as a second device, opens its Groceries card and names the
+ * device, as grocery-wall.spec.ts does. Returns the open card, whose page() is
+ * the wall's page.
  */
 async function openWall(openDevice: OpenDevice): Promise<Locator> {
   const page = await openDevice('wall', WALL_DEVICE);
   await page.goto('/wall');
-  const card = page.getByRole('dialog', { name: 'Groceries' });
-  await page.getByRole('button', { name: 'Groceries' }).tap();
-  await expect
-    .poll(() => card.boundingBox())
-    .toEqual({ x: 0, y: 0, ...WALL_DEVICE.viewport });
+  const card = await openCard(page, 'Groceries');
   await saveDeviceName(card, 'wall');
   await expect(addForm(card)).toBeVisible();
   return card;
