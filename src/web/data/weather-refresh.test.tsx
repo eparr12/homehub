@@ -393,6 +393,16 @@ describe('useWeatherRefresh, without an answer it can keep', () => {
         },
       }),
     },
+    {
+      case: 'a warning without its instruction',
+      reply: answer({
+        ...NEXT_ANSWER,
+        warnings: {
+          ...WARNINGS,
+          active: [{ ...WARNINGS.active[0], instruction: undefined }],
+        },
+      }),
+    },
   ])(
     'keeps the last answer after $case, logs nothing, and asks again a minute later',
     async ({ reply }) => {
