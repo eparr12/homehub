@@ -19,6 +19,9 @@ const HEARTBEAT = ': heartbeat\n\n';
 // Version 1042 is the one in the overview's dead-zone walk-through.
 const CHANGED_1042 = 'event: changed\ndata: 1042\n\n';
 const CHANGED_1043 = 'event: changed\ndata: 1043\n\n';
+// Its data line is empty and has to be there: a browser drops an event without
+// one.
+const PHOTOS_CHANGED = 'event: photos-changed\ndata:\n\n';
 
 const CONTENT_SECURITY_POLICY =
   "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
@@ -212,6 +215,24 @@ describe('GET /api/events, told of a change', () => {
     }).toEqual({
       first: [CHANGED_1042, null],
       second: [CHANGED_1042, null],
+    });
+  });
+
+  it('writes every open stream one event with nothing but its name when the photos have changed', async () => {
+    const notifier = createChangeNotifier();
+    const app = await createTestApp({ notifier });
+    const first = await openStream(app);
+    const second = await openStream(app);
+
+    notifier.notifyPhotosChanged();
+    notifier.close();
+
+    expect({
+      first: [await first.next(), await first.next()],
+      second: [await second.next(), await second.next()],
+    }).toEqual({
+      first: [PHOTOS_CHANGED, null],
+      second: [PHOTOS_CHANGED, null],
     });
   });
 

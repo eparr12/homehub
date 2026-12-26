@@ -32,6 +32,7 @@ import { useGroceryActions } from './use-grocery-actions.ts';
 import { useGroceryItems } from './use-grocery-items.ts';
 import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
+import { usePhotoActions } from './use-photo-actions.ts';
 import { usePhotos } from './use-photos.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useStaples } from './use-staples.ts';
@@ -794,6 +795,16 @@ describe('useGroceryActions', () => {
   });
 });
 
+describe('usePhotoActions', () => {
+  it("hands back the data layer's own photo actions", () => {
+    const app = createTestAppData();
+
+    const { result } = renderWithData(app, usePhotoActions);
+
+    expect(result.current).toBe(app.photoActions);
+  });
+});
+
 describe('useWallPhotoLoader', () => {
   it("hands back the data layer's own loader", () => {
     const app = createTestAppData();
@@ -1003,6 +1014,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'usePhotos', useHook: usePhotos },
+    { name: 'usePhotoActions', useHook: usePhotoActions },
     { name: 'useWallPhotoLoader', useHook: useWallPhotoLoader },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
     { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },

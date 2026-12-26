@@ -1,3 +1,4 @@
+import type { PhotoChange, PhotoFlags } from '../../../shared/photos.ts';
 import type { ListedPhoto, PhotosRepo } from './repo.ts';
 
 /** The most photos that one page of the list has. */
@@ -43,18 +44,27 @@ export interface PhotosServiceDependencies {
     takenLocal: string | null,
     keywords: readonly string[],
   ) => readonly string[];
+  /** Told of each change once it's stored, so that every device asks again. */
+  readonly onChanged: () => void;
 }
 
-/** What the photos' list route asks for (ARCH-5). */
+/** What the photos' routes ask for (ARCH-5). */
 export interface PhotosService {
   /** The page that comes after a photo's ID, or the first. */
   readonly list: (after?: string) => PhotosPage;
+  /**
+   * Changes a photo's flags as far as the change names them, tells onChanged,
+   * and answers with both as they are now. For an ID that no photo has it
+   * answers undefined, and tells nobody.
+   */
+  readonly change: (id: string, change: PhotoChange) => PhotoFlags | undefined;
 }
 
-/** Creates the photos service: what the devices get of the photos. */
+/** Creates the photos service: what the devices get of the photos and change. */
 export function createPhotosService({
   repo,
   findPhotoThemes,
+  onChanged,
 }: PhotosServiceDependencies): PhotosService {
   const toPhotoInList = (photo: ListedPhoto): PhotoInList => ({
     id: photo.id,
@@ -78,6 +88,13 @@ export function createPhotosService({
       const photos = found.slice(0, PHOTOS_PAGE_SIZE).map(toPhotoInList);
       const lastId = photos.at(-1)?.id ?? null;
       return { photos, next: found.length > PHOTOS_PAGE_SIZE ? lastId : null };
+    },
+    change: (id, change) => {
+      const flags = repo.changePhoto(id, change);
+      // Also when the photo stood so already, which one UPDATE can't tell: a
+      // device that asks once more finds the list that it has.
+      if (flags !== undefined) onChanged();
+      return flags;
     },
   };
 }

@@ -152,7 +152,7 @@ Give it two minutes, then look in this order:
    docker logs homehub-homehub-1 | Select-String 'photo'
    ```
 
-   The lines are `photo added`, `photo already added` for a file that the server has already, even if its photo has been removed, `photo refused` and `photo failed`, each of these two with the reason, `photo left in the inbox`, and `job failed` when the server couldn't look at all.
+   The lines are `photo added`, `photo put back` for the very file of a photo that was out of the rotation, which brings it back, `photo already added` for the very file of one that's in the rotation, `photo refused` and `photo failed`, each of these two with the reason, `photo left in the inbox`, and `job failed` when the server couldn't look at all.
 
 ## Rolling back
 

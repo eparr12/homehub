@@ -1,4 +1,4 @@
-import { CHANGED_EVENT } from '../../shared/events.ts';
+import { CHANGED_EVENT, PHOTOS_CHANGED_EVENT } from '../../shared/events.ts';
 import type { Now } from './now.ts';
 import type { SyncPage } from './sync-manager.ts';
 
@@ -18,7 +18,7 @@ const MIN_REOPEN_MS = 5_000;
 /** The part of a browser's EventSource that the events use. */
 export interface EventStream {
   addEventListener(
-    type: 'open' | 'error' | typeof CHANGED_EVENT,
+    type: 'open' | 'error' | typeof CHANGED_EVENT | typeof PHOTOS_CHANGED_EVENT,
     listener: () => void,
   ): void;
   close(): void;
@@ -33,6 +33,8 @@ export interface SyncEventsDependencies {
   readonly now: Now;
   /** Asks for a sync soon: the manager's syncSoon(). */
   readonly onPullNow: () => void;
+  /** Asks for the photo list: the photo refresher's askNow(). */
+  readonly onPhotosChanged: () => void;
 }
 
 /** The device's hold on the server's event stream, which follows the sync. */
@@ -49,17 +51,19 @@ export interface SyncEvents {
 
 /**
  * Creates the events, with no stream open. A stream's opening and each of its
- * changed events ask for a sync, whose pull brings whatever changed, so an
- * event's data is never read (SYNC-7). Any error closes the stream for good:
- * a browser's EventSource gives up for good on any answer but a 200, such as
- * the 502 that Tailscale Serve gives while the container restarts, so the
- * next sync that goes through opens a new one instead.
+ * changed events ask for a sync, whose pull brings whatever changed, and each
+ * photos-changed event asks for the photo list and for no sync, so an event's
+ * data is never read (SYNC-7). Any error closes the stream for good: a
+ * browser's EventSource gives up for good on any answer but a 200, such as the
+ * 502 that Tailscale Serve gives while the container restarts, so the next sync
+ * that goes through opens a new one instead.
  */
 export function createSyncEvents({
   openStream,
   page,
   now,
   onPullNow,
+  onPhotosChanged,
 }: SyncEventsDependencies): SyncEvents {
   let held: EventStream | undefined;
   // When the last stream opened, whatever became of it, until the page hides.
@@ -71,13 +75,17 @@ export function createSyncEvents({
     held = stream;
     lastOpenedAt = now();
     // A change may have committed after the last pull and before the server
-    // held this stream, which no event tells, so the opening asks too.
+    // held this stream, which no event tells, so the opening asks too. It asks
+    // for no photo list, because the device asked as the page opened.
     stream.addEventListener('open', () => {
       hasOpened = true;
       onPullNow();
     });
     stream.addEventListener(CHANGED_EVENT, () => {
       onPullNow();
+    });
+    stream.addEventListener(PHOTOS_CHANGED_EVENT, () => {
+      onPhotosChanged();
     });
     stream.addEventListener('error', () => {
       stream.close();

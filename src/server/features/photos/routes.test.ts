@@ -12,14 +12,18 @@ import {
   openMigratedDatabase,
   readProblem,
 } from '../../test-support.ts';
+import { createChangeNotifier } from '../events/notifier.ts';
 import { createPhotosRepo, type Photo, type PhotosRepo } from './repo.ts';
 
 const LIST_PATH = '/api/photos';
 const IMAGES_PATH = '/media/photos';
+const EVENTS_PATH = '/api/events';
 
-// The 400's one fixed sentence, which echoes nothing from the request.
+// Each 400's one fixed sentence, which echoes nothing from the request.
 const NOT_AN_ID =
   "The request's query gives an after that isn't one photo's ID.";
+const NOT_A_CHANGE =
+  "The request's body isn't JSON with isFavorite, isRemoved or both, each true or false.";
 
 const FULL_ID = photoId(1);
 const BARE_ID = photoId(2);
@@ -122,6 +126,29 @@ async function get(
   headers: Readonly<Record<string, string>> = {},
 ): Promise<Response> {
   return app.request(path, { headers: { ...ALEX_HEADERS, ...headers } });
+}
+
+/** Sends a body to a photo's path as Alex, as JSON unless a header says otherwise. */
+async function patch(
+  app: AppType,
+  id: string,
+  body: string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  return app.request(`${LIST_PATH}/${id}`, {
+    method: 'PATCH',
+    body,
+    headers: {
+      ...ALEX_HEADERS,
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+  });
+}
+
+/** The photo list as a device that asks now gets it, raw. */
+async function readList(app: AppType): Promise<unknown> {
+  return (await get(app, LIST_PATH)).json();
 }
 
 /** A refusal's status and its Problem Details, raw, once its media type is checked. */
@@ -263,7 +290,7 @@ describe('GET /api/photos', () => {
     repo.insertPhoto(FULL_PHOTO);
     repo.insertPhoto(BARE_PHOTO);
     const etag = String((await get(app, LIST_PATH)).headers.get('ETag'));
-    repo.removePhoto(FULL_ID);
+    repo.changePhoto(FULL_ID, { isRemoved: true });
 
     const response = await get(app, LIST_PATH, { 'If-None-Match': etag });
 
@@ -320,6 +347,196 @@ describe('GET /api/photos', () => {
   );
 });
 
+describe('PATCH /api/photos/:id', () => {
+  // Compared raw, so that a field more of the photo fails (SEC-6).
+  it.each([
+    {
+      what: 'gives a photo a heart',
+      id: BARE_ID,
+      change: { isFavorite: true },
+      flags: { isFavorite: true, isRemoved: false },
+      photos: [FULL_ANSWER, { ...BARE_ANSWER, isFavorite: true }],
+    },
+    {
+      what: "takes a photo's heart away",
+      id: FULL_ID,
+      change: { isFavorite: false },
+      flags: { isFavorite: false, isRemoved: false },
+      photos: [{ ...FULL_ANSWER, isFavorite: false }, BARE_ANSWER],
+    },
+    {
+      what: 'takes a photo out of the rotation',
+      id: FULL_ID,
+      change: { isRemoved: true },
+      flags: { isFavorite: true, isRemoved: true },
+      photos: [BARE_ANSWER],
+    },
+    {
+      what: 'does both at once',
+      id: FULL_ID,
+      change: { isFavorite: false, isRemoved: true },
+      flags: { isFavorite: false, isRemoved: true },
+      photos: [BARE_ANSWER],
+    },
+  ])(
+    '$what, answers with both flags, and the next list shows it',
+    async ({ id, change, flags, photos }) => {
+      const { app, repo } = await openApp();
+      repo.insertPhoto(FULL_PHOTO);
+      repo.insertPhoto(BARE_PHOTO);
+
+      const response = await patch(app, id, JSON.stringify(change));
+
+      expect({
+        status: response.status,
+        body: await response.json(),
+        list: await readList(app),
+      }).toEqual({ status: 200, body: flags, list: { photos, next: null } });
+    },
+  );
+
+  it('puts a removed photo back where it was in the list, with its heart', async () => {
+    const { app, repo } = await openApp();
+    repo.insertPhoto(FULL_PHOTO);
+    repo.insertPhoto(BARE_PHOTO);
+    repo.changePhoto(FULL_ID, { isRemoved: true });
+
+    const response = await patch(app, FULL_ID, '{"isRemoved":false}');
+
+    expect({
+      status: response.status,
+      body: await response.json(),
+      list: await readList(app),
+    }).toEqual({
+      status: 200,
+      body: { isFavorite: true, isRemoved: false },
+      list: { photos: [FULL_ANSWER, BARE_ANSWER], next: null },
+    });
+  });
+
+  // The stream ends as the test closes the notifier, so its text is everything
+  // it was written, after its opening comment.
+  it('tells an open event stream once of a photo that changed, and nothing of an ID that no photo has', async () => {
+    const notifier = createChangeNotifier();
+    const { app, repo } = await openApp({ notifier });
+    repo.insertPhoto(FULL_PHOTO);
+    const stream = await get(app, EVENTS_PATH);
+
+    await patch(app, BARE_ID, '{"isRemoved":true}');
+    await patch(app, FULL_ID, '{"isRemoved":true}');
+    notifier.close();
+
+    expect(await stream.text()).toBe(
+      ': open\n\nevent: photos-changed\ndata:\n\n',
+    );
+  });
+
+  it.each([
+    { id: BARE_ID, what: 'an ID that no photo has' },
+    { id: 'photo-1', what: 'what is no ID' },
+    { id: FULL_ID.toUpperCase(), what: "a photo's ID in upper case" },
+  ])(
+    'answers $what with the 404 problem, and changes nothing',
+    async ({ id }) => {
+      const { app, repo } = await openApp();
+      repo.insertPhoto(FULL_PHOTO);
+
+      const response = await patch(app, id, '{"isRemoved":true}');
+
+      expect({
+        refused: await readRefusal(response),
+        list: await readList(app),
+      }).toEqual({
+        refused: refusal(response, 404, 'Not Found'),
+        list: { photos: [FULL_ANSWER], next: null },
+      });
+    },
+  );
+
+  it.each([
+    { what: 'no field', body: '{}' },
+    { what: 'a field more', body: '{"isRemoved":true,"caption":"Lake"}' },
+    { what: 'a heart that is text', body: '{"isFavorite":"false"}' },
+    { what: 'a removal that is a number', body: '{"isRemoved":1}' },
+    { what: 'null', body: 'null' },
+  ])(
+    'answers $what with the 400 problem, and changes nothing',
+    async ({ body }) => {
+      const { app, repo } = await openApp();
+      repo.insertPhoto(FULL_PHOTO);
+
+      const response = await patch(app, FULL_ID, body);
+
+      expect({
+        refused: await readRefusal(response),
+        list: await readList(app),
+      }).toEqual({
+        refused: refusal(response, 400, 'Bad Request', NOT_A_CHANGE),
+        list: { photos: [FULL_ANSWER], next: null },
+      });
+    },
+  );
+
+  // A page on another origin can send text/plain without a CORS preflight.
+  // Marked same-origin, so that csrf passes it on to the route (SEC-4).
+  it('answers JSON that is sent as text/plain with the 400 problem, and changes nothing', async () => {
+    const { app, repo } = await openApp();
+    repo.insertPhoto(FULL_PHOTO);
+
+    const response = await patch(app, FULL_ID, '{"isRemoved":true}', {
+      'Content-Type': 'text/plain',
+      'Sec-Fetch-Site': 'same-origin',
+    });
+
+    expect({
+      refused: await readRefusal(response),
+      list: await readList(app),
+    }).toEqual({
+      refused: refusal(response, 400, 'Bad Request', NOT_A_CHANGE),
+      list: { photos: [FULL_ANSWER], next: null },
+    });
+  });
+
+  // Hono's validator refuses it before ours can say why, as the push's does.
+  it('answers JSON that is cut short with a 400 problem, and changes nothing', async () => {
+    const { app, repo } = await openApp();
+    repo.insertPhoto(FULL_PHOTO);
+
+    const response = await patch(app, FULL_ID, '{"isRemoved":tr');
+
+    expect({
+      refused: await readRefusal(response),
+      list: await readList(app),
+    }).toEqual({
+      refused: refusal(response, 400, 'Bad Request'),
+      list: { photos: [FULL_ANSWER], next: null },
+    });
+  });
+
+  it('says on the request line how the photo stands now, and logs nothing else', async () => {
+    const { log, lines } = captureLogs('debug');
+    const { app, repo } = await openApp({ log });
+    repo.insertPhoto(BARE_PHOTO);
+
+    const response = await patch(app, BARE_ID, '{"isRemoved":true}');
+
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        isFavorite: false,
+        isRemoved: true,
+        method: 'PATCH',
+        path: `${LIST_PATH}/${BARE_ID}`,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+});
+
 describe('GET /media/photos/:id/:file', () => {
   it.each([
     { file: 'wall.webp', bytes: WALL },
@@ -338,7 +555,7 @@ describe('GET /media/photos/:id/:file', () => {
   it("still answers with a photo's image once the photo has been removed", async () => {
     const { app, repo } = await openApp({ photosWebDir: makePhotosWebDir() });
     repo.insertPhoto(FULL_PHOTO);
-    repo.removePhoto(FULL_ID);
+    repo.changePhoto(FULL_ID, { isRemoved: true });
 
     const response = await get(app, `${IMAGES_PATH}/${FULL_ID}/wall.webp`);
 

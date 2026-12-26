@@ -223,6 +223,7 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/events 401');
     expect(answers).toContain('GET /api/themes/current 401');
     expect(answers).toContain('GET /api/photos 401');
+    expect(answers).toContain('PATCH /api/photos/:id 401');
     expect(answers).toContain('GET /media/photos/:id/:file 401');
     expect(answers).toContain('GET /api/weather 401');
     expect(answers).toEqual(

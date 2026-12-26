@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PhotoFlags } from '../../shared/photos.ts';
 import { createApiClient } from './api-client.ts';
 import type { Log } from './app-data.ts';
-import { readMeta } from './grocery-db.ts';
+import { type GroceryDb, readMeta } from './grocery-db.ts';
+import { createPhotoActions } from './photo-actions.ts';
 import type { KeptPhoto, PhotoPage } from './photo-list.ts';
 import { createPhotoRefresher, createPhotosRequest } from './photo-refresh.ts';
 import type { SyncAnswer } from './sync-api.ts';
@@ -48,8 +50,8 @@ function page(
   return { kind: 'ok', body: { photos, next } };
 }
 
-/** What a request comes to: an answer, or an error it throws. */
-type Reply = SyncAnswer<PhotoPage> | Error;
+/** What a request comes to: an answer, one that the test holds back, or an error it throws. */
+type Reply = SyncAnswer<PhotoPage> | Promise<SyncAnswer<PhotoPage>> | Error;
 
 // fake-indexeddb answers in setImmediate, which these tests leave real (see
 // beforeEach), so Dexie moves on in real turns of the event loop while the
@@ -58,19 +60,48 @@ type Reply = SyncAnswer<PhotoPage> | Error;
 const MAX_TURNS = 1_000;
 
 /**
- * Waits until the refresher waits for its next request, running the timers that
- * are due and a real turn at a time, and fails after MAX_TURNS. Dexie's own
- * timers are due at once, so the one timer left after those is the wait.
+ * Waits until the condition holds, running the timers that are due and a real
+ * turn at a time, and fails after MAX_TURNS.
  */
-async function untilWaiting(): Promise<void> {
+async function until(condition: () => boolean): Promise<void> {
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
     await vi.advanceTimersByTimeAsync(0);
-    if (vi.getTimerCount() === 1) return;
+    if (condition()) return;
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
   }
-  throw new Error(`Nothing waited in ${String(MAX_TURNS)} turns`);
+  throw new Error(`It didn't happen in ${String(MAX_TURNS)} turns`);
+}
+
+/**
+ * Waits until the refresher waits for its next request. Dexie's own timers are
+ * due at once, so the one timer left after those is the wait.
+ */
+async function untilWaiting(): Promise<void> {
+  await until(() => vi.getTimerCount() === 1);
+}
+
+// More than the refresher takes from an answer to its transaction.
+const MANY_MICROTASKS = 100;
+
+/**
+ * Runs whatever waits for no turn of the event loop, such as what follows an
+ * answer up to its first read, and leaves the read itself waiting.
+ */
+async function runMicrotasks(): Promise<void> {
+  for (let run = 0; run < MANY_MICROTASKS; run += 1) await Promise.resolve();
+}
+
+/** Counts each write of a list from now on. */
+function countWrites(db: GroceryDb): () => number {
+  let writes = 0;
+  const count = () => {
+    writes += 1;
+  };
+  db.meta.hook('creating', count);
+  db.meta.hook('updating', count);
+  return () => writes;
 }
 
 /** A stand-in for window: the document's visibility, and show(), as the browser shows the page. */
@@ -94,7 +125,7 @@ function createTestPage(visibility: DocumentVisibilityState) {
 
 interface TestRefresherOptions {
   /** What each look at the thumbnails comes to: that they're all there, unless a test says otherwise. */
-  readonly looks?: readonly (boolean | Error)[];
+  readonly looks?: readonly (boolean | Promise<boolean> | Error)[];
   readonly visibility?: DocumentVisibilityState;
 }
 
@@ -115,6 +146,7 @@ function createTestRefresher(
   const askedAfter: (string | undefined)[] = [];
   const looked: { ids: readonly string[]; keptIds: string[] | undefined }[] =
     [];
+  let lookHears: () => boolean = () => false;
   const kept = () => readMeta(db, 'photos');
   const refresher = createPhotoRefresher({
     request: (after) => {
@@ -128,12 +160,14 @@ function createTestRefresher(
     },
     db,
     thumbnails: {
-      keepReady: async (ids) => {
+      keepReady: async (ids, isAskedAgain) => {
         const look = looks[looked.length] ?? looks.at(-1) ?? true;
+        lookHears = isAskedAgain;
         looked.push({ ids, keptIds: (await kept())?.map(({ id }) => id) });
+        const outcome = await look;
         // Not instanceof Error, because jsdom's DOMException is none of Node's.
-        if (typeof look !== 'boolean') throw look;
-        return look;
+        if (typeof outcome !== 'boolean') throw outcome;
+        return outcome;
       },
     },
     page: testPage,
@@ -149,6 +183,8 @@ function createTestRefresher(
     askedAfter,
     /** The IDs that each look at the thumbnails was given, and those of the list that the device had by then. */
     looked,
+    /** What the newest look at the thumbnails hears now: whether the refresher was asked again since. */
+    isLookAskedAgain: () => lookHears(),
     /** What was logged, one entry for each time. */
     logged: logError.mock.calls,
     /** The list the device keeps, or undefined before the first. */
@@ -330,21 +366,134 @@ describe('createPhotoRefresher, the list it keeps', () => {
   // screens draw it again, also when it says the same.
   it('writes a list that says the same as the one it has only once', async () => {
     const test = createTestRefresher([page([photo(1), photo(2)])]);
-    let writes = 0;
-    const count = () => {
-      writes += 1;
-    };
-    test.db.meta.hook('creating', count);
-    test.db.meta.hook('updating', count);
+    const writes = countWrites(test.db);
 
     test.refresher.start();
     await untilWaiting();
     await test.toNextRefresh();
 
-    expect({ requests: test.askedAt.length, writes }).toEqual({
+    expect({ requests: test.askedAt.length, writes: writes() }).toEqual({
       requests: 2,
       writes: 1,
     });
+  });
+});
+
+// A list that was on its way when something changed can be from before that.
+describe('createPhotoRefresher, asked again while a refresh is out', () => {
+  it('leaves out the list that was on its way, with its thumbnails, and keeps the next one, which it asks for at once', async () => {
+    const older = Promise.withResolvers<SyncAnswer<PhotoPage>>();
+    const test = createTestRefresher([older.promise, page([photo(2)])]);
+    const writes = countWrites(test.db);
+    test.refresher.start();
+
+    test.refresher.askNow();
+    older.resolve(page([photo(1), photo(2)]));
+    await untilWaiting();
+
+    expect({
+      askedAt: test.askedAt,
+      writes: writes(),
+      kept: await test.kept(),
+      looked: test.looked.map(({ ids }) => ids),
+    }).toEqual({
+      askedAt: [0, 0],
+      writes: 1,
+      kept: [photo(2)],
+      looked: [[testId(2)]],
+    });
+  });
+
+  it('lets a look at the thumbnails that is out hear it, and asks for the next list as soon as that look ends', async () => {
+    const look = Promise.withResolvers<boolean>();
+    const test = createTestRefresher(
+      [page([photo(1)]), page([photo(1), photo(2)])],
+      { looks: [look.promise, true] },
+    );
+    test.refresher.start();
+    await until(() => test.looked.length === 1);
+    const before = test.isLookAskedAgain();
+
+    test.refresher.askNow();
+    const after = test.isLookAskedAgain();
+    look.resolve(false);
+    await untilWaiting();
+
+    expect({
+      before,
+      after,
+      askedAt: test.askedAt,
+      looked: test.looked.map(({ ids }) => ids),
+    }).toEqual({
+      before: false,
+      after: true,
+      askedAt: [0, 0],
+      looked: [[testId(1)], [testId(1), testId(2)]],
+    });
+  });
+
+  /**
+   * A device whose list is photo(1) alone, with two requests out: the
+   * refresher's, whose list has photo(2) too and no heart yet, and the one that
+   * gives photo(1) its heart. The test answers each.
+   */
+  async function startBesideAHeart() {
+    const older = Promise.withResolvers<SyncAnswer<PhotoPage>>();
+    const newer = Promise.withResolvers<SyncAnswer<PhotoPage>>();
+    const heart = Promise.withResolvers<SyncAnswer<PhotoFlags>>();
+    const test = await startTestRefresher([
+      page([photo(1)]),
+      older.promise,
+      newer.promise,
+    ]);
+    const actions = createPhotoActions({
+      request: () => heart.promise,
+      db: test.db,
+      onChanged: test.refresher.askNow,
+      logError: (message, error) => {
+        throw new Error(message, { cause: error });
+      },
+    });
+    await vi.advanceTimersToNextTimerAsync();
+    // Voided because the test reads what comes of it from the list.
+    void actions.setFavorite(testId(1), true);
+    return {
+      db: test.db,
+      answerList: () => {
+        older.resolve(page([photo(1), photo(2)]));
+      },
+      answerHeart: () => {
+        heart.resolve({
+          kind: 'ok',
+          body: { isFavorite: true, isRemoved: false },
+        });
+      },
+      /** The device's list while the next one is out, which is what a screen shows. */
+      keptMeanwhile: async () => {
+        await until(() => test.askedAt.length === 3);
+        return test.kept();
+      },
+    };
+  }
+
+  // The action's askNow() comes only once its write is done.
+  it('leaves out a list that comes in while this device is writing a heart', async () => {
+    const test = await startBesideAHeart();
+    test.db.meta.hook('updating', test.answerList);
+
+    test.answerHeart();
+
+    expect(await test.keptMeanwhile()).toEqual([photo(1, true)]);
+  });
+
+  it('keeps a heart whose writing begins while the older list is being kept', async () => {
+    const test = await startBesideAHeart();
+
+    test.answerList();
+    await runMicrotasks();
+    test.answerHeart();
+
+    expect(await test.keptMeanwhile()).toEqual([photo(1, true), photo(2)]);
   });
 });
 

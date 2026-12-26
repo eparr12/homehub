@@ -16,9 +16,9 @@ import {
 import type { SyncPage } from './sync-manager.ts';
 
 /**
- * The wait after a whole list, soon enough for a photo that takes two minutes
- * to be added, and after an answer that asking again soon wouldn't change: a
- * 4xx, or one this version can't read.
+ * The wait after a whole list, for a change that no event told this device of,
+ * and after an answer that asking again soon wouldn't change: a 4xx, or one
+ * this version can't read.
  */
 const PHOTOS_REFRESH_MS = 300_000;
 
@@ -58,11 +58,13 @@ export function createPhotosRequest(client: ApiClient): PhotosRequest {
 
 /**
  * Creates the refresher, which asks for the whole list as it starts, as the
- * page becomes visible and every PHOTOS_REFRESH_MS, and has the thumbnails
- * looked at after each. It runs beside the sync and never inside it, so that a
- * photo that fails holds up no grocery list. After anything but a whole list
- * the old one stays as it is, and it tells nobody of a refusal, because the
- * sync already says why (use-sync-status.ts).
+ * page becomes visible, every PHOTOS_REFRESH_MS and on askNow(), which
+ * main.tsx calls when photos have changed, and has the thumbnails looked at
+ * after each. It runs beside the sync and never inside it, so that a photo that
+ * fails holds up no grocery list. After anything but a whole list the old one
+ * stays as it is, and also after one that was on its way at an askNow(). It
+ * tells nobody of a refusal, because the sync already says why
+ * (use-sync-status.ts).
  */
 export function createPhotoRefresher({
   request,
@@ -72,14 +74,16 @@ export function createPhotoRefresher({
   logError,
 }: PhotoRefresherDependencies): Refresher {
   /** Asks once, keeps what came, and says how long to wait before the next time. */
-  async function refresh(): Promise<number> {
+  async function refresh(isAskedAgain: () => boolean): Promise<number> {
     try {
       const list = await requestList(request);
       switch (list.kind) {
         case 'ok': {
-          await keepList(db, list.body);
           const ids = list.body.map(({ id }) => id);
-          const isReady = await thumbnails.keepReady(ids);
+          const isReady =
+            (await keepList(db, list.body, isAskedAgain)) &&
+            (await thumbnails.keepReady(ids, isAskedAgain));
+          // Once it's asked again no wait counts: the next refresh follows.
           return isReady ? PHOTOS_REFRESH_MS : PHOTOS_RETRY_MS;
         }
         case 'failed':
@@ -114,16 +118,29 @@ async function requestList(
 }
 
 /**
- * Keeps the list, unless it's the one the device has: Dexie runs a live query
- * again for every write to the row it read, also for one of the same value.
- * Both lists came as JSON through one schema, so the same list is the same
- * text.
+ * Keeps the list, or answers false when it was asked for before an askNow(): it
+ * can be from before a change that the device's list has by now, and would undo
+ * that on the screen. It writes nothing when the device has this very list:
+ * Dexie runs a live query again for every write to the row it read, also for
+ * one of the same value. Both lists came as JSON through one schema, so the same
+ * list is the same text.
  */
 async function keepList(
   db: GroceryDb,
   photos: readonly KeptPhoto[],
-): Promise<void> {
-  const kept = await readMeta(db, 'photos');
-  if (JSON.stringify(kept) === JSON.stringify(photos)) return;
-  await db.meta.put({ key: 'photos', value: photos });
+  isAskedAgain: () => boolean,
+): Promise<boolean> {
+  // An action of this device writes its change first and calls askNow() after
+  // that, and the server's event can be late or never come. So the read waits
+  // here for a change that's being written, and by then isAskedAgain() knows of
+  // it. One that comes later waits for this whole transaction, and is written
+  // on top.
+  return db.transaction('rw', db.meta, async () => {
+    const kept = await readMeta(db, 'photos');
+    if (isAskedAgain()) return false;
+    if (JSON.stringify(kept) !== JSON.stringify(photos)) {
+      await db.meta.put({ key: 'photos', value: photos });
+    }
+    return true;
+  });
 }

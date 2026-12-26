@@ -7,6 +7,11 @@ import {
 } from './grocery-actions.ts';
 import { createGroceryDb, type GroceryDb } from './grocery-db.ts';
 import type { Now } from './now.ts';
+import {
+  createPhotoActions,
+  createPhotoChangeRequest,
+  type PhotoActions,
+} from './photo-actions.ts';
 import { createSyncApi } from './sync-api.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import { createSyncEvents, type EventStream } from './sync-events.ts';
@@ -36,12 +41,20 @@ export interface AppDataDependencies {
   readonly now: Now;
   /** Makes a lowercase UUIDv7, as uuid's v7() does (TS-9). */
   readonly newId: () => string;
-  /** Where a sync that threw is logged, once (OBS-3). */
+  /**
+   * Where a sync that threw is logged, once, and a photo's change that the
+   * device's database refused (OBS-3).
+   */
   readonly logError: Log;
   /** Where a refusal to keep the storage is logged, which changes nothing else. */
   readonly logWarning: Log;
   /** Loads a photo ahead of its turn on the wall, for the screens alone. */
   readonly loadWallPhoto: LoadWallPhoto;
+  /**
+   * Asks for the photo list, which main.tsx keeps up to date: called when the
+   * server says that photos have changed, and when this device has changed one.
+   */
+  readonly onPhotosChanged: () => void;
   /** Tests alone pass these, for an IndexedDB of their own. */
   readonly dexieOptions?: DexieOptions;
 }
@@ -50,6 +63,7 @@ export interface AppDataDependencies {
 export interface AppData {
   readonly db: GroceryDb;
   readonly actions: GroceryActions;
+  readonly photoActions: PhotoActions;
   readonly sync: SyncManager;
   /** The clock startAppData was given, which the screens read through useNow and useClockStep (TS-8). */
   readonly now: Now;
@@ -66,7 +80,8 @@ const KEEP_STORAGE_FAILED = 'persistent storage request failed';
  * the storage without waiting for its answer, and starts the sync, which runs
  * at once. The event stream follows the sync: each sync that goes through
  * opens one when none is open, and the stream asks for a sync as it opens and
- * whenever the list changes.
+ * whenever the list changes, and for the photo list whenever photos change. The
+ * photos' actions wait for no sync and ask for none.
  */
 export function startAppData({
   page,
@@ -78,6 +93,7 @@ export function startAppData({
   logError,
   logWarning,
   loadWallPhoto,
+  onPhotosChanged,
   dexieOptions,
 }: AppDataDependencies): AppData {
   const db = createGroceryDb(dexieOptions);
@@ -89,6 +105,7 @@ export function startAppData({
     onPullNow: () => {
       sync.syncSoon();
     },
+    onPhotosChanged,
   });
   const sync = createSyncManager({
     cycle: async () => {
@@ -107,10 +124,16 @@ export function startAppData({
     newId,
     onQueued: sync.syncSoon,
   });
+  const photoActions = createPhotoActions({
+    request: createPhotoChangeRequest(apiClient),
+    db,
+    onChanged: onPhotosChanged,
+    logError,
+  });
   askToKeepStorage(storage, logWarning);
   events.start();
   sync.start();
-  return { db, actions, sync, now, loadWallPhoto };
+  return { db, actions, photoActions, sync, now, loadWallPhoto };
 }
 
 /**
