@@ -230,6 +230,7 @@ describe('route registration', () => {
     expect(answers).toContain('POST /api/photos/upload 401');
     expect(answers).toContain('GET /media/photos/:id/:file 401');
     expect(answers).toContain('GET /api/weather 401');
+    expect(answers).toContain('GET /media/weather/:name 401');
     expect(answers).toEqual(
       guarded.map(({ method, path }) => `${method} ${path} 401`),
     );

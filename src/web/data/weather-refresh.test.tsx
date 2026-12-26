@@ -64,6 +64,19 @@ const WARNINGS = {
     },
   ],
 } satisfies ServerAnswer['warnings'];
+const RADAR = {
+  mapPath: '/media/weather/map.webp',
+  frames: [
+    {
+      at: '2026-12-24T03:29:48.000Z',
+      path: '/media/weather/radar-1798082988000.webp',
+    },
+    {
+      at: '2026-12-24T03:35:12.000Z',
+      path: '/media/weather/radar-1798083312000.webp',
+    },
+  ],
+} satisfies ServerAnswer['radar'];
 const LIGHT = {
   date: '2026-12-24',
   sunrise: '2026-12-24T12:49:05.000Z',
@@ -75,6 +88,7 @@ const ANSWER = {
   isSetUp: true,
   forecast: FORECAST,
   warnings: WARNINGS,
+  radar: RADAR,
   sun: [LIGHT],
 } satisfies ServerAnswer;
 // Two minutes on, with nothing as it was.
@@ -82,17 +96,20 @@ const NEXT_ANSWER = {
   isSetUp: true,
   forecast: { ...FORECAST, updatedAt: '2026-12-24T03:40:00.000Z', hours: [] },
   warnings: { checkedAt: '2026-12-24T03:42:00.000Z', active: [] },
+  radar: { ...RADAR, frames: RADAR.frames.slice(1) },
   sun: [{ ...LIGHT, date: '2026-12-25' }],
 } satisfies ServerAnswer;
 const JUST_STARTED = {
   ...NEXT_ANSWER,
   forecast: null,
   warnings: null,
+  radar: null,
 } satisfies ServerAnswer;
 const NO_LOCATION = {
   isSetUp: false,
   forecast: null,
   warnings: null,
+  radar: null,
   sun: [],
 } satisfies ServerAnswer;
 // A flood until further notice, in the far north, where the sun stays down.
@@ -134,8 +151,13 @@ const FROM_A_NEWER_SERVER = {
     })),
     area: 'made up',
   },
+  radar: {
+    ...RADAR,
+    frames: RADAR.frames.map((frame) => ({ ...frame, station: 'made up' })),
+    isLate: true,
+  },
   sun: [{ ...LIGHT, moonrise: '2026-12-24T22:05:00.000Z' }],
-  radar: { isOn: true },
+  tide: { isHigh: true },
 };
 
 const BUSY: Problem = {
@@ -321,6 +343,17 @@ describe('useWeatherRefresh, what it keeps', () => {
     expect(await wall.kept()).toEqual(body);
   });
 
+  // As after a rollback to a server from before it had one.
+  it('reads an answer without a radar as one whose radar is null', async () => {
+    const wall = await renderFirstRefresh([
+      answer({ ...ANSWER, radar: undefined }),
+    ]);
+
+    expect(await wall.kept()).toEqual({ ...ANSWER, radar: null });
+  });
+
+  // The radar's pictures went with the server that had them, so of a server
+  // that has just started its null stays.
   it.each([
     {
       misses: 'the forecast and the warnings',
@@ -401,6 +434,13 @@ describe('useWeatherRefresh, without an answer it can keep', () => {
           ...WARNINGS,
           active: [{ ...WARNINGS.active[0], instruction: undefined }],
         },
+      }),
+    },
+    {
+      case: "a picture of the radar whose time it can't read",
+      reply: answer({
+        ...NEXT_ANSWER,
+        radar: { ...RADAR, frames: [{ ...RADAR.frames[0], at: 'soon' }] },
       }),
     },
   ])(

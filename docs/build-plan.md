@@ -1232,6 +1232,8 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 
 **Why:** the forecast says that rain is likely, and the radar shows it on its way.
 
+**Built:** in one pull request (#90), with ADR-0014 recording why the radar is NOAA's, over a map of the USGS's. A job asks for the map once and for the radar every 5 minutes, keeps the last hour's 13 pictures in memory, and logs what fails once, until it works again. GET /api/weather names the pictures, and /media/weather serves them to our own logins alone. The open card has them at the right of the days, as a loop over a gray map of 240 km each way, with a dot for home in the middle and the time of the picture that shows. For anyone who prefers reduced motion the newest stands still. While there's no forecast the radar stays, and without a radar, or once it's an hour old, the days have the whole width. There's no new setting: the home's location is enough. Two screenshots of the open card in a quiet week now show what #87's tests couldn't, a days' panel that ends too soon and rows that stay at its top.
+
 **Check:** the pictures reach the page through the server, because the security policy allows the app's own origin alone (SEC-8), and no log line or committed screenshot shows where home is (GIT-7).
 
 **You:** tag the next minor version.

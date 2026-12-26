@@ -6,9 +6,12 @@ import {
   createTestApp,
   readProblem,
 } from '../../test-support.ts';
+import type { AppDependencies } from '../../app.ts';
 import type { CurrentWeather } from './service.ts';
 
 const WEATHER_PATH = '/api/weather';
+const MAP_PATH = '/media/weather/map.webp';
+const FRAME_PATH = '/media/weather/radar-1798135788000.webp';
 
 // Identity's one fixed sentence.
 const NO_IDENTITY =
@@ -38,15 +41,32 @@ const WEATHER: CurrentWeather = {
       instruction: null,
     })),
   },
+  radar: {
+    mapPath: MAP_PATH,
+    frames: [
+      {
+        at: '2026-12-24T18:04:34.000Z',
+        path: '/media/weather/radar-1798135474000.webp',
+      },
+      { at: '2026-12-24T18:09:48.000Z', path: FRAME_PATH },
+    ],
+  },
   sun: [],
 };
 
+/** A weather that answers WEATHER, and these bytes as the picture of any name. */
+function weatherWith(
+  picture?: Buffer<ArrayBuffer>,
+): AppDependencies['weather'] {
+  return { current: () => WEATHER, picture: () => picture };
+}
+
 describe('GET /api/weather', () => {
-  it("answers 200 with the whole weather, and puts the forecast's time and the number of warnings on the request line", async () => {
+  it("answers 200 with the whole weather, and puts the forecast's time, the number of warnings and the time of the radar's newest picture on the request line", async () => {
     const { log, lines } = captureLogs('debug');
     const app = await createTestApp({
       log,
-      weather: { current: () => WEATHER },
+      weather: weatherWith(),
     });
 
     const response = await app.request(WEATHER_PATH, { headers: ALEX_HEADERS });
@@ -61,6 +81,7 @@ describe('GET /api/weather', () => {
         user: 'alex',
         forecastAt: '2026-12-24T18:04:00.537Z',
         warnings: 2,
+        radarAt: '2026-12-24T18:09:48.000Z',
         method: 'GET',
         path: WEATHER_PATH,
         status: 200,
@@ -82,10 +103,11 @@ describe('GET /api/weather', () => {
       isSetUp: false,
       forecast: null,
       warnings: null,
+      radar: null,
       sun: [],
     });
     expect(lines).toMatchObject([
-      { forecastAt: null, warnings: null, status: 200 },
+      { forecastAt: null, warnings: null, radarAt: null, status: 200 },
     ]);
   });
 
@@ -102,5 +124,78 @@ describe('GET /api/weather', () => {
       detail: NO_IDENTITY,
       requestId: response.headers.get('X-Request-Id'),
     });
+  });
+});
+
+describe('GET /media/weather/:name', () => {
+  // Any bytes, because the route hands on what the service has.
+  const PICTURE = Buffer.from('a picture');
+
+  it.each([MAP_PATH, FRAME_PATH])(
+    'answers %s with its picture, for the browser to keep for an hour',
+    async (path) => {
+      const names: string[] = [];
+      const app = await createTestApp({
+        weather: {
+          ...weatherWith(),
+          picture: (name) => {
+            names.push(name);
+            return PICTURE;
+          },
+        },
+      });
+
+      const response = await app.request(path, { headers: ALEX_HEADERS });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('image/webp');
+      expect(response.headers.get('Cache-Control')).toBe(
+        'private, max-age=3600',
+      );
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(PICTURE);
+      expect(names).toEqual([path.slice('/media/weather/'.length)]);
+    },
+  );
+
+  // The service has a picture for every name here, so only the route's own
+  // check can refuse one.
+  it.each([
+    'map',
+    'map.png',
+    'Map.webp',
+    'xmap.webp',
+    'map.webp.webp',
+    'radar.webp',
+    'radar-.webp',
+    'radar-17981e5.webp',
+    'radar-1798135788000.png',
+    '..%2Fmap.webp',
+  ])('answers 404 for %s, which is no name of a picture', async (name) => {
+    const app = await createTestApp({ weather: weatherWith(PICTURE) });
+
+    const response = await app.request(`/media/weather/${name}`, {
+      headers: ALEX_HEADERS,
+    });
+
+    expect(response.status).toBe(404);
+    expect(await readProblem(response)).toMatchObject({ title: 'Not Found' });
+  });
+
+  it("answers 404 for a picture that the server doesn't have", async () => {
+    const app = await createTestApp({ weather: weatherWith() });
+
+    const response = await app.request(FRAME_PATH, { headers: ALEX_HEADERS });
+
+    expect(response.status).toBe(404);
+    expect(await readProblem(response)).toMatchObject({ title: 'Not Found' });
+  });
+
+  it('answers 401 without an identity', async () => {
+    const app = await createTestApp({ weather: weatherWith(PICTURE) });
+
+    const response = await app.request(MAP_PATH);
+
+    expect(response.status).toBe(401);
+    expect(await readProblem(response)).toMatchObject({ detail: NO_IDENTITY });
   });
 });

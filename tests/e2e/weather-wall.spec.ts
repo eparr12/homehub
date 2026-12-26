@@ -11,11 +11,12 @@ import {
   scanPage,
   uncoverCards,
 } from './page-checks.ts';
-import { answerWith, findTheme } from './themes.ts';
+import { answerWith, CHRISTMAS_EVE, findTheme } from './themes.ts';
 import {
   answerWeather,
   AT_THE_LONGEST_WEATHER,
   LONGEST_WEATHER,
+  SUNNY_WEEK,
 } from './weather.ts';
 
 // A card's border and its padding, which no text runs into. A number of its own
@@ -42,6 +43,12 @@ const LOW_WINDOW = { width: 1920, height: 1003 };
 const STATUS_LINE_PX = 48;
 // The wall's touch target (WEB-7).
 const WALL_TARGET_PX = 64;
+// The radar's map and its frames.
+const RADAR_PICTURES = 14;
+// Where the open card's padding begins, at the bottom of the wall's 1080 px,
+// and what a panel has between its own edge and its last row.
+const OPEN_CARD_END_PX = 1032;
+const PANEL_EDGE_PX = 9;
 
 // The card's time and moments are the device's own, so the wall is at home.
 test.use({ timezoneId: 'America/New_York' });
@@ -87,7 +94,7 @@ test("keeps the status line at the bottom of a window that's too low for the lon
   });
 });
 
-test('opens with a tap on two warnings, 24 hours, 7 days and how old they are, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
+test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and an hour of radar, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
   page,
 }) => {
   await openLongestCard(page);
@@ -97,10 +104,13 @@ test('opens with a tap on two warnings, 24 hours, 7 days and how old they are, e
   const warnings = dialog.getByRole('list', { name: 'Warnings' });
   const hours = dialog.getByRole('region', { name: 'Next 24 hours' });
   const week = dialog.getByRole('region', { name: 'Next 7 days' });
+  const age = dialog.getByText('Last updated 5:44 PM');
+  const radar = dialog.getByRole('region', { name: 'Radar' });
   await expect(warnings.getByRole('listitem')).toHaveCount(2);
   await expect(hours.getByRole('listitem')).toHaveCount(24);
   await expect(week.getByRole('listitem')).toHaveCount(7);
-  await expect(dialog.getByText('Last updated 5:44 PM')).toBeVisible();
+  await expect(age).toBeVisible();
+  await waitForPictures(radar);
   // The last hours have no picture, and the first day, a night, has no high.
   const temperatures = hours.locator('li > :nth-child(3)');
   const lows = week.locator('li > :last-child');
@@ -113,6 +123,10 @@ test('opens with a tap on two warnings, 24 hours, 7 days and how old they are, e
     card: await readSpill(dialog),
     hours: await findSpills(hours),
     week: await findSpills(week),
+    radar: await findSpills(radar),
+    // The days' rows need 3 px more than there are, and their panel's own
+    // padding takes those, not the card's, where nothing else would see them.
+    ends: [await readEnd(age), await readEnd(radar)],
     smallTargets: await findSmallTargets(
       { Close: dialog.getByRole('button') },
       WALL_TARGET_PX,
@@ -124,10 +138,63 @@ test('opens with a tap on two warnings, 24 hours, 7 days and how old they are, e
     card: 0,
     hours: [],
     week: [],
+    radar: [],
+    ends: [OPEN_CARD_END_PX, OPEN_CARD_END_PX],
     smallTargets: [],
     scan: CLEAN_SCAN,
   });
 });
+
+// Light and dark, because each has a map of its own. In a quiet week, because
+// long words or a warning would hide a panel that ends too soon, or rows that
+// stay at its top.
+for (const key of ['default', 'christmas']) {
+  test(`has the days and the radar end where the open card does, and the days fill their panel, in a quiet week in the ${key} theme, as its screenshot shows`, async ({
+    page,
+  }) => {
+    // The radar then stands still, at its newest frame.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await answerWeather(page, SUNNY_WEEK);
+    const themes = answerWith(findTheme(key));
+    await openWithAnswer(page, '/wall', themes, CHRISTMAS_EVE);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', key);
+
+    const dialog = await openCard(page, 'Weather');
+
+    const week = dialog.getByRole('region', { name: 'Next 7 days' });
+    const radar = dialog.getByRole('region', { name: 'Radar' });
+    await waitForPictures(radar);
+    expect({
+      week: await readEnd(week),
+      lastDay: await readEnd(week.getByRole('listitem').last()),
+      radar: await readEnd(radar),
+    }).toEqual({
+      week: OPEN_CARD_END_PX,
+      lastDay: OPEN_CARD_END_PX - PANEL_EDGE_PX,
+      radar: OPEN_CARD_END_PX,
+    });
+    await expect(page).toHaveScreenshot(['weather', `open-${key}.png`]);
+  });
+}
+
+/** Waits until the radar's map and every frame of its loop are loaded. */
+async function waitForPictures(radar: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      radar
+        .locator('img')
+        .evaluateAll(
+          (images: HTMLImageElement[]) =>
+            images.filter(({ naturalWidth }) => naturalWidth > 0).length,
+        ),
+    )
+    .toBe(RADAR_PICTURES);
+}
+
+/** How far down the page the box ends, in CSS pixels. */
+async function readEnd(box: Locator): Promise<number> {
+  return box.evaluate((element) => element.getBoundingClientRect().bottom);
+}
 
 /** How many places these parts have that edge at: 1 when they're all in line. */
 async function countLines(

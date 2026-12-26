@@ -3,13 +3,20 @@ import type { HomeLocation } from '../../config.ts';
 import { toWireInstant } from '../../wire-instant.ts';
 import type { Warning } from './forecast.ts';
 import type { Forecast, WeatherSource } from './nws.ts';
+import type { Radar, RadarList } from './radar.ts';
 import { sunTimes } from './sun.ts';
 
 /** How long the server rests between two refreshes. */
 export const REFRESH_INTERVAL_MS = 120_000;
 
+/** How long it rests between two of the radar, whose loop has a picture for each five minutes. */
+export const RADAR_INTERVAL_MS = 300_000;
+
 /** How old the forecast gets before a refresh asks for another. */
 export const FORECAST_MAX_AGE_MS = 1_800_000;
+
+/** Where app.ts mounts the radar's pictures. */
+export const WEATHER_PICTURES_PATH = '/media/weather';
 
 /** A day's light, with null for what the day is without. */
 export interface DayLight {
@@ -36,6 +43,13 @@ export interface CurrentWeather {
     readonly checkedAt: string;
     readonly active: readonly Warning[];
   } | null;
+  /** The last hour of radar, by the paths of its pictures, or null before the first. */
+  readonly radar: {
+    /** The map that the frames lie on. */
+    readonly mapPath: string;
+    /** The oldest first. */
+    readonly frames: readonly { readonly at: string; readonly path: string }[];
+  } | null;
   /** Today's and tomorrow's. */
   readonly sun: readonly DayLight[];
 }
@@ -44,7 +58,11 @@ export interface CurrentWeather {
 export interface WeatherServiceDependencies {
   /** Where home is and who knows its weather, or undefined for no weather. */
   readonly home:
-    | { readonly location: HomeLocation; readonly source: WeatherSource }
+    | {
+        readonly location: HomeLocation;
+        readonly source: WeatherSource;
+        readonly radar: Radar;
+      }
     | undefined;
   readonly clock: () => Temporal.Instant;
   /** The home's time zone, whose dates today and tomorrow are. */
@@ -52,18 +70,22 @@ export interface WeatherServiceDependencies {
   readonly log: Logger;
 }
 
-/** The weather at home, which a job keeps up to date (SRV-7). */
+/** The weather at home, which two jobs keep up to date (SRV-7). */
 export interface WeatherService {
   /**
    * Asks for the warnings, and for the forecast when the last has got old.
    * What fails is logged, and never rejects.
    */
   readonly refresh: (signal: AbortSignal) => Promise<void>;
-  /** The weather as the last refresh left it, and the light by the clock. */
+  /** Asks for the radar's new pictures. What fails is logged, and never rejects. */
+  readonly refreshRadar: (signal: AbortSignal) => Promise<void>;
+  /** The weather as the last refreshes left it, and the light by the clock. */
   readonly current: () => CurrentWeather;
+  /** A picture of the radar as WebP, or undefined when there's none of this name. */
+  readonly picture: Radar['picture'];
 }
 
-type Part = 'warnings' | 'forecast';
+type Part = 'warnings' | 'forecast' | 'radar';
 
 /**
  * Creates the weather service. It keeps the weather in memory alone, because a
@@ -126,12 +148,18 @@ export function createWeatherService({
       }
       await Promise.all(updates);
     },
+    refreshRadar: async (signal) => {
+      if (home === undefined) return;
+      await update('radar', signal, () => home.radar.refresh(signal));
+    },
     current: () => ({
       isSetUp: home !== undefined,
       forecast,
       warnings,
+      radar: givePaths(home?.radar.list() ?? null),
       sun: home === undefined ? [] : listLight(home.location),
     }),
+    picture: (name) => home?.radar.picture(name),
   };
 
   /** The light of today and tomorrow, by the home's date. */
@@ -148,6 +176,16 @@ export function createWeatherService({
       };
     });
   }
+}
+
+/** The radar as an answer has it, with each picture's path in its name's place. */
+function givePaths(list: RadarList | null): CurrentWeather['radar'] {
+  if (list === null) return null;
+  const pathOf = (name: string) => `${WEATHER_PICTURES_PATH}/${name}`;
+  return {
+    mapPath: pathOf(list.map),
+    frames: list.frames.map(({ at, name }) => ({ at, path: pathOf(name) })),
+  };
 }
 
 function isOld(updatedAt: string, now: Temporal.Instant): boolean {

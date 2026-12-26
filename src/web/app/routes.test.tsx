@@ -186,6 +186,7 @@ async function createAppWithWeather(): Promise<TestAppData> {
         periods: [],
       },
       warnings: null,
+      radar: null,
       sun: [],
     },
   });
