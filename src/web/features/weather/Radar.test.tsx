@@ -241,6 +241,22 @@ describe('Radar, when a new answer comes', () => {
     expect(seen).toEqual([NEWEST, newest, newest, SECOND]);
   });
 
+  it('keeps the element of each picture that was there, so that none loads again', () => {
+    const { rerender } = render(<Radar radar={RADAR} />);
+    const before = new Set(document.querySelectorAll('img'));
+
+    rerender(<Radar radar={radarOf('22:35:12', '22:39:27', '22:44:51')} />);
+
+    const kept = [...document.querySelectorAll('img')].filter((image) =>
+      before.has(image),
+    );
+    expect(kept.map((image) => image.getAttribute('src'))).toEqual([
+      MAP_PATH,
+      pathOf('22:35:12'),
+      pathOf('22:39:27'),
+    ]);
+  });
+
   it('starts again from the oldest when the picture that shows is gone', async () => {
     const { rerender } = render(<Radar radar={RADAR} />);
     await moveOn(800);

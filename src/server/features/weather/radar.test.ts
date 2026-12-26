@@ -97,9 +97,9 @@ function hang({ signal }: Request): Promise<Response> {
   });
 }
 
-/** What NOAA says of its radar, cut down to what's around the list. */
+/** What NOAA says of its radar, cut down to what's around the list, with a list of another kind before it. */
 function capabilities(list: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?><WMS_Capabilities version="1.3.0"><Capability><Layer queryable="1" opaque="0"><Name>conus_bref_qcd</Name><Dimension name="time" default="2026-12-24T18:09:00Z" units="ISO8601" nearestValue="1">${list}</Dimension></Layer></Capability></WMS_Capabilities>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><WMS_Capabilities version="1.3.0"><Capability><Layer queryable="1" opaque="0"><Name>conus_bref_qcd</Name><Dimension name="elevation" units="m">0,500</Dimension><Dimension name="time" default="2026-12-24T18:09:00Z" units="ISO8601" nearestValue="1">${list}</Dimension></Layer></Capability></WMS_Capabilities>`;
 }
 
 /** The color of a time's picture, which no other time of the lists has. */
@@ -498,6 +498,16 @@ describe('the radar, when a request fails', () => {
         new Response(
           '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
         ),
+      says: "can't be read",
+      cause: "It isn't a PNG",
+    },
+    {
+      given: "a file that has a PNG's first seven bytes",
+      answer: async () => {
+        const almost = await makePng({ color: MAP_COLOR });
+        almost[7] = 0;
+        return new Response(almost);
+      },
       says: "can't be read",
       cause: "It isn't a PNG",
     },
