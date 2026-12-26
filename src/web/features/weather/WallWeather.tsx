@@ -38,7 +38,7 @@ export function WallWeatherTile() {
   const nowMs = useClockStep(STEP_MS);
   const forecast = answer ? readFreshForecast(answer, nowMs) : null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col justify-between">
+    <div className="flex flex-1 flex-col justify-between">
       <div className="flex justify-between">
         <div>
           <p className="text-6xl font-semibold text-accent">

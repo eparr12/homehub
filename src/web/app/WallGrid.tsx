@@ -147,10 +147,7 @@ export function WallGrid({ cards, status }: WallGridProps) {
 /** The line along the bottom, in place of the page's padding there. The cards stay up when it throws. */
 function BottomLine({ status }: Pick<WallGridProps, 'status'>) {
   return (
-    <section
-      aria-label="Status"
-      className="flex h-12 shrink-0 items-center px-6"
-    >
+    <section aria-label="Status" className="flex h-12 items-center px-6">
       <ErrorBoundary
         fallback={
           <p className="text-xl text-text-muted">
