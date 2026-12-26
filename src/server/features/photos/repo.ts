@@ -8,7 +8,7 @@ export interface Photo extends PhotoMetadata {
   readonly id: string;
   /** Its original file's, in lowercase hex. */
   readonly sha256: string;
-  /** The name that its file had in the inbox. */
+  /** The name that its file had in the inbox, or on the device that sent it. */
   readonly fileName: string;
   /** Its size as it's seen, upright. */
   readonly width: number;

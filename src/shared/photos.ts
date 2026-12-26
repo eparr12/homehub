@@ -14,6 +14,24 @@ export function photoImagePath(id: string, version: PhotoVersion): string {
 }
 
 /**
+ * The largest photo that the server takes, which is several times what our
+ * camera writes (SEC-5).
+ */
+export const MAX_PHOTO_FILE_MB = 50;
+
+/** MAX_PHOTO_FILE_MB in bytes. */
+export const MAX_PHOTO_FILE_BYTES = MAX_PHOTO_FILE_MB * 1024 * 1024;
+
+// How every JPEG starts. sharp would read a PNG or an SVG under any name, and
+// an SVG can name other files, so nothing else gets that far (SEC-5).
+const JPEG_START = [0xff, 0xd8, 0xff];
+
+/** Whether a file is a JPEG, by its first bytes and never by its name. */
+export function isJpeg(bytes: Uint8Array): boolean {
+  return JPEG_START.every((byte, index) => bytes[index] === byte);
+}
+
+/**
  * How a photo stands: the answer of PATCH /api/photos/:id. A field that it
  * doesn't know is dropped, because a phone meets a newer server's answers until
  * Reload is tapped.

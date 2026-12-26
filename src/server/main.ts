@@ -29,6 +29,11 @@ import { SHELL_FILE } from './middleware/web-files.ts';
 
 // Docker sends SIGKILL 10 s after SIGTERM, so shutdown has to finish first (SRV-8).
 const SHUTDOWN_TIMEOUT_MS = 8_000;
+// How long shutdown lets the requests under way finish before it closes their
+// connections. That's longer than a push waits for a busy database (DATA-5),
+// and leaves time to close the database when one of them never finishes, such
+// as a photo that a device sends over a slow line.
+const REQUESTS_TIMEOUT_MS = 6_000;
 // How often shutdown closes the connections that have gone idle since it
 // began: often enough that a device's next request never finds one open.
 const IDLE_SWEEP_MS = 100;
@@ -146,6 +151,7 @@ const server = serve(
       webDir,
       version,
       photoScan: inbox.lastScan,
+      photosInboxDir: folders.inbox,
       photosWebDir: folders.web,
       weather,
       notifier,
@@ -193,14 +199,18 @@ function stopServer(): Promise<void> {
   // close() closes only the connections that are idle as it's called, and
   // only then. Tailscale Serve keeps its connections and sends the devices'
   // requests down them, so a connection whose stream has just ended would go
-  // on answering until the timeout. closeAllConnections() would also cut a
-  // push whose answer is on its way out.
+  // on answering until the timeout.
   const sweep = setInterval(closeIdleConnections, IDLE_SWEEP_MS);
+  // Not at once, because that would also cut a push whose answer is on its way
+  // out.
+  const cutOff = setTimeout(closeAllConnections, REQUESTS_TIMEOUT_MS);
   return new Promise((resolve) => {
     server.close((error) => {
       clearInterval(sweep);
-      // close() fails only when the server wasn't running, so either way no
-      // request can still be using the database.
+      clearTimeout(cutOff);
+      // close() fails only when the server wasn't running, and a request that
+      // was cut before its body was whole never gets to the database. So either
+      // way no request can still be using it.
       if (error) {
         log.error({ err: error }, 'server stop failed');
         process.exitCode = 1;
@@ -212,10 +222,14 @@ function stopServer(): Promise<void> {
   });
 }
 
-// serve() is typed to return an HTTP/2 server too, which has no such method;
+// serve() is typed to return an HTTP/2 server too, which has neither method;
 // with no server options, it's always node:http's.
 function closeIdleConnections(): void {
   if (server instanceof Server) server.closeIdleConnections();
+}
+
+function closeAllConnections(): void {
+  if (server instanceof Server) server.closeAllConnections();
 }
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

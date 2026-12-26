@@ -2,18 +2,15 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
+import {
+  isJpeg,
+  MAX_PHOTO_FILE_BYTES,
+  MAX_PHOTO_FILE_MB,
+} from '../../../shared/photos.ts';
 import type { PhotoFolders } from './folders.ts';
 import type { PhotoMetadata } from './metadata.ts';
 import type { Photo, PhotosRepo, SavedPhoto, ShownPhoto } from './repo.ts';
 import { makeWebVersions, type WebVersions } from './web-versions.ts';
-
-// Several times what our camera writes (SEC-5).
-const MAX_FILE_MB = 50;
-const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
-
-// How every JPEG starts. sharp would read a PNG or an SVG under any name, and
-// an SVG can name other files, so nothing else gets that far (SEC-5).
-const JPEG_START = Buffer.from([0xff, 0xd8, 0xff]);
 
 /** Why a file that's no JPEG is refused. */
 export const NOT_A_JPG_REASON =
@@ -41,7 +38,10 @@ export interface AddPhotoDependencies {
 export interface NewFile {
   /** Where the file is now. */
   readonly path: string;
-  /** The name it had in the inbox: text for a person, never a path (SEC-5). */
+  /**
+   * The photo's own name, which it had in the inbox or, as an upload, on the
+   * device that sent it: text for a person, never a path (SEC-5).
+   */
   readonly name: string;
 }
 
@@ -99,13 +99,11 @@ export function createAddPhoto(dependencies: AddPhotoDependencies): AddPhoto {
   return async ({ path, name }) => {
     // Before it's read, so that a huge file never fills the memory (SEC-5).
     const { size } = await stat(path);
-    if (size > MAX_FILE_BYTES) {
-      return refuse(`It's larger than ${String(MAX_FILE_MB)} MB.`);
+    if (size > MAX_PHOTO_FILE_BYTES) {
+      return refuse(`It's larger than ${String(MAX_PHOTO_FILE_MB)} MB.`);
     }
     const bytes = await readFile(path);
-    if (!bytes.subarray(0, JPEG_START.length).equals(JPEG_START)) {
-      return refuse(NOT_A_JPG_REASON);
-    }
+    if (!isJpeg(bytes)) return refuse(NOT_A_JPG_REASON);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const saved = repo.findBySha256(sha256);
     if (saved?.isRemoved === true) {

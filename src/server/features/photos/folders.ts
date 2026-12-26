@@ -34,3 +34,8 @@ export async function makeFolders({
     await mkdir(folder, { recursive: true });
   }
 }
+
+/** Whether a call on a file failed because the file isn't there. */
+export function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}

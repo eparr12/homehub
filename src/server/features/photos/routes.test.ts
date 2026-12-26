@@ -1,5 +1,13 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AppType } from '../../app.ts';
@@ -7,15 +15,31 @@ import {
   ALEX_HEADERS,
   ANY_NUMBER,
   captureLogs,
+  countIds,
   createTestApp,
   makeTempDir,
   openMigratedDatabase,
   readProblem,
+  TEST_INSTANT,
+  testId,
 } from '../../test-support.ts';
 import { createChangeNotifier } from '../events/notifier.ts';
+import { createAddPhoto } from './add-photo.ts';
+import { photoFolders } from './folders.ts';
+import { createPhotoInbox } from './inbox.ts';
+import { readPhotoMetadata } from './metadata.ts';
 import { createPhotosRepo, type Photo, type PhotosRepo } from './repo.ts';
+import {
+  EXIFTOOL_TIMEOUT_MS,
+  makeJpeg,
+  makePhotoFile,
+  shareExifTool,
+} from './test-support.ts';
+
+const exiftool = shareExifTool();
 
 const LIST_PATH = '/api/photos';
+const UPLOAD_PATH = '/api/photos/upload';
 const IMAGES_PATH = '/media/photos';
 const EVENTS_PATH = '/api/events';
 
@@ -24,6 +48,14 @@ const NOT_AN_ID =
   "The request's query gives an after that isn't one photo's ID.";
 const NOT_A_CHANGE =
   "The request's body isn't JSON with isFavorite, isRemoved or both, each true or false.";
+const NOT_A_PHOTO_FORM =
+  "The request's body isn't a form with one photo, a file of at most 50 MB with a name.";
+const NOT_A_JPG =
+  "It isn't a JPG. In Lightroom, pick JPG (Full Size) under Download.";
+
+const FIFTY_MB = 52_428_800;
+// That and 10 KiB for the form around the photo.
+const LARGEST_BODY = 52_439_040;
 
 const FULL_ID = photoId(1);
 const BARE_ID = photoId(2);
@@ -203,6 +235,69 @@ function makePhotosWebDir(): string {
   writeFileIn(join(webDir, FULL_ID), 'other.webp', NEVER_SERVED);
   writeFileIn(join(photosDir, 'outside'), 'wall.webp', NEVER_SERVED);
   return webDir;
+}
+
+/** Bytes that start as a JPEG does and go on with zeros. */
+function jpegOf(size: number): Buffer<ArrayBuffer> {
+  const bytes = Buffer.alloc(size);
+  bytes.set([0xff, 0xd8, 0xff]);
+  return bytes;
+}
+
+/** A form's part named photo: a small file, unless the test says what's in it. */
+function photoPart(
+  name = 'IMG_0042.JPG',
+  bytes = jpegOf(1000),
+): readonly [string, File] {
+  return ['photo', new File([bytes], name)];
+}
+
+/** A form with these parts, in order, each a name with a file or text. */
+function formOf(...parts: (readonly [string, File | string])[]): FormData {
+  const form = new FormData();
+  for (const [name, value] of parts) form.append(name, value);
+  return form;
+}
+
+/**
+ * Sends a body to the upload's path as Alex, marked same-origin as our own
+ * page's requests are, because csrf checks a form (SEC-4).
+ */
+async function upload(
+  app: AppType,
+  body: FormData | Buffer<ArrayBuffer> | string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  return app.request(UPLOAD_PATH, {
+    method: 'POST',
+    body,
+    headers: {
+      ...ALEX_HEADERS,
+      'Sec-Fetch-Site': 'same-origin',
+      ...headers,
+    },
+  });
+}
+
+/**
+ * An app with a photo inbox that isn't there yet, the lines that it logs, and
+ * a look into that inbox: each file by its name, and none while no inbox is
+ * there.
+ */
+async function openUploads() {
+  const photosInboxDir = join(makeTempDir(), 'photos', 'inbox');
+  const { log, lines } = captureLogs('debug');
+  const { app } = await openApp({ photosInboxDir, log });
+  const readInbox = (): Record<string, Buffer> => {
+    if (!existsSync(photosInboxDir)) return {};
+    return Object.fromEntries(
+      readdirSync(photosInboxDir).map((name) => [
+        name,
+        readFileSync(join(photosInboxDir, name)),
+      ]),
+    );
+  };
+  return { app, lines, readInbox };
 }
 
 /** What a response says of the image it carries and how long to keep it. */
@@ -535,6 +630,278 @@ describe('PATCH /api/photos/:id', () => {
       },
     ]);
   });
+});
+
+describe('POST /api/photos/upload', () => {
+  it.each([
+    { what: 'a small photo', name: 'IMG_0042.JPG', size: 1000 },
+    { what: 'one of exactly 50 MB', name: 'IMG_0042.JPG', size: FIFTY_MB },
+    {
+      what: 'one with a name of 255 letters outside ASCII',
+      name: 'é'.repeat(255),
+      size: 1000,
+    },
+  ])(
+    'answers that it has received $what, which is then in the inbox with its own name beside it',
+    async ({ name, size }) => {
+      const { app, readInbox } = await openUploads();
+      const bytes = jpegOf(size);
+
+      const response = await upload(app, formOf(photoPart(name, bytes)));
+
+      expect({
+        status: response.status,
+        body: await response.json(),
+      }).toEqual({ status: 200, body: { status: 'received' } });
+      const { [`upload-${testId(1)}.jpg`]: photo, ...others } = readInbox();
+      // Not with toEqual, which compares 50 MB one byte at a time.
+      expect(photo?.equals(bytes)).toBe(true);
+      expect(others).toEqual({
+        [`.upload-${testId(1)}.jpg.txt`]: Buffer.from(name),
+      });
+    },
+  );
+
+  it.each([
+    { what: 'with nothing in it', makeForm: () => formOf() },
+    {
+      what: 'with text in place of the photo',
+      makeForm: () => formOf(['photo', 'IMG_0042.JPG']),
+    },
+    {
+      what: 'with two photos',
+      makeForm: () => formOf(photoPart(), photoPart('IMG_0043.JPG')),
+    },
+    {
+      what: 'with a second file under another name',
+      makeForm: () => formOf(photoPart(), ['other', photoPart()[1]]),
+    },
+    {
+      what: 'with a photo of a byte more than 50 MB',
+      makeForm: () => formOf(photoPart('IMG_0042.JPG', jpegOf(FIFTY_MB + 1))),
+    },
+    {
+      what: 'with a photo whose name has 256 characters',
+      makeForm: () => formOf(photoPart('a'.repeat(256))),
+    },
+    {
+      what: 'with a photo whose name is empty',
+      makeForm: () => formOf(photoPart('')),
+    },
+  ])(
+    'answers a form $what with the 400 problem, and stores nothing',
+    async ({ makeForm }) => {
+      const { app, readInbox } = await openUploads();
+
+      const response = await upload(app, makeForm());
+
+      expect(await readRefusal(response)).toEqual(
+        refusal(response, 400, 'Bad Request', NOT_A_PHOTO_FORM),
+      );
+      expect(readInbox()).toEqual({});
+    },
+  );
+
+  it.each([
+    {
+      what: "a photo that isn't in a form",
+      type: 'image/jpeg',
+      body: jpegOf(1000),
+    },
+    {
+      what: 'JSON',
+      type: 'application/json',
+      body: '{"photo":"IMG_0042.JPG"}',
+    },
+  ])(
+    'answers $what with the 400 problem, and stores nothing',
+    async ({ type, body }) => {
+      const { app, readInbox } = await openUploads();
+
+      const response = await upload(app, body, { 'Content-Type': type });
+
+      expect(await readRefusal(response)).toEqual(
+        refusal(response, 400, 'Bad Request', NOT_A_PHOTO_FORM),
+      );
+      expect(readInbox()).toEqual({});
+    },
+  );
+
+  // Zeros, which are no form. Hono's validator refuses them before ours can say
+  // why, as it does JSON that doesn't parse, and the limit comes before either.
+  it.each([
+    { size: LARGEST_BODY, status: 400, title: 'Bad Request' },
+    { size: LARGEST_BODY + 1, status: 413, title: 'Payload Too Large' },
+  ])(
+    "answers a body of $size bytes that can't be read as a form with a $status problem, and stores nothing",
+    async ({ size, status, title }) => {
+      const { app, readInbox } = await openUploads();
+
+      const response = await upload(app, Buffer.alloc(size), {
+        'Content-Type': 'multipart/form-data; boundary=x',
+      });
+
+      expect(await readRefusal(response)).toEqual(
+        refusal(response, status, title),
+      );
+      expect(readInbox()).toEqual({});
+    },
+  );
+
+  it("answers a PNG that's called a JPG with the 415 problem, and stores nothing", async () => {
+    const { app, readInbox } = await openUploads();
+    const png = await sharp(await makeJpeg())
+      .png()
+      .toBuffer();
+
+    const response = await upload(
+      app,
+      formOf(photoPart('IMG_0042.JPG', Buffer.from(png))),
+    );
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 415, 'Unsupported Media Type', NOT_A_JPG),
+    );
+    expect(readInbox()).toEqual({});
+  });
+
+  // Tailscale Serve hands a request on as http, so a page's https origin never
+  // matches the server's own, and Sec-Fetch-Site alone lets an upload through.
+  it.each([
+    { what: 'that says nothing of where it comes from', headers: {} },
+    {
+      what: "from another site's page",
+      headers: {
+        Origin: 'https://attacker.example',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    },
+    {
+      what: 'with the https origin of our own page and no more',
+      headers: { Origin: 'https://homehub.example.ts.net' },
+    },
+  ])(
+    'answers an upload $what with the 403 problem, and stores nothing',
+    async ({ headers }) => {
+      const { app, readInbox } = await openUploads();
+
+      const response = await app.request(
+        `http://homehub.example.ts.net${UPLOAD_PATH}`,
+        {
+          method: 'POST',
+          body: formOf(photoPart()),
+          headers: { ...ALEX_HEADERS, ...headers },
+        },
+      );
+
+      expect(await readRefusal(response)).toEqual(
+        refusal(response, 403, 'Forbidden'),
+      );
+      expect(readInbox()).toEqual({});
+    },
+  );
+
+  it("answers with the 500 problem, and logs why once, when the photo can't be stored", async () => {
+    const photosDir = join(makeTempDir(), 'photos');
+    writeFileSync(photosDir, "a file in the photos folder's place");
+    const { log, lines } = captureLogs();
+    const { app } = await openApp({
+      photosInboxDir: join(photosDir, 'inbox'),
+      log,
+    });
+
+    const response = await upload(app, formOf(photoPart()));
+
+    expect(await readRefusal(response)).toEqual(
+      refusal(response, 500, 'Internal Server Error'),
+    );
+    expect(lines).toMatchObject([
+      { level: 'error', msg: 'request failed', bytes: 1000 },
+      { msg: 'request completed', status: 500, bytes: 1000 },
+    ]);
+  });
+
+  // Compared raw, so that the photo's own name would fail (SEC-7).
+  it("puts the photo's size on the request line, and logs nothing else", async () => {
+    const { app, lines } = await openUploads();
+
+    const response = await upload(app, formOf(photoPart()));
+
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        bytes: 1000,
+        method: 'POST',
+        path: UPLOAD_PATH,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+
+  it(
+    'has a photo in the list one scan after its upload, and another edit of it in its place one scan after that, with an event for each',
+    { timeout: EXIFTOOL_TIMEOUT_MS },
+    async () => {
+      const db = await openMigratedDatabase();
+      const folders = photoFolders(join(makeTempDir(), 'photos'));
+      const notifier = createChangeNotifier();
+      const { log, lines } = captureLogs();
+      const app = await createTestApp({
+        db,
+        photosInboxDir: folders.inbox,
+        notifier,
+        log,
+      });
+      const inbox = createPhotoInbox({
+        folders,
+        addPhoto: createAddPhoto({
+          db,
+          repo: createPhotosRepo(db),
+          folders,
+          readMetadata: (path) => readPhotoMetadata(exiftool, path),
+          clock: () => TEST_INSTANT,
+          newId: countIds(),
+        }),
+        onChanged: notifier.notifyPhotosChanged,
+        clock: () => TEST_INSTANT,
+        log,
+      });
+      const sendAndScan = async (name: string, width: number) => {
+        const path = await makePhotoFile(
+          exiftool,
+          { 'EXIF:DateTimeOriginal': '2026:11:22 16:17:14' },
+          await makeJpeg({ width }),
+        );
+        await upload(app, formOf(photoPart(name, await readFile(path))));
+        await inbox.scan(new AbortController().signal);
+        const list = await (await get(app, LIST_PATH)).json();
+        return pageSchema.parse(list).photos;
+      };
+      const stream = await get(app, EVENTS_PATH);
+
+      const first = await sendAndScan('IMG_0042.JPG', 31);
+      const second = await sendAndScan('IMG_0042 (1).jpg', 32);
+      notifier.close();
+
+      expect([first, second]).toEqual([
+        [{ id: testId(1) }],
+        [{ id: testId(2) }],
+      ]);
+      expect(await stream.text()).toBe(
+        ': open\n\nevent: photos-changed\ndata:\n\nevent: photos-changed\ndata:\n\n',
+      );
+      expect(
+        lines.filter((line) => JSON.stringify(line).includes('photo added')),
+      ).toMatchObject([
+        { file: 'IMG_0042.JPG', photoId: testId(1), replaced: [] },
+        { file: 'IMG_0042 (1).jpg', photoId: testId(2), replaced: [testId(1)] },
+      ]);
+    },
+  );
 });
 
 describe('GET /media/photos/:id/:file', () => {

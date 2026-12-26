@@ -9,7 +9,8 @@ import {
   type NewFile,
   NOT_A_JPG_REASON,
 } from './add-photo.ts';
-import { makeFolders, type PhotoFolders } from './folders.ts';
+import { isMissing, makeFolders, type PhotoFolders } from './folders.ts';
+import { forgetOwnName, isUpload, readOwnName } from './uploads.ts';
 
 /** How long the server rests between two scans of the inbox. */
 export const SCAN_INTERVAL_MS = 60_000;
@@ -67,6 +68,12 @@ interface SeenFile {
   readonly mtimeMs: number;
   /** How many scans in a row, up to this one, found it as the one before did. */
   readonly unchangedScans: number;
+}
+
+// A file that a scan has taken out of the inbox. Its name is its photo's own,
+// which for an upload isn't the one that it had there.
+interface TakenFile extends NewFile {
+  readonly inboxName: string;
 }
 
 /**
@@ -156,9 +163,11 @@ function listReady(files: ReadonlyMap<string, SeenFile>): readonly SeenFile[] {
  * Whether a file has stayed as it is for long enough. One that isn't a JPG
  * with something in it may still become one: a browser keeps an unfinished
  * download under another name, such as .crdownload or .part, and Firefox holds
- * the final name with an empty file meanwhile.
+ * the final name with an empty file meanwhile. An upload never has to wait,
+ * because it gets its name only once it's whole.
  */
 function isReady({ name, size, unchangedScans }: SeenFile): boolean {
+  if (isUpload(name)) return true;
   const isFinished = JPG_NAME.test(name) && size > 0;
   return unchangedScans >= (isFinished ? FINISHED_SCANS : UNFINISHED_SCANS);
 }
@@ -170,20 +179,49 @@ function isReady({ name, size, unchangedScans }: SeenFile): boolean {
  * because it would still be in the inbox.
  */
 async function takeFile(
-  name: string,
+  inboxName: string,
   dependencies: PhotoInboxDependencies,
 ): Promise<void> {
-  const { folders, log } = dependencies;
-  const path = join(folders.failed, await findFreeName(name, folders.failed));
+  const file = await moveToFailed(inboxName, dependencies);
+  if (file === undefined) return;
+  const reason = await makePhoto(file, dependencies);
+  if (reason === undefined) {
+    await rm(file.path);
+    await forgetOwnName(dependencies.folders.inbox, inboxName);
+  } else {
+    // An upload's own name stays in the inbox, for whoever moves the file back.
+    await writeFile(`${file.path}${REASON_SUFFIX}`, explain(file, reason));
+  }
+}
+
+/**
+ * Moves a file from the inbox into the failed folder. One that can't be moved
+ * stays for the next scan, with a line in the log, and is undefined here.
+ */
+async function moveToFailed(
+  inboxName: string,
+  { folders, log }: PhotoInboxDependencies,
+): Promise<TakenFile | undefined> {
+  const freeName = await findFreeName(inboxName, folders.failed);
+  const path = join(folders.failed, freeName);
+  let name = inboxName;
   try {
-    await rename(join(folders.inbox, name), path);
+    // Before the move, so that an upload whose own name can't be read stays too.
+    name = (await readOwnName(folders.inbox, inboxName)) ?? inboxName;
+    await rename(join(folders.inbox, inboxName), path);
   } catch (error) {
     logLeftBehind(name, error, log);
-    return;
+    return undefined;
   }
-  const reason = await makePhoto({ path, name }, dependencies);
-  if (reason === undefined) await rm(path);
-  else await writeFile(`${path}${REASON_SUFFIX}`, reason);
+  return { path, name, inboxName };
+}
+
+/**
+ * The text of a reason's file, which begins with an upload's own name, because
+ * its name in the folder says nothing to a person.
+ */
+function explain({ name, inboxName }: TakenFile, reason: string): string {
+  return name === inboxName ? reason : `It was uploaded as ${name}. ${reason}`;
 }
 
 /**
@@ -208,14 +246,17 @@ async function findFreeName(name: string, folder: string): Promise<string> {
  * can't be used, or undefined when nobody needs it any more.
  */
 async function makePhoto(
-  file: NewFile,
+  { path, name, inboxName }: TakenFile,
   { addPhoto, log }: PhotoInboxDependencies,
 ): Promise<string | undefined> {
-  const { name } = file;
   // A duration needs a monotonic timer, and TS-8 is about the wall clock.
   const start = performance.now();
   try {
-    const result = JPG_NAME.test(name) ? await addPhoto(file) : NOT_A_JPG;
+    // By the name in the inbox, because the own name of an upload's photo can
+    // be anything, such as image or IMG_0042.jfif.
+    const result = JPG_NAME.test(inboxName)
+      ? await addPhoto({ path, name })
+      : NOT_A_JPG;
     logResult(name, result, performance.now() - start, log);
     return result.status === 'refused' ? result.reason : undefined;
   } catch (error) {
@@ -225,7 +266,7 @@ async function makePhoto(
   }
 }
 
-/** Logs a file's end by its name in the inbox, which is how a person knows it. */
+/** Logs a file's end by its photo's own name, which is how a person knows it. */
 function logResult(
   file: string,
   result: AddPhotoResult,
@@ -265,9 +306,8 @@ function logResult(
  * again. One that's gone isn't: whoever saved it may delete it at any time.
  */
 function logLeftBehind(file: string, error: unknown, log: Logger): void {
-  const isGone =
-    error instanceof Error && 'code' in error && error.code === 'ENOENT';
-  if (!isGone) log.error({ err: error, file }, 'photo left in the inbox');
+  if (isMissing(error)) return;
+  log.error({ err: error, file }, 'photo left in the inbox');
 }
 
 /** How many files in the failed folder need a look: all but the reasons. */
