@@ -98,7 +98,7 @@ async function openWall(
   if (themesAreReadAfter) holdThemeAnswer(app.db, themesAreReadAfter);
   renderInApp(
     <PhotoRotationProvider>
-      <WallGrid cards={PHOTOS_CARD} />
+      <WallGrid cards={PHOTOS_CARD} status={null} />
     </PhotoRotationProvider>,
     app,
   );

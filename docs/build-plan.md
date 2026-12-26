@@ -1210,6 +1210,8 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 
 **Why:** the weather matters each time you go out, and the server's status only when something is wrong.
 
+**Built:** in one pull request (#85). The card shows the time and the day, this hour's picture and temperature, the next high and low, the most serious warning, what falls in the next twelve hours, and the next golden light. From an hour on it says how old the weather is, and a forecast that is six hours old isn't shown any more. The wall asks for the weather every minute and keeps the last answer in its database, so the card goes on while the server can't be reached. Without HOME_LOCATION it asks for the setting. The server's status is a line 48 px high along the bottom, with every text that the Status card had, and what's wrong stands out. The grid's three columns changed with the height that the line takes, so a landscape still fills the Photos card. The card doesn't open yet, and no phone shows the weather, because each has a weather app of its own.
+
 **Check:** the card goes by the wall's own clock, because the server's answer can hold hours that are gone and a warning that has ended since (docs/project-overview.md, Weather). The thin line still says what OBS-6 asks for.
 
 **Done when:** the wall shows the weather now and tonight and any warning in force, and while the server can't be reached it keeps the last forecast and says how old it is.

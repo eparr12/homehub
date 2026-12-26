@@ -1,4 +1,6 @@
 import type { PhotoScan } from '../../../shared/health.ts';
+import { BADGE } from '../../components/badge.ts';
+import { OfflineBadge } from '../../components/OfflineBadge.tsx';
 import {
   type ServerHealth,
   useServerHealth,
@@ -8,28 +10,30 @@ import {
 const SHORT_VERSION_LENGTH = 7;
 
 /**
- * The wall's status tile: whether the server and its database answer and, once
- * the server has answered, its version and how its photos stand (OBS-6).
+ * The wall's status line: whether the server and its database answer and, once
+ * the server has answered, its version and how its photos stand (OBS-6), then
+ * the offline badge. Whatever is wrong has the badge's look.
  */
-export function StatusTile() {
+export function StatusLine() {
   const health = useServerHealth();
   return (
-    <div>
-      <p role="status" className="text-2xl">
+    <div className="flex items-center gap-6 text-xl text-text-muted">
+      <p role="status" className={hasFailed(health) ? BADGE : ''}>
         {describeHealth(health)}
       </p>
       {health.state === 'answered' && (
-        <div className="text-2xl text-text-muted">
+        <>
           <p>Version {health.report.version.slice(0, SHORT_VERSION_LENGTH)}</p>
-          <PhotoLines photoScan={health.report.photoScan} />
-        </div>
+          <PhotoTexts photoScan={health.report.photoScan} />
+        </>
       )}
+      <OfflineBadge />
     </div>
   );
 }
 
 /** When the server last looked for photos, and how many it couldn't use. */
-function PhotoLines({
+function PhotoTexts({
   photoScan,
 }: {
   readonly photoScan: PhotoScan | undefined;
@@ -39,9 +43,23 @@ function PhotoLines({
   return (
     <>
       <p>Photos checked {describeTime(finishedAt)}</p>
-      {failedFiles > 0 && <p>{describeFailedFiles(failedFiles)}</p>}
+      {failedFiles > 0 && (
+        <p className={BADGE}>{describeFailedFiles(failedFiles)}</p>
+      )}
     </>
   );
+}
+
+/** Whether the server can't be reached, or its database check failed. */
+function hasFailed(health: ServerHealth): boolean {
+  switch (health.state) {
+    case 'checking':
+      return false;
+    case 'answered':
+      return health.report.database !== 'ok';
+    case 'unreachable':
+      return true;
+  }
 }
 
 function describeHealth(health: ServerHealth): string {

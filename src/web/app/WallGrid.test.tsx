@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import {
   afterAll,
   afterEach,
@@ -19,6 +20,7 @@ const TRANSITION_DONE_MS = 1_000;
 const FALLBACK_TEXT = 'This card stopped working.';
 const FULL_SCREEN_FALLBACK_TEXT =
   'This view stopped working. Close it and try again.';
+const LINE_FALLBACK_TEXT = 'The status line stopped working.';
 
 function testCard(title: string, isExpandable = true): WallCardSpec {
   return {
@@ -38,6 +40,7 @@ const CARDS = [
 ] as const;
 
 const FULL_BLEED: WallCardSpec = { ...CARDS[0], isFullBleed: true };
+const TITLE_HIDDEN: WallCardSpec = { ...CARDS[0], isTitleHidden: true };
 
 function Broken(): never {
   throw new Error('broken card');
@@ -45,15 +48,20 @@ function Broken(): never {
 
 function renderGrid({
   cards = CARDS,
+  status = <p>All is well</p>,
   isOnline = true,
-}: { cards?: readonly WallCardSpec[]; isOnline?: boolean } = {}): void {
+}: {
+  cards?: readonly WallCardSpec[];
+  status?: ReactNode;
+  isOnline?: boolean;
+} = {}): void {
   const connectivity = createConnectivity({
     navigator: { onLine: isOnline },
     addEventListener: () => undefined,
   });
   render(
     <ConnectivityContext value={connectivity}>
-      <WallGrid cards={cards} />
+      <WallGrid cards={cards} status={status} />
     </ConnectivityContext>,
   );
 }
@@ -257,5 +265,63 @@ describe('a full-bleed card', () => {
       onTheScreen: ['One'],
       forScreenReaders: [],
     });
+  });
+});
+
+describe('a card whose title the grid hides', () => {
+  it('has its title for screen readers alone on the grid, and shows it full screen', () => {
+    renderGrid({ cards: [TITLE_HIDDEN, CARDS[1]] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    expect({
+      grid: readTitles(screen.getByRole('main')),
+      fullScreen: readTitles(screen.getByRole('dialog', { name: 'One' })),
+    }).toEqual({
+      grid: { onTheScreen: ['Two'], forScreenReaders: ['One'] },
+      fullScreen: { onTheScreen: ['One'], forScreenReaders: [] },
+    });
+  });
+
+  it('shows its title once it has stopped working', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    renderGrid({ cards: [{ ...TITLE_HIDDEN, Content: Broken }] });
+
+    expect(readTitles(screen.getByRole('main'))).toEqual({
+      onTheScreen: ['One'],
+      forScreenReaders: [],
+    });
+  });
+});
+
+describe('the status line', () => {
+  const readLine = () =>
+    screen.getByRole('region', { name: 'Status' }).textContent;
+
+  it('has what it is given, in a region named Status', () => {
+    renderGrid({ status: <p>Server and database OK</p> });
+
+    expect(readLine()).toBe('Server and database OK');
+  });
+
+  it('is as inert as the grid while a card is open', () => {
+    renderGrid();
+    const line = screen.getByRole('region', { name: 'Status' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    expect(line.closest('[inert]')).not.toBeNull();
+  });
+
+  it('says so when it stops working, and leaves every card up', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    renderGrid({ status: <Broken /> });
+
+    expect({
+      line: readLine(),
+      cards: screen.getAllByText(/^Content of/).length,
+    }).toEqual({ line: LINE_FALLBACK_TEXT, cards: CARDS.length });
   });
 });

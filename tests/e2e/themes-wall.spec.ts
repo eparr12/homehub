@@ -12,9 +12,10 @@ import {
   type Theme,
   THEMES,
 } from './themes.ts';
+import { answerWeather, SNOW_ON_CHRISTMAS_EVE } from './weather.ts';
 
 // A made-up commit, and a photo check a minute before CHRISTMAS_EVE, so that the
-// Status card says the same whatever is tested, and nothing on it follows the
+// status line says the same whatever is tested, and nothing on it follows the
 // server's clock.
 const HEALTHY: HealthResponse = {
   status: 'ok',
@@ -22,10 +23,14 @@ const HEALTHY: HealthResponse = {
   version: '0123456789abcdef0123456789abcdef01234567',
   photoScan: { finishedAt: '2026-12-24T16:59:00.000Z', failedFiles: 0 },
 };
-// The Photos card's title isn't among them: only a screen reader finds it.
-const SHOWN_TITLES = ['Countdown', 'Groceries', 'Status'];
-// Status has no button over it, so axe reads it as it is.
-const COVERED_TITLES = ['Countdown', 'Groceries'];
+// What the clock and the weather have on the Weather card, each on a line of its
+// own.
+const TIME = '12:00 PM';
+const LIGHT = 'Golden hour 4 PM · sunset 4:45 PM';
+// The titles that the wall shows. Each card's button lies over its title.
+const SHOWN_TITLES = ['Countdown', 'Groceries'];
+// Only a screen reader finds these.
+const UNSEEN_TITLES = /^(Photos|Weather)$/;
 const STOPPED = 'This card stopped working.';
 
 // The days count from the device's own date, so the wall is at home.
@@ -41,13 +46,14 @@ for (const theme of THEMES) {
       'color',
       theme.accent,
     );
+    await expect(card(page, 'Weather')).toContainText(LIGHT);
     await expect(page).toHaveScreenshot(['themes', `${theme.key}.png`]);
     await uncoverCards(page);
     expect(await scanPage(page)).toEqual(CLEAN_SCAN);
   });
 }
 
-test("gives the accent to every title that a card shows, and to the open Countdown card's title and its first holiday's days", async ({
+test("gives the accent to every title that a card shows, to the time, and to the open Countdown card's title and its first holiday's days", async ({
   page,
 }) => {
   // A dark theme, whose accent is nowhere near its text.
@@ -55,11 +61,12 @@ test("gives the accent to every title that a card shows, and to the open Countdo
   const titles = page
     .getByRole('main')
     .getByRole('heading', { level: 2 })
-    .filter({ hasNotText: 'Photos' });
+    .filter({ hasNotText: UNSEEN_TITLES });
+  const time = card(page, 'Weather').getByText(TIME, { exact: true });
 
   await expect(titles).toHaveText(SHOWN_TITLES);
-  for (const title of await titles.all()) {
-    await expect(title).toHaveCSS('color', accent);
+  for (const text of [...(await titles.all()), time]) {
+    await expect(text).toHaveCSS('color', accent);
   }
   const dialog = await openCountdown(page);
 
@@ -73,7 +80,8 @@ test('gives the accent to the title of a card that stopped working', async ({
 }) => {
   // React logs what the card threw.
   expectProblem(/^console error.*: on purpose/);
-  // The countdown alone writes a date this way, so no other card stops.
+  // The Weather card writes a date this way too, and stops as well. The others
+  // go on.
   await page.addInitScript(() => {
     Date.prototype.toLocaleDateString = () => {
       throw new Error('on purpose');
@@ -109,7 +117,7 @@ test("names the texts that a card's button covers, in the christmas theme, as on
   const { unjudged } = await scanPage(page);
 
   const unjudgedHtml = unjudged.map(({ html }) => html);
-  for (const text of [...COVERED_TITLES, FIRST_DAYS_LEFT]) {
+  for (const text of [...SHOWN_TITLES, FIRST_DAYS_LEFT]) {
     expect(unjudgedHtml).toContainEqual(expect.stringContaining(`>${text}<`));
   }
 });
@@ -129,15 +137,17 @@ test("reports a text that's too faint, in the christmas theme, as a violation", 
 });
 
 /**
- * Opens the wall in the theme on Christmas Eve, and waits until it wears it and
- * every card but the countdown, which each test waits for itself, shows what
- * it goes on showing. Returns the theme.
+ * Opens the wall in the theme on Christmas Eve, with snow on its way, and waits
+ * until it wears it and shows what it goes on showing, all but the countdown and
+ * the weather, which each test that needs them waits for itself. Returns the
+ * theme.
  */
 async function openWall(page: Page, theme: Theme): Promise<Theme> {
   await page.route(
     (url) => url.pathname === HEALTH_PATH,
     (route) => route.fulfill({ json: HEALTHY }),
   );
+  await answerWeather(page, SNOW_ON_CHRISTMAS_EVE);
   await openWithAnswer(page, '/wall', answerWith(theme), CHRISTMAS_EVE);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme.key);
   await expect(card(page, 'Photos').getByRole('status')).toContainText(
@@ -147,7 +157,9 @@ async function openWall(page: Page, theme: Theme): Promise<Theme> {
     SYNCED_JUST_NOW,
     'Nothing to buy.',
   ]);
-  await expect(card(page, 'Status')).toContainText('Version 0123456');
+  await expect(page.getByRole('region', { name: 'Status' })).toContainText(
+    'Version 0123456',
+  );
   return theme;
 }
 

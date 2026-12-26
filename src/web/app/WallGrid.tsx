@@ -1,5 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { type ComponentType, useId, useRef, useState } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { focusOnMount } from '../components/focus-on-mount.ts';
 import { FOCUS_RING } from '../components/focus-ring.ts';
@@ -23,6 +29,12 @@ export interface WallCardSpec {
    * left of it.
    */
   readonly isFullBleed?: boolean;
+  /**
+   * Whether the grid leaves the title to screen readers alone, for a card that
+   * has no room for one and shows what it is. A full-bleed card's is hidden
+   * without this.
+   */
+  readonly isTitleHidden?: boolean;
 }
 
 const CARD_FRAME =
@@ -70,21 +82,24 @@ const HIDDEN = { opacity: 0, scale: 0.96 };
 const SHOWN = { opacity: 1, scale: 1 };
 const TRANSITION = { duration: 0.2, ease: 'easeOut' } as const;
 
-/**
- * The wall layout: a grid that fills the screen without scrolling (WEB-10),
- * with each card in its own error boundary (WEB-9). Tapping an expandable
- * card opens it full screen.
- *
- * Its three columns are 1019, 197 and 608 px wide at 1920 by 1080, and its
- * three rows as high as each other. So a card in the first column over two
- * rows is 1017 by 678 inside its border, which is 3 by 2, a landscape photo's
- * shape.
- */
-export function WallGrid({
-  cards,
-}: {
+interface WallGridProps {
   readonly cards: readonly WallCardSpec[];
-}) {
+  /** What the line along the bottom shows. */
+  readonly status: ReactNode;
+}
+
+/**
+ * The wall layout: a grid above the status line, which fill the screen together
+ * without scrolling (WEB-10), with each card, and the line, in its own error
+ * boundary (WEB-9). Tapping an expandable card opens it full screen.
+ *
+ * Its three columns are 995, 221 and 608 px wide at 1920 by 1080, and its
+ * three rows 320 px high, which is what the line's 48 px leave them. So a card
+ * in the first column over two rows is 993 by 662 inside its border, which is
+ * 3 by 2, a landscape photo's shape. A line of another height takes other
+ * columns, or every landscape gets a bar at each side.
+ */
+export function WallGrid({ cards, status }: WallGridProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const openCard = cards.find((card) => card.id === openId);
@@ -93,19 +108,22 @@ export function WallGrid({
     <>
       <main
         inert={openCard !== undefined}
-        className="grid h-dvh grid-cols-[minmax(0,1019fr)_minmax(0,197fr)_minmax(0,608fr)] grid-rows-3 gap-6 overflow-hidden p-6"
+        className="flex h-dvh flex-col overflow-hidden"
       >
         <h1 className="sr-only">HomeHub</h1>
-        {cards.map((card) => (
-          <WallCard
-            key={card.id}
-            card={card}
-            onOpen={(opener) => {
-              openerRef.current = opener;
-              setOpenId(card.id);
-            }}
-          />
-        ))}
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,995fr)_minmax(0,221fr)_minmax(0,608fr)] grid-rows-3 gap-6 px-6 pt-6">
+          {cards.map((card) => (
+            <WallCard
+              key={card.id}
+              card={card}
+              onOpen={(opener) => {
+                openerRef.current = opener;
+                setOpenId(card.id);
+              }}
+            />
+          ))}
+        </div>
+        <BottomLine status={status} />
       </main>
       <AnimatePresence
         onExitComplete={() => {
@@ -123,6 +141,23 @@ export function WallGrid({
         )}
       </AnimatePresence>
     </>
+  );
+}
+
+/** The line along the bottom, in place of the page's padding there. The cards stay up when it throws. */
+function BottomLine({ status }: Pick<WallGridProps, 'status'>) {
+  return (
+    <section aria-label="Status" className="flex h-12 items-center px-6">
+      <ErrorBoundary
+        fallback={
+          <p className="text-xl text-text-muted">
+            The status line stopped working.
+          </p>
+        }
+      >
+        {status}
+      </ErrorBoundary>
+    </section>
   );
 }
 
@@ -151,13 +186,16 @@ function WallCard({ card, onOpen }: WallCardProps) {
 
 function CardFace({ card, onOpen }: WallCardProps) {
   const titleId = useId();
-  const { Content, isFullBleed = false } = card;
+  const { Content, isFullBleed = false, isTitleHidden = false } = card;
   return (
     <section
       aria-labelledby={titleId}
       className={`${CARD_FRAME} ${isFullBleed ? '' : CARD_PADDING} ${card.placement}`}
     >
-      <h2 id={titleId} className={isFullBleed ? UNSEEN_TITLE : CARD_TITLE}>
+      <h2
+        id={titleId}
+        className={isFullBleed || isTitleHidden ? UNSEEN_TITLE : CARD_TITLE}
+      >
         {card.title}
       </h2>
       <Content />
@@ -184,7 +222,7 @@ interface CardFallbackProps {
   readonly onRetry: () => void;
 }
 
-/** Stands in for a card that threw while rendering, with its title, a full-bleed one's too; the other cards stay up. */
+/** Stands in for a card that threw while rendering, with its title, one that the grid hides too; the other cards stay up. */
 function CardFallback({ card, onRetry }: CardFallbackProps) {
   const titleId = useId();
   return (
