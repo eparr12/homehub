@@ -144,9 +144,9 @@ update.log gets a line only for a new container, with its version, or for a fail
 Give it two minutes, then look in this order:
 
 1. **The wall's status line.** "Photos checked" and a time a minute or two ago means that the server looks into the inbox. An older time, or "Photos not checked yet", means that it can't, and the log's `job failed` lines say why (step 4).
-2. **data\photos\failed.** A file that can't be used is there, with the reason in a text file beside it, such as `IMG_0042.CR3 - why.txt`. The status line counts such files, so delete each one with its reason once you've read it. After "HomeHub couldn't process it", or with no reason at all, as when the server stopped halfway through, move the file back into the inbox, and the server tries it again.
-3. **data\photos\inbox.** Once a JPG has stopped changing, it waits there for a minute or two. Anything else, such as a download that never finished, goes to failed once it has stood still for an hour. A JPG that stays longer is held open by another program, and the log has a `photo left in the inbox` line for it every minute.
-4. **The log.** It names each file. A deploy starts an empty log, so for an older photo look in the folders.
+2. **data\photos\failed.** A file that can't be used is there, with the reason in a text file beside it, such as `IMG_0042.CR3 - why.txt`. A photo that a device uploaded is called `upload-<id>.jpg` there, and its reason starts with its own name, as in "It was uploaded as IMG_0042.JPG." The status line counts such files, so delete each one with its reason once you've read it. After "HomeHub couldn't process it", or with no reason at all, as when the server stopped halfway through, move the file back into the inbox, and the server tries it again.
+3. **data\photos\inbox.** Once a JPG has stopped changing, it waits there for a minute or two, and an upload for a minute at most. Anything else, such as a download that never finished, goes to failed once it has stood still for an hour. A JPG that stays longer is held open by another program, and the log has a `photo left in the inbox` line for it every minute. A file whose name starts with `.upload-` is HomeHub's own, such as the text file with an upload's own name, which the upload needs for as long as it's there or in failed.
+4. **The log.** It names each file, an upload by its own name. A deploy starts an empty log, so for an older photo look in the folders.
 
    ```powershell
    docker logs homehub-homehub-1 | Select-String 'photo'

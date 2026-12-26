@@ -23,7 +23,7 @@ import {
 const ANY_METHOD = 'ALL';
 // Its path for a use() that names none.
 const ANY_PATH = '/*';
-// Never read: no request in these tests asks for a photo.
+// Never read or made: no request in these tests asks for a photo or sends one.
 const NO_PHOTOS_DIR = 'no-photos';
 // Route parameters and wildcards, replaced so that a request matches its route.
 const PATH_PATTERN_PARTS = /:[^/]+|\*/g;
@@ -40,6 +40,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
       notifier: createChangeNotifier(),
@@ -67,6 +68,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
       notifier: createChangeNotifier(),
@@ -143,6 +145,7 @@ describe('GET /api/health', () => {
       allowedUsers: ALLOWED_USERS,
       version: TEST_VERSION,
       photoScan: () => undefined,
+      photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
       notifier: createChangeNotifier(),
@@ -224,6 +227,7 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/themes/current 401');
     expect(answers).toContain('GET /api/photos 401');
     expect(answers).toContain('PATCH /api/photos/:id 401');
+    expect(answers).toContain('POST /api/photos/upload 401');
     expect(answers).toContain('GET /media/photos/:id/:file 401');
     expect(answers).toContain('GET /api/weather 401');
     expect(answers).toContain('GET /media/weather/:name 401');

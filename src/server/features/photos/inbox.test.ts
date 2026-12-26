@@ -15,6 +15,7 @@ import {
   captureLogs,
   makeTempDir,
   openMigratedDatabase,
+  testId,
 } from '../../test-support.ts';
 import {
   type AddPhoto,
@@ -51,6 +52,11 @@ const SCANNED_AT = Temporal.Instant.from('2026-12-24T15:30:12.345Z');
 const NOT_A_JPG =
   "It isn't a JPG. In Lightroom, pick JPG (Full Size) under Download.";
 const REFUSAL = 'Refused by the test.';
+
+// What the server calls an upload in the inbox, and the file beside it that has
+// the photo's own name.
+const UPLOAD = `upload-${testId(1)}.jpg`;
+const OWN_NAME_FILE = `.upload-${testId(1)}.jpg.txt`;
 
 // Made up.
 const PHOTO: Photo = {
@@ -106,7 +112,7 @@ function createClock(start: string) {
 
 /** Makes the next call of one of Node's file functions fail with this code. */
 function failOnce(
-  call: typeof rename | typeof rm | typeof stat,
+  call: typeof readFile | typeof rename | typeof rm | typeof stat,
   code: string,
 ): void {
   const error = Object.assign(new Error(`${code}, by the test`), { code });
@@ -159,6 +165,14 @@ async function setUp({
     clock,
     log,
   });
+  const save = async (
+    name: string,
+    { text = 'a photo', at = SAVED_AT } = {},
+  ) => {
+    const path = join(folders.inbox, name);
+    await writeFile(path, text);
+    await utimes(path, at, at);
+  };
   return {
     folders,
     inbox,
@@ -166,10 +180,11 @@ async function setUp({
     /** How many files addPhoto had been given each time onChanged was told. */
     told,
     /** Saves a file into the inbox, as if at that time. */
-    save: async (name: string, { text = 'a photo', at = SAVED_AT } = {}) => {
-      const path = join(folders.inbox, name);
-      await writeFile(path, text);
-      await utimes(path, at, at);
+    save,
+    /** Has an upload in the inbox, as the server leaves it there. */
+    upload: async (ownName: string, { name = UPLOAD, at = SAVED_AT } = {}) => {
+      await writeFile(join(folders.inbox, `.${name}.txt`), ownName);
+      await save(name, { at });
     },
     scan: async (times = 1) => {
       for (let scans = 0; scans < times; scans += 1) {
@@ -315,6 +330,9 @@ describe('when a file is taken', () => {
   it.each([
     '.DS_Store',
     '._IMG_0042.jpg',
+    // An upload that isn't whole yet, and the name that waits for it.
+    `.${UPLOAD}`,
+    OWN_NAME_FILE,
     'Thumbs.db',
     'THUMBS.DB',
     'desktop.ini',
@@ -505,6 +523,171 @@ describe('taking a file', () => {
       },
       { msg: 'photo added', file: 'IMG_0043.jpg' },
       { msg: 'photo added', file: 'IMG_0042.jpg' },
+    ]);
+  });
+});
+
+describe('an upload', () => {
+  it('is taken at the first scan, where a JPG that was saved before it waits for the second', async () => {
+    const { save, upload, scan, given } = await setUp();
+    await save('IMG_0041.JPG');
+    await upload('IMG_0042.JPG', { at: A_MINUTE_LATER });
+
+    await scan();
+    const first = given();
+    await scan();
+
+    expect([first, given()]).toEqual([
+      ['IMG_0042.JPG'],
+      ['IMG_0042.JPG', 'IMG_0041.JPG'],
+    ]);
+  });
+
+  // The last three would each be no JPG by its own name.
+  it.each(['IMG_0042.JPG', 'IMG_0042.jfif', 'image', '../IMG_0042.png'])(
+    'reaches addPhoto by its own name, %s, from the failed folder',
+    async (ownName) => {
+      const during: unknown[] = [];
+      const { folders, upload, scan } = await setUp({
+        addPhoto: async (file) => {
+          during.push({ file, ...(await contentsOf(folders)) });
+          return ADDED;
+        },
+      });
+      await upload(ownName);
+
+      await scan();
+
+      expect(during).toEqual([
+        {
+          file: { path: join(folders.failed, UPLOAD), name: ownName },
+          inbox: [OWN_NAME_FILE],
+          failed: { [UPLOAD]: 'a photo' },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    { what: "it's a photo", result: ADDED },
+    { what: 'the server has its photo already', result: DUPLICATE },
+    { what: 'it has put its photo back', result: RETURNED },
+  ])('leaves nothing behind once $what', async ({ result }) => {
+    const { folders, upload, scan } = await setUp({ addPhoto: answer(result) });
+    await upload('IMG_0042.JPG');
+
+    await scan();
+
+    expect(await contentsOf(folders)).toEqual({ inbox: [], failed: {} });
+  });
+
+  it.each([
+    { what: 'is refused', addPhoto: answer(REFUSED), reason: REFUSAL },
+    {
+      what: 'fails',
+      addPhoto: () => Promise.reject(new Error('the disk is full')),
+      reason: "HomeHub couldn't process it: the disk is full",
+    },
+  ])(
+    'has its own name in the reason when it $what, and keeps the file with that name in the inbox',
+    async ({ addPhoto, reason }) => {
+      const { folders, upload, scan } = await setUp({ addPhoto });
+      await upload('IMG_0042.JPG');
+
+      await scan();
+
+      expect(await contentsOf(folders)).toEqual({
+        inbox: [OWN_NAME_FILE],
+        failed: {
+          [UPLOAD]: 'a photo',
+          [`${UPLOAD} - why.txt`]: `It was uploaded as IMG_0042.JPG. ${reason}`,
+        },
+      });
+    },
+  );
+
+  it('has its own name again when someone moves it back into the inbox', async () => {
+    const { folders, upload, scan, given } = await setUp({
+      addPhoto: answer(REFUSED),
+    });
+    await upload('IMG_0042.JPG');
+    await scan();
+    await rename(join(folders.failed, UPLOAD), join(folders.inbox, UPLOAD));
+
+    await scan();
+
+    expect(given()).toEqual(['IMG_0042.JPG', 'IMG_0042.JPG']);
+  });
+
+  it('goes by its name in the inbox when the file with its own name is gone', async () => {
+    const { folders, save, scan, given } = await setUp({
+      addPhoto: answer(REFUSED),
+    });
+    await save(UPLOAD);
+
+    await scan();
+
+    expect({ given: given(), ...(await contentsOf(folders)) }).toEqual({
+      given: [UPLOAD],
+      inbox: [],
+      failed: { [UPLOAD]: 'a photo', [`${UPLOAD} - why.txt`]: REFUSAL },
+    });
+  });
+
+  it("stays in the inbox, with an error line, when its own name can't be read, while the next file is taken, and goes at the next scan", async () => {
+    const { folders, lines, upload, scan, given } = await setUp();
+    await upload('IMG_0042.JPG');
+    await upload('IMG_0043.JPG', {
+      name: `upload-${testId(2)}.jpg`,
+      at: A_MINUTE_LATER,
+    });
+    failOnce(readFile, 'EBUSY');
+
+    await scan();
+    const held = await contentsOf(folders);
+    await scan();
+
+    expect(held).toEqual({ inbox: [OWN_NAME_FILE, UPLOAD], failed: {} });
+    expect(given()).toEqual(['IMG_0043.JPG', 'IMG_0042.JPG']);
+    expect(lines).toMatchObject([
+      {
+        level: 'error',
+        msg: 'photo left in the inbox',
+        file: UPLOAD,
+        err: { code: 'EBUSY' },
+      },
+      { msg: 'photo added', file: 'IMG_0043.JPG' },
+      { msg: 'photo added', file: 'IMG_0042.JPG' },
+    ]);
+  });
+
+  it.each([
+    { msg: 'photo added', addPhoto: answer(ADDED) },
+    { msg: 'photo already added', addPhoto: answer(DUPLICATE) },
+    { msg: 'photo put back', addPhoto: answer(RETURNED) },
+    { msg: 'photo refused', addPhoto: answer(REFUSED) },
+    {
+      msg: 'photo failed',
+      addPhoto: () => Promise.reject(new Error('the disk is full')),
+    },
+  ])('is in the log by its own name: $msg', async ({ msg, addPhoto }) => {
+    const { lines, upload, scan } = await setUp({ addPhoto });
+    await upload('IMG_0042.JPG');
+
+    await scan();
+
+    expect(lines).toMatchObject([{ msg, file: 'IMG_0042.JPG' }]);
+  });
+
+  it("is in the log by its own name too while it can't be moved", async () => {
+    const { lines, upload, scan } = await setUp();
+    await upload('IMG_0042.JPG');
+    failOnce(rename, 'EBUSY');
+
+    await scan();
+
+    expect(lines).toMatchObject([
+      { msg: 'photo left in the inbox', file: 'IMG_0042.JPG' },
     ]);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isJpeg,
   photoChangeSchema,
   photoFlagsSchema,
   photoImagePath,
@@ -25,6 +26,29 @@ describe('photoImagePath', () => {
       expect(photoImagePath(PHOTO_ID, version)).toBe(path);
     },
   );
+});
+
+describe('isJpeg', () => {
+  it.each([
+    {
+      what: 'the three bytes that every JPEG starts with',
+      bytes: [255, 216, 255],
+    },
+    { what: 'a file that goes on after them', bytes: [255, 216, 255, 224, 0] },
+  ])('takes $what for a JPEG', ({ bytes }) => {
+    expect(isJpeg(Uint8Array.from(bytes))).toBe(true);
+  });
+
+  it.each([
+    { what: 'an empty file', bytes: [] },
+    { what: 'only the first two of the three', bytes: [255, 216] },
+    { what: 'the three behind another byte', bytes: [0, 255, 216, 255] },
+    { what: 'a file with another first byte', bytes: [254, 216, 255] },
+    { what: 'a file with another second byte', bytes: [255, 217, 255] },
+    { what: 'a file with another third byte', bytes: [255, 216, 254] },
+  ])('takes $what for no JPEG', ({ bytes }) => {
+    expect(isJpeg(Uint8Array.from(bytes))).toBe(false);
+  });
 });
 
 // The route's tests refuse each kind of body that isn't one (routes.test.ts).

@@ -24,8 +24,10 @@ import { createPhotosRepo } from './features/photos/repo.ts';
 import {
   createPhotoImagesRoutes,
   createPhotosRoutes,
+  createPhotoUploadRoutes,
 } from './features/photos/routes.ts';
 import { createPhotosService } from './features/photos/service.ts';
+import { createReceiveUpload } from './features/photos/uploads.ts';
 import { createThemesRepo } from './features/themes/repo.ts';
 import { createThemesRoutes } from './features/themes/routes.ts';
 import { createThemesService } from './features/themes/service.ts';
@@ -47,8 +49,8 @@ const HTTP_OK = 200;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 
 /**
- * The cap on an /api request body (SEC-5). Every body is small JSON until
- * Phase 5's photo upload, which gets its own limit.
+ * The cap on the body of every /api request but a photo's upload, which has its
+ * own (SEC-5). Each is small JSON.
  */
 export const API_BODY_LIMIT_BYTES = 100 * 1024;
 
@@ -81,6 +83,11 @@ export interface AppDependencies {
    */
   readonly photoScan: () => PhotoScan | undefined;
   /**
+   * The photo inbox, where a photo that a device uploads waits for the next
+   * scan. An upload makes it too, so it may not be there yet.
+   */
+  readonly photosInboxDir: string;
+  /**
    * The folder of the photos' web versions, for the images under /media. The
    * first scan of the inbox makes it, so it may not be there yet.
    */
@@ -111,6 +118,7 @@ export function createApp({
   webDir,
   version,
   photoScan,
+  photosInboxDir,
   photosWebDir,
   weather,
   notifier,
@@ -137,6 +145,10 @@ export function createApp({
     repo: createPhotosRepo(db),
     findPhotoThemes: themesService.findPhotoThemes,
     onChanged: notifier.notifyPhotosChanged,
+  });
+  const receiveUpload = createReceiveUpload({
+    folders: { inbox: photosInboxDir },
+    newId,
   });
   const identify = identity({ allowedUsers, devUser });
   // A status report, not Problem Details, for a failed check too: Docker's
@@ -192,6 +204,9 @@ export function createApp({
       // Every route below needs an allowed Tailscale identity (SEC-3).
       .use('/api/*', identify)
       .use('/media/*', identify)
+      // The one route below identity that's above the body limit, because it
+      // brings its own.
+      .route('/api/photos', createPhotoUploadRoutes(receiveUpload))
       .use('/api/*', bodyLimit({ maxSize: API_BODY_LIMIT_BYTES }))
       .get('/api/me', (c) => {
         const { shortName, displayName } = c.get('user');
