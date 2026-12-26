@@ -257,9 +257,9 @@
 }
 
 /*
- * What a photo's placard is written on, and with. It lies on the photo, which
- * looks the same in every theme, so the two are on html itself and in no
- * theme's block.
+ * What a photo's placard is written on, and with, and so is a favorite's heart
+ * in the phone's grid. Both lie on the photo, which looks the same in every
+ * theme, so the two are on html itself and in no theme's block.
  */
 html {
   --placard: #000000;

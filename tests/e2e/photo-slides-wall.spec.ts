@@ -4,6 +4,7 @@ import { expect, test } from './fixtures.ts';
 import { findViolations, readOverflow } from './page-checks.ts';
 import {
   findPictures,
+  LONGEST_PLACARD,
   type MadeUpPhoto,
   openPhotos,
   openWithPhotos,
@@ -31,17 +32,6 @@ const SHORT_PLACARD: Placard = {
   shutter: '1/250',
   iso: 100,
   keywords: ['Lake', 'Summer'],
-};
-// A name and keywords as long, and as many, as the server's metadata.ts keeps.
-const LONGEST_PLACARD: Placard = {
-  camera: 'Made-up Camera '.repeat(7).slice(0, 100),
-  focalLength: 1200.5,
-  aperture: 22.6,
-  shutter: '1/16000',
-  iso: 409600,
-  keywords: Array.from({ length: 50 }, () =>
-    'Sledding '.repeat(8).slice(0, 64),
-  ),
 };
 // The camera's name, its settings and the keywords.
 const PLACARD_LINES = 3;

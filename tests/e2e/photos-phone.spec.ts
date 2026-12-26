@@ -1,8 +1,8 @@
-import type { APIRequestContext, Page } from '@playwright/test';
-import { z } from 'zod';
+import type { Page } from '@playwright/test';
 import { photoImagePath } from '../../src/shared/photos.ts';
 import { expect, test } from './fixtures.ts';
 import { waitForBothPulls } from './page-checks.ts';
+import { readServerPhotos } from './photos.ts';
 import { ANY_TEST_SERVER_ORIGIN } from './test-server.ts';
 
 const LIST_PATH = '/api/photos';
@@ -25,10 +25,6 @@ const REQUESTS_THAT_FAIL = [
 const PHOTOS = 3;
 // A picture of 600 by 900 in a thumbnail's box of 400 by 400.
 const THUMBNAIL_WIDTH_PX = 267;
-// What the test reads of the server's list, keeping each photo whole.
-const LIST_ANSWER = z.object({
-  photos: z.array(z.looseObject({ id: z.string() })),
-});
 
 test.use({ photos: PHOTOS });
 
@@ -40,7 +36,7 @@ test('has the whole photo list and every thumbnail in airplane mode after one vi
   expectProblem,
 }) => {
   for (const problem of REQUESTS_THAT_FAIL) expectProblem(problem);
-  const listed = await readServerList(request);
+  const listed = await readServerPhotos(request);
   const thumbnails = listed.map(({ id }) => photoImagePath(id, 'thumb'));
   await page.goto('/');
   // Nothing is still out as the network goes: a request that the test doesn't
@@ -85,7 +81,7 @@ test('drops a photo from an open page within moments of its removal on another d
   page,
   request,
 }) => {
-  const listed = await readServerList(request);
+  const listed = await readServerPhotos(request);
   const [removed, ...others] = listed;
   await page.goto('/');
   // By then the page's event stream is open.
@@ -99,15 +95,6 @@ test('drops a photo from an open page within moments of its removal on another d
   await expect(response).toBeOK();
   await expect.poll(() => readKeptList(page)).toEqual(others);
 });
-
-/** The photos as the server lists them. */
-async function readServerList(
-  request: APIRequestContext,
-): Promise<z.infer<typeof LIST_ANSWER>['photos']> {
-  const response = await request.get(LIST_PATH);
-  const body: unknown = await response.json();
-  return LIST_ANSWER.parse(body).photos;
-}
 
 /** How many of the images are in Cache Storage, under any cache's name. */
 async function countCached(
