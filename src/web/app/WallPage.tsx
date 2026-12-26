@@ -13,7 +13,10 @@ import {
   WallCountdown,
   WallCountdownTile,
 } from '../features/themes/WallCountdown.tsx';
-import { WallWeatherTile } from '../features/weather/WallWeather.tsx';
+import {
+  WallWeather,
+  WallWeatherTile,
+} from '../features/weather/WallWeather.tsx';
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
 /**
@@ -55,7 +58,8 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
     title: 'Weather',
     placement: '',
     Content: WallWeatherTile,
-    isExpandable: false,
+    FullContent: WallWeather,
+    isExpandable: true,
     isTitleHidden: true,
   },
 ];

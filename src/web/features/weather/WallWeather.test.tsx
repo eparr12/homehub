@@ -1,4 +1,5 @@
-import { act, type RenderResult, screen } from '@testing-library/react';
+import { act, type RenderResult, screen, within } from '@testing-library/react';
+import type { ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppData } from '../../data/app-data.ts';
 import { createTestAppData } from '../../data/test-app-data.ts';
@@ -12,16 +13,18 @@ import type {
   WeatherAnswer,
 } from '../../data/weather-answer.ts';
 import { renderInApp, settleUntil } from '../grocery/test-support.tsx';
-import { WallWeatherTile } from './WallWeather.tsx';
+import { WallWeather, WallWeatherTile } from './WallWeather.tsx';
 
 const LOADING = 'Loading the weather…';
 const NOT_HERE_YET = 'The weather appears once the server has it.';
 const NOT_SET_UP = 'Set HOME_LOCATION on the server to see the weather here.';
+const NO_FORECAST = 'No forecast right now.';
 
 // The minute as a literal, so that a slip in the code's own constant fails a
 // test.
 const JUST_BEFORE_A_MINUTE_MS = 59_999;
 const THE_LAST_MS = 1;
+const AN_HOUR_MS = 3_600_000;
 
 // 10:40 PM on Dec 23, 2026, a Wednesday, at home in New York.
 const NOW = '2026-12-23T22:40:00-05:00';
@@ -59,19 +62,49 @@ const FORECAST: Forecast = {
   ],
   periods: [
     {
+      name: 'Tonight',
       startsAt: '2026-12-23T18:00:00-05:00',
       endsAt: '2026-12-24T06:00:00-05:00',
       temperature: -2,
+      precipitationChance: 65,
+      condition: 'snow',
+      text: 'Snow Likely',
       isDay: false,
     },
     {
+      name: 'Thursday',
       startsAt: '2026-12-24T06:00:00-05:00',
       endsAt: '2026-12-24T18:00:00-05:00',
       temperature: 18,
+      precipitationChance: 9,
+      condition: 'cloudy',
+      text: 'Mostly Cloudy',
       isDay: true,
+    },
+    {
+      name: 'Thursday Night',
+      startsAt: '2026-12-24T18:00:00-05:00',
+      endsAt: '2026-12-25T06:00:00-05:00',
+      temperature: -7,
+      precipitationChance: 0,
+      condition: 'clear',
+      text: 'Clear',
+      isDay: false,
     },
   ],
 };
+// 36 hours, the first of which is over, each 1° colder than the one before it.
+const HOURS: Forecast['hours'] = Array.from({ length: 36 }, (_, index) => ({
+  ...snowAt(
+    new Date(
+      Date.parse('2026-12-23T21:00:00-05:00') + index * AN_HOUR_MS,
+    ).toISOString(),
+    [95, 85, 10, 9][index] ?? 0,
+  ),
+  temperature: 30 - index,
+  condition: ['ice', 'snow', 'rain', 'fog', 'clear'][index] ?? 'cloudy',
+  text: ['Ice', 'Snow', 'Rain', 'Fog', 'Clear'][index] ?? 'Cloudy',
+}));
 // A quiet night, as the server answers it.
 const ANSWER: WeatherAnswer = {
   isSetUp: true,
@@ -114,6 +147,11 @@ const SNOW = 'Snow until 12 AM Thu · 85%';
 const DRY = 'No rain or snow in the next 12 hours';
 const LIGHT = 'Sunrise 7:49 AM · golden until 8:37 AM';
 
+// Whatever has an edge on all four sides.
+const EDGED = ['1px_0', '-1px_0', '0_1px', '0_-1px']
+  .map((offset) => `[class*="drop-shadow(${offset}_var(--text-muted))"]`)
+  .join('');
+
 /** ANSWER with a forecast that came at that instant, as its warnings did. */
 function answerOf(instant: string): WeatherAnswer {
   return {
@@ -132,13 +170,23 @@ function answerWarning(...active: Warning[]): WeatherAnswer {
 async function renderCard(
   answer: WeatherAnswer | null,
   now = NOW,
+  Card: ComponentType = WallWeatherTile,
 ): Promise<{ readonly app: AppData; readonly view: RenderResult }> {
   const clock = createRunningClock(Date.parse(now));
   const app: AppData = { ...createTestAppData(), now: clock.now };
   if (answer !== null) await keepAnswer(app, answer);
-  const view = renderInApp(<WallWeatherTile />, app);
+  const view = renderInApp(<Card />, app);
   await settleUntil(() => screen.queryByText(LOADING) === null);
   return { app, view };
+}
+
+/** Renders the open card as renderCard does the one on the grid. */
+async function renderOpenCard(
+  answer: WeatherAnswer | null,
+  now = NOW,
+): Promise<RenderResult> {
+  const { view } = await renderCard(answer, now, WallWeather);
+  return view;
 }
 
 /** Keeps an answer in the wall's database, as useWeatherRefresh does. */
@@ -147,12 +195,26 @@ async function keepAnswer(app: AppData, answer: WeatherAnswer): Promise<void> {
 }
 
 /** Every text on the card in the page's order, one for each element that has a text of its own. */
-function readCard({ container }: RenderResult): (string | null)[] {
+function readCard({ container }: Pick<RenderResult, 'container'>) {
   return [...container.querySelectorAll('*')]
     .filter(({ childNodes }) =>
       [...childNodes].some(({ nodeType }) => nodeType === Node.TEXT_NODE),
     )
     .map(({ textContent }) => textContent);
+}
+
+/** What each item says of the open card's list, or region with a list, that has this name. */
+function readItems(role: 'list' | 'region', name: string): string[] {
+  return within(screen.getByRole(role, { name }))
+    .getAllByRole('listitem')
+    .map((container) => readCard({ container }).join(' '));
+}
+
+/** The text of whatever has a class, or all of several, in the page's order. */
+function readClass({ container }: RenderResult, selector: string) {
+  return [...container.querySelectorAll(selector)].map(
+    ({ textContent }) => textContent,
+  );
 }
 
 beforeEach(() => {
@@ -163,6 +225,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe('WallWeatherTile', () => {
@@ -345,14 +408,8 @@ describe('WallWeatherTile', () => {
   // jsdom draws nothing and lays nothing out, so the next three read a class.
   it("has an edge of 1 px on each side in the muted text's color around the picture alone", async () => {
     const { view } = await renderCard(ANSWER);
-    const sides = ['1px_0', '-1px_0', '0_1px', '0_-1px'].map(
-      (offset) => `[class*="drop-shadow(${offset}_var(--text-muted))"]`,
-    );
 
-    // Whatever has all four of them.
-    const edged = view.container.querySelectorAll(sides.join(''));
-
-    expect([...edged].map((part) => part.textContent)).toEqual([SNOW_CLOUD]);
+    expect(readClass(view, EDGED)).toEqual([SNOW_CLOUD]);
   });
 
   it("has a warning alone in the offline badge's colors", async () => {
@@ -381,5 +438,179 @@ describe('WallWeatherTile', () => {
       LIGHT,
       'Last updated 9:40 PM',
     ]);
+  });
+});
+
+describe('WallWeather', () => {
+  const STAY_HOME = 'Stay off the roads.';
+  const BLIZZARD_SAID = 'Blizzard Warning until 6 AM Thu';
+  const FLOOD_SAID = 'Flood Warning until further notice';
+  const WITH_36_HOURS = {
+    ...ANSWER,
+    forecast: { ...FORECAST, hours: HOURS },
+  };
+
+  it('has 24 of 36 hours, from the one that goes on, each with its time, its picture, its temperature and a chance of 10% or more', async () => {
+    await renderOpenCard(WITH_36_HOURS);
+
+    const hours = readItems('region', 'Next 24 hours');
+
+    expect([hours.length, ...hours.slice(0, 5), hours.at(-1)]).toEqual([
+      24,
+      'Now 🌨️ 29° 85%',
+      '11 PM 🌧️ 28° 10%',
+      '12 AM 🌫️ 27°',
+      '1 AM 🌙 26°',
+      '2 AM ☁️ 25°',
+      '9 PM ☁️ 6°',
+    ]);
+  });
+
+  it('counts its 24 hours by the clock, and has none as Now, when the one that goes on is missing', async () => {
+    const hours = HOURS.filter((_, index) => index !== 1);
+    await renderOpenCard({ ...ANSWER, forecast: { ...FORECAST, hours } });
+
+    const shown = readItems('region', 'Next 24 hours');
+
+    expect([shown.length, shown[0], shown.at(-1)]).toEqual([
+      23,
+      '11 PM 🌧️ 28° 10%',
+      '9 PM ☁️ 6°',
+    ]);
+  });
+
+  it("names each hour's picture by the Weather Service's words for screen readers", async () => {
+    await renderOpenCard(WITH_36_HOURS);
+
+    const names = screen
+      .getAllByRole('img')
+      .map((picture) => picture.getAttribute('aria-label'));
+
+    expect(names.slice(0, 4)).toEqual(['Snow', 'Rain', 'Fog', 'Clear']);
+  });
+
+  it('has each day with its name, its picture, its words, its chance, its high and its low', async () => {
+    await renderOpenCard(ANSWER);
+
+    expect(readItems('region', 'Next 7 days')).toEqual([
+      'Tonight 🌨️ Snow Likely 65% -2°',
+      'Thursday ☁️ Mostly Cloudy 18° -7°',
+    ]);
+  });
+
+  it('has the two most serious of three warnings, without one that has ended, and beside each what to do, when the Weather Service says it', async () => {
+    await renderOpenCard(
+      answerWarning(
+        { ...WIND, endsAt: AN_HOUR_AGO },
+        { ...BLIZZARD, instruction: STAY_HOME },
+        { ...FLOOD, instruction: null },
+        WIND,
+      ),
+    );
+
+    expect(readItems('list', 'Warnings')).toEqual([
+      `${BLIZZARD_SAID} ${STAY_HOME}`,
+      FLOOD_SAID,
+    ]);
+  });
+
+  // As the floods of two rivers are. React logs two children with one key.
+  it('has both of two warnings that are alike in every word, and logs no error', async () => {
+    const logError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    await renderOpenCard(answerWarning(FLOOD, FLOOD));
+
+    expect({
+      warnings: readItems('list', 'Warnings'),
+      logged: logError.mock.calls,
+    }).toEqual({ warnings: [FLOOD_SAID, FLOOD_SAID], logged: [] });
+  });
+
+  // Whole cards, as the tile's are.
+  it.each<{
+    readonly given: string;
+    readonly answer: WeatherAnswer | null;
+    readonly card: readonly string[];
+  }>([
+    {
+      given: 'a warning and a forecast of six hours ago',
+      answer: {
+        ...answerWarning(BLIZZARD),
+        forecast: { ...FORECAST, updatedAt: SIX_HOURS_AGO },
+      },
+      card: [BLIZZARD_SAID, NO_FORECAST],
+    },
+    {
+      given: 'a warning and no forecast',
+      answer: { ...answerWarning(BLIZZARD), forecast: null },
+      card: [BLIZZARD_SAID, NO_FORECAST],
+    },
+    {
+      given: 'a server without a location',
+      answer: NO_LOCATION,
+      card: [NOT_SET_UP],
+    },
+    { given: 'no answer yet', answer: null, card: [NOT_HERE_YET] },
+  ])('reads, from the top, for $given: $card', async ({ answer, card }) => {
+    expect(readCard(await renderOpenCard(answer))).toEqual(card);
+  });
+
+  it('says that the weather loads until the kept answer is read', () => {
+    const view = renderInApp(<WallWeather />, createTestAppData());
+
+    expect(readCard(view)).toEqual([LOADING]);
+  });
+
+  it('moves on as a minute of the clock begins, and not a millisecond before, so a warning until 10:41 PM goes then', async () => {
+    await renderOpenCard(
+      answerWarning({ ...BLIZZARD, endsAt: '2026-12-23T22:41:00-05:00' }),
+      TWENTY_SECONDS_LATER,
+    );
+
+    const lists: number[] = [];
+    for (const ms of [JUST_BEFORE_A_MINUTE_MS - 20_000, THE_LAST_MS]) {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+      lists.push(screen.queryAllByRole('list', { name: 'Warnings' }).length);
+    }
+
+    expect(lists).toEqual([1, 0]);
+  });
+
+  // By a class, as the tile's last three tests do.
+  it.each([
+    {
+      what: "each day's low, and nothing else, in the muted color",
+      selector: '.text-text-muted',
+      texts: ['-2°', '-7°'],
+    },
+    {
+      what: 'the edge around every picture',
+      selector: EDGED,
+      texts: ['🌨️', '🌨️', '🌨️', '🌨️', '☁️'],
+    },
+    {
+      what: "a warning, and not what to do, in the card's pill, larger",
+      selector: '.rounded-full.bg-text.text-3xl',
+      texts: [BLIZZARD_SAID],
+    },
+    {
+      what: "what to do and each day's words cut at two lines",
+      selector: '.line-clamp-2',
+      texts: [STAY_HOME, 'Snow Likely', 'Mostly Cloudy'],
+    },
+    {
+      what: 'its hours and its days on panels, rounded, with the border and the raised surface',
+      selector:
+        '.rounded-3xl.border.border-border.bg-surface-raised > ol > :first-child',
+      texts: ['Now🌨️7°40%', 'Tonight🌨️Snow Likely65%-2°'],
+    },
+  ])('has $what', async ({ selector, texts }) => {
+    const view = await renderOpenCard(
+      answerWarning({ ...BLIZZARD, instruction: STAY_HOME }),
+    );
+
+    expect(readClass(view, selector)).toEqual(texts);
   });
 });

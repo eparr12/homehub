@@ -61,6 +61,7 @@ test('gives the card buttons and Close 64 px touch targets', async ({
       Photos: page.getByRole('button', { name: 'Photos' }),
       Countdown: page.getByRole('button', { name: 'Countdown' }),
       Groceries: page.getByRole('button', { name: 'Groceries' }),
+      Weather: page.getByRole('button', { name: 'Weather' }),
     },
     WALL_TARGET_PX,
   );

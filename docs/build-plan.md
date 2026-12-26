@@ -1240,6 +1240,8 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 
 **Why:** the card has room for today, and you plan by the week.
 
+**Built:** in one pull request (#87): a tap opens the card on the two most serious warnings, each with what to do about it, the next 24 hours, and the next seven days. An hour has its time, its picture, its temperature and its chance. A day has the Weather Service's name and words for it, its high, its own night's low and the higher chance of the two, and from 6 PM on Tonight is the first row, with a low and no high. A chance below 10% says nothing. Once the forecast is six hours old, the open card says that there's none, and the warnings stay. All of it comes from the answer that the wall keeps, so nothing changed on the server or in the wall's database. The card has nothing to tap but Close, and with it all four cards open. The days take the whole width until step 8.4 puts the radar beside them.
+
 **Done when:** a tap on the card opens the hours and the week, and nothing on it scrolls the page at 1920 by 1080 (WEB-10).
 
 ### 8.4 Add the radar
