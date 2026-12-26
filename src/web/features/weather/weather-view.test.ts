@@ -21,6 +21,7 @@ import {
   listWarnings,
   pickEmoji,
   readFreshForecast,
+  readFreshRadar,
 } from './weather-view.ts';
 
 const AN_HOUR_MS = 3_600_000;
@@ -137,6 +138,7 @@ function answerWith(changes: Partial<WeatherAnswer> = {}): WeatherAnswer {
     isSetUp: true,
     forecast: forecastOf(0),
     warnings: warningsOf(0),
+    radar: null,
     sun: [],
     ...changes,
   };
@@ -664,6 +666,37 @@ describe('readFreshForecast', () => {
     );
 
     expect(fresh).toEqual([forecasts[0], forecasts[1], null, null]);
+  });
+});
+
+describe('readFreshRadar', () => {
+  /** A radar with a picture for each of these ages, in minutes. */
+  function radarOf(...ages: readonly number[]) {
+    return {
+      mapPath: '/media/weather/map.webp',
+      frames: ages.map((minutes) => ({
+        at: minutesAgo(minutes),
+        path: `/media/weather/${String(minutes)}.webp`,
+      })),
+    };
+  }
+
+  it('has the radar until its newest picture is an hour old, and none without a picture', () => {
+    const radars = [radarOf(64, 59), radarOf(65, 60), radarOf(), null];
+
+    const fresh = radars.map((radar) =>
+      readFreshRadar(answerWith({ radar }), NOW),
+    );
+
+    expect(fresh).toEqual([radars[0], null, null, null]);
+  });
+
+  // No schema has read it since, so nothing has given it the field.
+  it('has none in an answer that the wall kept before there was a radar', () => {
+    const { radar, ...kept } = answerWith();
+
+    expect(radar).toBeNull();
+    expect(readFreshRadar(kept as WeatherAnswer, NOW)).toBeNull();
   });
 });
 

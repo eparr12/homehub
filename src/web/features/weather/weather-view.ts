@@ -3,6 +3,7 @@ import type {
   Forecast,
   ForecastHour,
   ForecastPeriod,
+  RadarLoop,
   Warning,
   WeatherAnswer,
 } from '../../data/weather-answer.ts';
@@ -31,6 +32,9 @@ const OLD_MS = AN_HOUR_MS;
  * none, and neither is a warning without an end, because it could be over.
  */
 const TOO_OLD_MS = 6 * AN_HOUR_MS;
+
+/** From this age on the radar isn't shown, because its rain has moved on. */
+const TOO_OLD_RADAR_MS = AN_HOUR_MS;
 
 // U+00B7, with a space on each side.
 const DOT = ' · ';
@@ -97,6 +101,21 @@ export function readFreshForecast(
 ): Forecast | null {
   if (forecast === null) return null;
   return isTooOld(forecast.updatedAt, nowMs) ? null : forecast;
+}
+
+/**
+ * The answer's radar until its newest picture is TOO_OLD_RADAR_MS old, and null
+ * from then on or without one.
+ */
+export function readFreshRadar(
+  { radar }: WeatherAnswer,
+  nowMs: number,
+): RadarLoop | null {
+  // Undefined in an answer that the wall kept before there was a radar.
+  if (!radar) return null;
+  const newest = radar.frames.at(-1);
+  if (newest === undefined) return null;
+  return nowMs - Date.parse(newest.at) < TOO_OLD_RADAR_MS ? radar : null;
 }
 
 /** The hour that goes on, or undefined when the forecast has none for it. */

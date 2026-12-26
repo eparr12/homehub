@@ -1,9 +1,12 @@
+import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { captureLogs, TEST_HOME_TIME_ZONE } from '../../test-support.ts';
 import { createWeatherSource } from './nws.ts';
+import { createRadar } from './radar.ts';
 import {
   createWeatherService,
   FORECAST_MAX_AGE_MS,
+  RADAR_INTERVAL_MS,
   REFRESH_INTERVAL_MS,
 } from './service.ts';
 
@@ -112,6 +115,26 @@ const SENT: Readonly<Record<string, unknown>> = {
   [WEEK_URL]: { properties: { periods: [SENT_PERIOD] } },
 };
 
+// NOAA's list, cut down to the two times that it has here.
+const RADAR_TIMES =
+  '<Dimension name="time">2026-12-25T00:55:12.000Z,2026-12-25T00:59:48.000Z</Dimension>';
+const RADAR = {
+  mapPath: '/media/weather/map.webp',
+  frames: [
+    {
+      at: '2026-12-25T00:55:12.000Z',
+      path: '/media/weather/radar-1798160112000.webp',
+    },
+    {
+      at: '2026-12-25T00:59:48.000Z',
+      path: '/media/weather/radar-1798160388000.webp',
+    },
+  ],
+};
+// The edges of the box that the radar's pictures show, which has the home in
+// its middle.
+const BOX = /8730225|4551755|8421882|4860099/;
+
 type Answer = (request: Request) => Response | Promise<Response>;
 
 /** Answers as the Weather Service does. */
@@ -168,6 +191,19 @@ function updatesAgain(what: string): unknown {
   return { level: 'info', what, msg: 'weather updates again' };
 }
 
+/** Answers as the map's service and NOAA do, with a list of two times. */
+const answerRadar: Answer = async ({ url }) =>
+  new Response(url.endsWith('GetCapabilities') ? RADAR_TIMES : await makePng());
+
+/** A picture as small as one can be. */
+function makePng(): Promise<Buffer<ArrayBuffer>> {
+  return sharp({
+    create: { width: 1, height: 1, channels: 3, background: '#808080' },
+  })
+    .png()
+    .toBuffer();
+}
+
 /**
  * The service at home at the Monument, over a stand-in for fetch, which
  * answers as answerAll does until the test says otherwise and keeps every
@@ -178,13 +214,17 @@ function setUp(answer: Answer = answerAll) {
   let answerNow = answer;
   const requests: Request[] = [];
   const { log, lines, texts } = captureLogs('debug');
-  const source = createWeatherSource(MONUMENT, async (input, init) => {
+  const ask: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     requests.push(request);
     return answerNow(request);
-  });
+  };
   const service = createWeatherService({
-    home: { location: MONUMENT, source },
+    home: {
+      location: MONUMENT,
+      source: createWeatherSource(MONUMENT, ask),
+      radar: createRadar(MONUMENT, ask),
+    },
     clock: () => now,
     timeZone: TEST_HOME_TIME_ZONE,
     log,
@@ -210,10 +250,12 @@ afterEach(() => {
 });
 
 describe('the weather service', () => {
-  it('asks for the warnings every 2 minutes, and for a forecast after 30', () => {
-    expect([REFRESH_INTERVAL_MS, FORECAST_MAX_AGE_MS]).toEqual([
-      120_000, 1_800_000,
-    ]);
+  it('asks for the warnings every 2 minutes, for a forecast after 30, and for the radar every 5', () => {
+    expect([
+      REFRESH_INTERVAL_MS,
+      FORECAST_MAX_AGE_MS,
+      RADAR_INTERVAL_MS,
+    ]).toEqual([120_000, 1_800_000, 300_000]);
   });
 
   // By UTC's date, today would be the 25th.
@@ -224,6 +266,7 @@ describe('the weather service', () => {
       isSetUp: true,
       forecast: null,
       warnings: null,
+      radar: null,
       sun: LIGHT,
     });
   });
@@ -237,6 +280,7 @@ describe('the weather service', () => {
       isSetUp: true,
       forecast: FORECAST,
       warnings: WARNINGS,
+      radar: null,
       sun: LIGHT,
     });
     expect(lines).toEqual([]);
@@ -246,7 +290,11 @@ describe('the weather service', () => {
     const { log } = captureLogs();
     const location = { latitude: 71.29, longitude: -156.79 };
     const service = createWeatherService({
-      home: { location, source: createWeatherSource(location, vi.fn()) },
+      home: {
+        location,
+        source: createWeatherSource(location, vi.fn()),
+        radar: createRadar(location, vi.fn()),
+      },
       clock: () => Temporal.Instant.from('2026-12-23T21:00:00Z'),
       timeZone: 'America/Anchorage',
       log,
@@ -315,6 +363,7 @@ describe('the weather service', () => {
       isSetUp: false,
       forecast: null,
       warnings: null,
+      radar: null,
       sun: [],
     });
     expect(lines).toEqual([]);
@@ -552,5 +601,123 @@ describe('the weather service, when the jobs stop', () => {
       notUpdated('warnings', 'The alerts answered 503'),
       notUpdated('forecast', 'The point answered 503'),
     ]);
+  });
+});
+
+describe("the weather service's radar", () => {
+  it('is in the answer after a refresh of its own, with the path of each picture, the oldest first', async () => {
+    const { service, lines } = setUp(answerRadar);
+
+    await service.refreshRadar(neverAborts());
+
+    expect(service.current()).toEqual({
+      isSetUp: true,
+      forecast: null,
+      warnings: null,
+      radar: RADAR,
+      sun: LIGHT,
+    });
+    expect(lines).toEqual([]);
+  });
+
+  it('has a picture by its name, and none before the first refresh or by another name', async () => {
+    const { service } = setUp(answerRadar);
+    const readFormat = async (name: string) => {
+      const picture = service.picture(name);
+      return picture && (await sharp(picture).metadata()).format;
+    };
+
+    const before = await readFormat('map.webp');
+    await service.refreshRadar(neverAborts());
+
+    expect([
+      before,
+      await readFormat('map.webp'),
+      await readFormat('radar-1798160112000.webp'),
+      await readFormat('radar-1798160112001.webp'),
+    ]).toEqual([undefined, 'webp', 'webp', undefined]);
+  });
+
+  it('asks nothing, logs nothing and has nothing without a location', async () => {
+    const { log, lines } = captureLogs('debug');
+    const service = createWeatherService({
+      home: undefined,
+      clock: () => Temporal.Instant.from(CHRISTMAS_EVE),
+      timeZone: TEST_HOME_TIME_ZONE,
+      log,
+    });
+
+    await service.refreshRadar(neverAborts());
+
+    expect([
+      service.current().radar,
+      service.picture('map.webp'),
+      lines,
+    ]).toEqual([null, undefined, []]);
+  });
+
+  it('logs when it starts to fail and when it works again, apart from the forecast and the warnings', async () => {
+    const { service, lines, answerFromNow } = setUp(status(503));
+
+    for (let run = 1; run <= 2; run += 1) {
+      await service.refreshRadar(neverAborts());
+    }
+    await service.refresh(neverAborts());
+    answerFromNow(answerRadar);
+    await service.refreshRadar(neverAborts());
+
+    expect(service.current().radar).toEqual(RADAR);
+    expect(lines).toEqual([
+      notUpdated('radar', 'The map answered 503'),
+      notUpdated('warnings', 'The alerts answered 503'),
+      notUpdated('forecast', 'The point answered 503'),
+      updatesAgain('radar'),
+    ]);
+  });
+
+  // Each request says where the home is but the one for the times, and a
+  // service can repeat it in its answer.
+  it.each<{ what: string; answer: Answer; message: string }>([
+    {
+      what: 'a refusal',
+      answer: ({ url }) => new Response(url, { status: 400 }),
+      message: 'The map answered 400',
+    },
+    {
+      what: 'a text in place of a picture',
+      answer: ({ url }) => new Response(url),
+      message: "The map can't be read: It isn't a PNG",
+    },
+    {
+      what: 'a failed connection',
+      answer: () => Promise.reject(new TypeError('fetch failed')),
+      message: "The map didn't answer: fetch failed",
+    },
+  ])(
+    'logs what went wrong with $what, and never where the home is',
+    async ({ answer, message }) => {
+      const { service, lines, texts, requests } = setUp(answer);
+
+      await service.refreshRadar(neverAborts());
+
+      expect(requests[0]?.url).toMatch(BOX);
+      expect(lines).toEqual([notUpdated('radar', message)]);
+      expect(texts.join('')).not.toMatch(BOX);
+    },
+  );
+
+  it('ends its request and logs nothing when the jobs stop', async () => {
+    const { service, lines, requests } = setUp(hang);
+    const jobs = new AbortController();
+
+    const refreshed = service.refreshRadar(jobs.signal);
+    await vi.waitFor(() => {
+      expect(requests).toHaveLength(1);
+    });
+    jobs.abort();
+    await refreshed;
+
+    expect(requests[0]?.signal.aborted).toBe(true);
+    expect(lines).toEqual([]);
   });
 });

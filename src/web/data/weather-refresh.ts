@@ -66,7 +66,8 @@ async function refresh(client: ApiClient, db: GroceryDb): Promise<void> {
 
 /**
  * The answer, with the last forecast and the last warnings in the place of
- * those that a server which has just started has yet to get. One without a
+ * those that a server which has just started has yet to get, but not the last
+ * radar, whose pictures went with the server that had them. One without a
  * location never gets any, so nothing old stays with it.
  */
 function fillFromLast(

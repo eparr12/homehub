@@ -33,6 +33,13 @@ const warningSchema = z.looseObject({
   instruction: z.string().nullable(),
 });
 
+const radarSchema = z.looseObject({
+  /** Of the map that the frames lie on. */
+  mapPath: z.string(),
+  /** The oldest first. */
+  frames: z.array(z.looseObject({ at: instantSchema, path: z.string() })),
+});
+
 // Each is null on a day without it.
 const dayLightSchema = z.looseObject({
   sunrise: instantSchema.nullable(),
@@ -74,6 +81,11 @@ export const weatherAnswerSchema = z.looseObject({
       active: z.array(warningSchema),
     })
     .nullable(),
+  /**
+   * Null until the server has a picture. A server from before the radar, as
+   * after a rollback, doesn't send it, and has none.
+   */
+  radar: radarSchema.nullable().default(null),
   /** Today's and tomorrow's. */
   sun: z.array(dayLightSchema),
 });
@@ -83,4 +95,5 @@ export type Forecast = NonNullable<WeatherAnswer['forecast']>;
 export type ForecastHour = z.infer<typeof hourSchema>;
 export type ForecastPeriod = z.infer<typeof periodSchema>;
 export type Warning = z.infer<typeof warningSchema>;
+export type RadarLoop = z.infer<typeof radarSchema>;
 export type DayLight = z.infer<typeof dayLightSchema>;

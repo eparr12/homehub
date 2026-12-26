@@ -117,6 +117,7 @@ const ANSWER: WeatherAnswer = {
   isSetUp: true,
   forecast: FORECAST,
   warnings: { checkedAt: NOW, active: [] },
+  radar: null,
   sun: [
     {
       sunrise: '2026-12-23T07:48:40-05:00',
@@ -141,6 +142,7 @@ const NO_LOCATION: WeatherAnswer = {
   isSetUp: false,
   forecast: null,
   warnings: null,
+  radar: null,
   sun: [],
 };
 
@@ -165,6 +167,14 @@ function answerOf(instant: string): WeatherAnswer {
     ...ANSWER,
     forecast: { ...FORECAST, updatedAt: instant },
     warnings: { checkedAt: instant, active: [] },
+  };
+}
+
+/** A radar with one picture, from that instant. */
+function radarAt(instant: string): WeatherAnswer['radar'] {
+  return {
+    mapPath: '/media/weather/map.webp',
+    frames: [{ at: instant, path: '/media/weather/radar-1.webp' }],
   };
 }
 
@@ -592,6 +602,51 @@ describe('WallWeather', () => {
 
     // The days end with the last one's low.
     expect(texts.slice(texts.indexOf('-7°') + 1)).toEqual(lines);
+  });
+
+  // The radar comes from another service than the forecast, so either can be
+  // there without the other.
+  it.each<{
+    readonly given: string;
+    readonly changes: Partial<WeatherAnswer>;
+    readonly regions: readonly string[];
+  }>([
+    {
+      given: 'a forecast and a radar',
+      changes: { radar: radarAt(NOW) },
+      regions: ['Next 24 hours', 'Next 7 days', 'Radar'],
+    },
+    {
+      given: 'a radar and no forecast',
+      changes: { radar: radarAt(NOW), forecast: null },
+      regions: ['Radar'],
+    },
+    {
+      given: 'a radar and a forecast of six hours ago',
+      changes: {
+        radar: radarAt(NOW),
+        forecast: { ...FORECAST, updatedAt: SIX_HOURS_AGO },
+      },
+      regions: ['Radar'],
+    },
+    {
+      given: 'a forecast and a radar of an hour ago',
+      changes: { radar: radarAt(AN_HOUR_AGO) },
+      regions: ['Next 24 hours', 'Next 7 days'],
+    },
+    {
+      given: 'a forecast and no radar',
+      changes: {},
+      regions: ['Next 24 hours', 'Next 7 days'],
+    },
+  ])('has these regions for $given: $regions', async ({ changes, regions }) => {
+    await renderOpenCard({ ...ANSWER, ...changes });
+
+    expect(
+      screen
+        .queryAllByRole('region')
+        .map((region) => region.getAttribute('aria-label')),
+    ).toEqual(regions);
   });
 
   it('says that the weather loads until the kept answer is read', () => {
