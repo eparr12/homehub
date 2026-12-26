@@ -242,6 +242,7 @@ const NO_LOCATION_ANSWER: WeatherAnswer = {
   isSetUp: false,
   forecast: null,
   warnings: null,
+  radar: null,
   sun: [],
 };
 const QUIET_ANSWER: WeatherAnswer = {

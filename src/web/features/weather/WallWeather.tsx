@@ -8,6 +8,7 @@ import type {
 } from '../../data/weather-answer.ts';
 import { Hours } from './Hours.tsx';
 import { PICTURE_EDGE } from './picture-edge.ts';
+import { Radar } from './Radar.tsx';
 import {
   describeAge,
   describeDay,
@@ -20,6 +21,7 @@ import {
   listWarnings,
   pickEmoji,
   readFreshForecast,
+  readFreshRadar,
 } from './weather-view.ts';
 import { Week } from './Week.tsx';
 
@@ -71,8 +73,8 @@ export function WallWeatherTile() {
 
 /**
  * What the open Weather card shows: the most serious warnings, each with what
- * to do about it, the next hours and the next days, and how old they are. It
- * only shows, so there's nothing to tap.
+ * to do about it, the next hours, and under them the next days, how old it all
+ * is, and beside them the radar. It only shows, so there's nothing to tap.
  */
 export function WallWeather() {
   const answer = useWeatherAnswer();
@@ -80,10 +82,17 @@ export function WallWeather() {
   if (!answer?.isSetUp) {
     return <p className="text-3xl">{explainNoWeather(answer)}</p>;
   }
+  const forecast = readFreshForecast(answer, nowMs);
+  // From another service than the forecast, so it can be there without one.
+  const radar = readFreshRadar(answer, nowMs);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
       <OpenWarnings warnings={listWarnings(answer, nowMs)} nowMs={nowMs} />
-      <OpenForecast answer={answer} nowMs={nowMs} />
+      {forecast && <Hours hours={forecast.hours} nowMs={nowMs} />}
+      <div className="flex min-h-0 flex-1 gap-6">
+        <OpenDays answer={answer} forecast={forecast} nowMs={nowMs} />
+        {radar && <Radar radar={radar} />}
+      </div>
     </div>
   );
 }
@@ -158,34 +167,32 @@ function OpenWarnings({ warnings, nowMs }: WarningsProps) {
   );
 }
 
-interface OpenForecastProps {
+interface OpenDaysProps {
   readonly answer: WeatherAnswer;
+  /** The answer's forecast, or null when there's none to show. */
+  readonly forecast: Forecast | null;
   readonly nowMs: number;
 }
 
 /**
- * The next hours and the next days, or that there's no forecast, and under them
- * how old the weather is, once it's old. A forecast too old to show leaves only
- * since when there's none.
+ * The next days, or that there's no forecast, and under them how old the
+ * weather is, once it's old. A forecast too old to show leaves only since when
+ * there's none.
  */
-function OpenForecast({ answer, nowMs }: OpenForecastProps) {
-  const forecast = readFreshForecast(answer, nowMs);
+function OpenDays({ answer, forecast, nowMs }: OpenDaysProps) {
   const age = describeAge(answer, nowMs);
   if (answer.forecast !== null && forecast === null) {
-    return <p className="text-3xl">{age}</p>;
+    return <p className="flex-1 text-3xl">{age}</p>;
   }
   return (
-    <>
-      {forecast && <Hours hours={forecast.hours} nowMs={nowMs} />}
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        {forecast ? (
-          <Week periods={forecast.periods} nowMs={nowMs} />
-        ) : (
-          <p className="text-3xl">{NO_FORECAST}</p>
-        )}
-        {age !== undefined && <p className="text-xl text-text-muted">{age}</p>}
-      </div>
-    </>
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      {forecast ? (
+        <Week periods={forecast.periods} nowMs={nowMs} />
+      ) : (
+        <p className="text-3xl">{NO_FORECAST}</p>
+      )}
+      {age !== undefined && <p className="text-xl text-text-muted">{age}</p>}
+    </div>
   );
 }
 
