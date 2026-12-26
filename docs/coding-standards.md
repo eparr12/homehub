@@ -124,7 +124,7 @@ The web app is one React 19 codebase with a wall layout and a phone layout.
 - **WEB-9** Every view handles loading, empty, offline and error states, and each feature area sits inside an error boundary.
 - **WEB-10** The wall layout fills 1920 by 1080 with no scrolling; the phone layout works from 360 pixels wide.
 - **WEB-11** Use semantic HTML: buttons for actions, labels for inputs and a visible focus style. Automated axe scans stay clean.
-- **WEB-12** The service worker precaches the app shell, caches /media images with an entry limit, and never caches /api responses, because Dexie is the offline store. The navigation fallback excludes /api and /media.
+- **WEB-12** The service worker precaches the app shell, caches the photos' images, under /media/photos, with an entry limit, and never caches /api responses, because Dexie is the offline store. The navigation fallback excludes /api and /media.
 
 ## Offline sync rules
 
