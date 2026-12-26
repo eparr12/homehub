@@ -3,7 +3,7 @@ import type { HomeLocation } from '../../config.ts';
 import { toWireInstant } from '../../wire-instant.ts';
 import type { Warning } from './forecast.ts';
 import type { Forecast, WeatherSource } from './nws.ts';
-import type { Radar, RadarList } from './radar.ts';
+import type { ListedPicture, Radar, RadarList } from './radar.ts';
 import { sunTimes } from './sun.ts';
 
 /** How long the server rests between two refreshes. */
@@ -29,6 +29,12 @@ export interface DayLight {
   readonly sunset: string | null;
 }
 
+/** A picture of the radar, by the time that it shows. */
+export interface RadarPicture {
+  readonly at: string;
+  readonly path: string;
+}
+
 /** The answer of GET /api/weather. */
 export interface CurrentWeather {
   /** False without HOME_LOCATION, and then there's nothing else. */
@@ -43,12 +49,20 @@ export interface CurrentWeather {
     readonly checkedAt: string;
     readonly active: readonly Warning[];
   } | null;
-  /** The last hour of radar, by the paths of its pictures, or null before the first. */
+  /**
+   * The last hour of radar and the next one, by the paths of their pictures, or
+   * null before the first.
+   */
   readonly radar: {
-    /** The map that the frames lie on. */
+    /** The map that the pictures lie on. */
     readonly mapPath: string;
-    /** The oldest first. */
-    readonly frames: readonly { readonly at: string; readonly path: string }[];
+    /** The last hour's, the oldest first. */
+    readonly frames: readonly RadarPicture[];
+    /**
+     * The next hour's, the soonest first, and none while nobody can say how the
+     * rain moves.
+     */
+    readonly ahead: readonly RadarPicture[];
   } | null;
   /** Today's and tomorrow's. */
   readonly sun: readonly DayLight[];
@@ -182,9 +196,14 @@ export function createWeatherService({
 function givePaths(list: RadarList | null): CurrentWeather['radar'] {
   if (list === null) return null;
   const pathOf = (name: string) => `${WEATHER_PICTURES_PATH}/${name}`;
+  const givePath = ({ at, name }: ListedPicture): RadarPicture => ({
+    at,
+    path: pathOf(name),
+  });
   return {
     mapPath: pathOf(list.map),
-    frames: list.frames.map(({ at, name }) => ({ at, path: pathOf(name) })),
+    frames: list.frames.map(givePath),
+    ahead: list.ahead.map(givePath),
   };
 }
 

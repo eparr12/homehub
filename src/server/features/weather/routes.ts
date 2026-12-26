@@ -9,8 +9,8 @@ import type { WeatherService } from './service.ts';
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
 
-// As long as the loop has a frame, so that the wall loads each once however
-// often its card opens.
+// As long as the loop has a frame, and longer than the server has a picture of
+// the next hour, so that the wall loads each once however often its card opens.
 const CACHE_AN_HOUR = 'private, max-age=3600';
 
 const pictureParamsSchema = z.object({ name: z.string().regex(PICTURE_NAME) });

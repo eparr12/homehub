@@ -15,6 +15,7 @@ import {
   describeLight,
   describeMoment,
   describePrecipitation,
+  describeRadarTime,
   describeTime,
   describeWarning,
   findThisHour,
@@ -213,6 +214,17 @@ describe('describeTime and describeDay', () => {
       ['11:59 PM', 'Wednesday, Dec 23'],
       ['12:00 AM', 'Thursday, Dec 24'],
     ]);
+  });
+});
+
+describe('describeRadarTime', () => {
+  it.each([
+    { picture: 'the radar saw', isAhead: false, said: '10:05 PM' },
+    { picture: 'is still to come', isAhead: true, said: '10:05 PM · forecast' },
+  ])('says $said for a picture that $picture', ({ isAhead, said }) => {
+    const at = wednesday('22:05:27');
+
+    expect(describeRadarTime({ at, isAhead })).toBe(said);
   });
 });
 

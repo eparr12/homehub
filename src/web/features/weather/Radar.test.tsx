@@ -14,15 +14,16 @@ import { Radar } from './Radar.tsx';
 const MAP_PATH = '/media/weather/map.webp';
 const STEP_MS = 100;
 
-/** A radar with a picture from each of these times of an evening at home in New York. */
+/** A radar with a picture from each of these times of an evening at home in New York, and none of the next hour. */
 function radarOf(...times: readonly string[]): RadarLoop {
-  return {
-    mapPath: MAP_PATH,
-    frames: times.map((time) => ({
-      at: `2026-12-23T${time}-05:00`,
-      path: pathOf(time),
-    })),
-  };
+  return { mapPath: MAP_PATH, frames: picturesOf(...times) };
+}
+
+function picturesOf(...times: readonly string[]): RadarLoop['frames'] {
+  return times.map((time) => ({
+    at: `2026-12-23T${time}-05:00`,
+    path: pathOf(time),
+  }));
 }
 
 function pathOf(time: string): string {
@@ -233,6 +234,121 @@ describe('Radar', () => {
     await moveOn(0);
 
     expect(readStyle).not.toHaveBeenCalled();
+  });
+});
+
+describe('Radar, with the next hour', () => {
+  const BOTH_HOURS: RadarLoop = {
+    ...RADAR,
+    ahead: picturesOf('22:44:27', '22:49:27', '22:54:27'),
+  };
+  const SOONEST = [pathOf('22:44:27'), '10:44 PM · forecast'];
+  const SOON = [pathOf('22:49:27'), '10:49 PM · forecast'];
+  const LAST = [pathOf('22:54:27'), '10:54 PM · forecast'];
+
+  /** How far the pictures hide the map that aren't transparent. */
+  function readOpacities(): readonly string[] {
+    const shown = 'section > img:not(.opacity-0):not([alt^="Rain"])';
+    return [...document.querySelectorAll(shown)].flatMap(({ classList }) =>
+      [...classList].filter((name) => name.startsWith('opacity-')),
+    );
+  }
+
+  /** What one sees at each of these times after the start. */
+  async function watch(times: readonly number[]): Promise<readonly unknown[]> {
+    const seen: unknown[] = [];
+    let sinceStart = 0;
+    for (const ms of times) {
+      await moveOn(ms - sinceStart);
+      sinceStart = ms;
+      seen.push([ms, ...readShown(), ...readOpacities()]);
+    }
+    return seen;
+  }
+
+  it('goes on from the newest to what is still to come, fainter and called a forecast, for 0.4 s each and 2 s on the last, and round again', async () => {
+    render(<Radar radar={BOTH_HOURS} />);
+
+    const seen = await watch([
+      0, 400, 800, 2_799, 2_800, 3_199, 3_200, 3_599, 3_600, 5_599, 5_600,
+      6_000,
+    ]);
+
+    expect(seen).toEqual([
+      [0, ...FIRST, 'opacity-85'],
+      [400, ...SECOND, 'opacity-85'],
+      [800, ...NEWEST, 'opacity-85'],
+      [2_799, ...NEWEST, 'opacity-85'],
+      [2_800, ...SOONEST, 'opacity-60'],
+      [3_199, ...SOONEST, 'opacity-60'],
+      [3_200, ...SOON, 'opacity-60'],
+      [3_599, ...SOON, 'opacity-60'],
+      [3_600, ...LAST, 'opacity-60'],
+      [5_599, ...LAST, 'opacity-60'],
+      [5_600, ...FIRST, 'opacity-85'],
+      [6_000, ...SECOND, 'opacity-85'],
+    ]);
+  });
+
+  // As the server answers while nobody can say how the rain moves.
+  it('starts again after the newest when there is nothing to come', async () => {
+    render(<Radar radar={{ ...RADAR, ahead: [] }} />);
+
+    const seen = await watch([800, 2_799, 2_800]);
+
+    expect(seen).toEqual([
+      [800, ...NEWEST, 'opacity-85'],
+      [2_799, ...NEWEST, 'opacity-85'],
+      [2_800, ...FIRST, 'opacity-85'],
+    ]);
+  });
+
+  it('has every picture of both hours in the page from the start', () => {
+    render(<Radar radar={BOTH_HOURS} />);
+
+    expect(listPaths()).toEqual([
+      MAP_PATH,
+      ...['22:29:48', '22:35:12', '22:39:27'].map(pathOf),
+      ...['22:44:27', '22:49:27', '22:54:27'].map(pathOf),
+    ]);
+  });
+
+  it("leaves out one that can't be loaded, and rests on the last that can", async () => {
+    render(<Radar radar={BOTH_HOURS} />);
+
+    failToLoad(pathOf('22:44:27'), pathOf('22:54:27'));
+    const seen = await watch([2_799, 2_800, 4_799, 4_800]);
+
+    expect(seen).toEqual([
+      [2_799, ...NEWEST, 'opacity-85'],
+      [2_800, ...SOON, 'opacity-60'],
+      [4_799, ...SOON, 'opacity-60'],
+      [4_800, ...FIRST, 'opacity-85'],
+    ]);
+  });
+
+  it('leaves nothing, and no timer, once no picture of the last hour can be loaded, though those to come can', () => {
+    const { container } = render(<Radar radar={BOTH_HOURS} />);
+
+    failToLoad(...RADAR.frames.map(({ path }) => path));
+
+    expect({
+      page: container.innerHTML,
+      timers: vi.getTimerCount(),
+    }).toEqual({ page: '', timers: 0 });
+  });
+
+  it('stands still on the newest, and not on the last, for anyone who prefers reduced motion', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    preferReducedMotion(true);
+    render(<Radar radar={BOTH_HOURS} />);
+
+    const seen = await watch([0, 10_000]);
+
+    expect(seen).toEqual([
+      [0, ...NEWEST, 'opacity-85'],
+      [10_000, ...NEWEST, 'opacity-85'],
+    ]);
   });
 });
 

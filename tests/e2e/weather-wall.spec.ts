@@ -43,8 +43,8 @@ const LOW_WINDOW = { width: 1920, height: 1003 };
 const STATUS_LINE_PX = 48;
 // The wall's touch target (WEB-7).
 const WALL_TARGET_PX = 64;
-// The radar's map and its frames.
-const RADAR_PICTURES = 14;
+// The radar's map, and its pictures of the last hour and of the next.
+const RADAR_PICTURES = 26;
 // Where the open card's padding begins, at the bottom of the wall's 1080 px,
 // and what a panel has between its own edge and its last row.
 const OPEN_CARD_END_PX = 1032;
@@ -94,7 +94,7 @@ test("keeps the status line at the bottom of a window that's too low for the lon
   });
 });
 
-test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and an hour of radar, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
+test('opens with a tap on two warnings, 24 hours, 7 days, how old they are and two hours of radar, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
   page,
 }) => {
   await openLongestCard(page);
@@ -177,7 +177,7 @@ for (const key of ['default', 'christmas']) {
   });
 }
 
-/** Waits until the radar's map and every frame of its loop are loaded. */
+/** Waits until the radar's map and every picture of its loop are loaded. */
 async function waitForPictures(radar: Locator): Promise<void> {
   await expect
     .poll(() =>

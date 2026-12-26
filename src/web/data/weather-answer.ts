@@ -33,11 +33,23 @@ const warningSchema = z.looseObject({
   instruction: z.string().nullable(),
 });
 
+const radarPictureSchema = z.looseObject({
+  at: instantSchema,
+  path: z.string(),
+});
+
 const radarSchema = z.looseObject({
-  /** Of the map that the frames lie on. */
+  /** Of the map that the pictures lie on. */
   mapPath: z.string(),
-  /** The oldest first. */
-  frames: z.array(z.looseObject({ at: instantSchema, path: z.string() })),
+  /** The last hour's, the oldest first. */
+  frames: z.array(radarPictureSchema),
+  /**
+   * The next hour's, the soonest first, and none while nobody can say how the
+   * rain moves. A server from before they were there, as after a rollback,
+   * doesn't send them. No default, because an answer that the wall kept from
+   * such a server is never read by this schema again.
+   */
+  ahead: z.array(radarPictureSchema).optional(),
 });
 
 // Each is null on a day without it.
@@ -96,4 +108,5 @@ export type ForecastHour = z.infer<typeof hourSchema>;
 export type ForecastPeriod = z.infer<typeof periodSchema>;
 export type Warning = z.infer<typeof warningSchema>;
 export type RadarLoop = z.infer<typeof radarSchema>;
+export type RadarPicture = z.infer<typeof radarPictureSchema>;
 export type DayLight = z.infer<typeof dayLightSchema>;

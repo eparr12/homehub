@@ -1174,7 +1174,7 @@ guide. Extend update.sh to ping HEALTHCHECK_URL when it's set and
 
 ## Phase 8: Weather
 
-Phase 8 puts the weather on the wall: what it's like outside now and tonight, the week, the warnings for where you live, and the radar. It needs steps 3.5 and 5.2 and nothing after them.
+Phase 8 puts the weather on the wall: what it's like outside now and tonight, the week, the warnings for where you live, and the radar, an hour back and an hour ahead. It needs steps 3.5 and 5.2 and nothing after them.
 
 ### 8.1 Get the forecast and the warnings
 
@@ -1232,6 +1232,22 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 **Learn:**
 
 - [The Weather Service's radar data as OGC web services](https://opengeo.ncep.noaa.gov)
+
+### 8.5 Let the radar look an hour ahead
+
+**What:** the radar's loop goes on for another hour, with the rain moved on the way it has moved.
+
+**Why:** the last hour shows where the rain was, and you want to know whether it gets here, and when.
+
+**Built:** in one pull request (#92), with ADR-0015 recording why the server works the next hour out itself, and how good that is. It asks NOAA for larger pictures, as many as before, because the rain of the next hour is still outside today's, and it asks nobody else. From the last half hour it finds how the rain moves, as one motion for the whole picture. At the end of each run it cuts twelve pictures out of the newest, moved against the rain, one for each five minutes to come. GET /api/weather names them beside the last hour's, and /media/weather serves them. On the open card the loop goes on to them after the newest, with fainter rain and the word forecast after the time, and rests on the last as it does on the newest. While nobody can say how the rain moves, as when storms go different ways, the loop is the last hour alone, as in step 8.4. There's no new setting and no migration, and the wall takes an answer without the next hour, as after a rollback.
+
+**Check:** the server asks NOAA for no more pictures than before and nobody else for any (ADR-0015), and no log line has either of the boxes that its requests carry, because both say where home is (SEC-7).
+
+**Done when:** on a day with rain, the loop on the wall goes on for an hour after the newest picture, and says that it's a forecast.
+
+**Learn:**
+
+- [The Iowa Environmental Mesonet's archive of the national radar](https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/), which the forecast was measured on
 
 ## Habits for every phase
 

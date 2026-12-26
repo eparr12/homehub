@@ -76,6 +76,12 @@ const RADAR = {
       path: '/media/weather/radar-1798083312000.webp',
     },
   ],
+  ahead: [
+    {
+      at: '2026-12-24T03:40:12.000Z',
+      path: '/media/weather/ahead-1798083312000-1798083612000.webp',
+    },
+  ],
 } satisfies ServerAnswer['radar'];
 const LIGHT = {
   date: '2026-12-24',
@@ -154,6 +160,7 @@ const FROM_A_NEWER_SERVER = {
   radar: {
     ...RADAR,
     frames: RADAR.frames.map((frame) => ({ ...frame, station: 'made up' })),
+    ahead: RADAR.ahead.map((picture) => ({ ...picture, station: 'made up' })),
     isLate: true,
   },
   sun: [{ ...LIGHT, moonrise: '2026-12-24T22:05:00.000Z' }],
@@ -337,6 +344,12 @@ describe('useWeatherRefresh, what it keeps', () => {
         'one with fields and a condition that this version has never heard of',
       body: FROM_A_NEWER_SERVER,
     },
+    // As after a rollback to a server from before the radar looked ahead. An
+    // undefined field isn't in the JSON.
+    {
+      given: "one whose radar doesn't look ahead",
+      body: { ...ANSWER, radar: { ...RADAR, ahead: undefined } },
+    },
   ])('keeps all of $given', async ({ body }) => {
     const wall = await renderFirstRefresh([answer(body)]);
 
@@ -441,6 +454,13 @@ describe('useWeatherRefresh, without an answer it can keep', () => {
       reply: answer({
         ...NEXT_ANSWER,
         radar: { ...RADAR, frames: [{ ...RADAR.frames[0], at: 'soon' }] },
+      }),
+    },
+    {
+      case: "a picture of the radar's next hour whose time it can't read",
+      reply: answer({
+        ...NEXT_ANSWER,
+        radar: { ...RADAR, ahead: [{ ...RADAR.ahead[0], at: 'soon' }] },
       }),
     },
   ])(
