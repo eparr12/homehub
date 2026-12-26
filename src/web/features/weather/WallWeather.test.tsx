@@ -456,6 +456,10 @@ describe('WallWeather', () => {
     ...ANSWER,
     forecast: { ...FORECAST, hours: HOURS },
   };
+  const AN_HOUR_OLD = {
+    ...ANSWER,
+    forecast: { ...FORECAST, updatedAt: AN_HOUR_AGO },
+  };
 
   it('has 24 of 36 hours, from the one that goes on, each with its time, its picture, its temperature and a chance of 10% or more', async () => {
     await renderOpenCard(WITH_36_HOURS);
@@ -547,12 +551,16 @@ describe('WallWeather', () => {
         ...answerWarning(BLIZZARD),
         forecast: { ...FORECAST, updatedAt: SIX_HOURS_AGO },
       },
-      card: [BLIZZARD_SAID, NO_FORECAST],
+      card: [BLIZZARD_SAID, 'No forecast since 4:40 PM'],
     },
     {
-      given: 'a warning and no forecast',
-      answer: { ...answerWarning(BLIZZARD), forecast: null },
-      card: [BLIZZARD_SAID, NO_FORECAST],
+      given: 'a warning of an hour ago and no forecast',
+      answer: {
+        ...ANSWER,
+        forecast: null,
+        warnings: { checkedAt: AN_HOUR_AGO, active: [BLIZZARD] },
+      },
+      card: [BLIZZARD_SAID, NO_FORECAST, 'Last updated 9:40 PM'],
     },
     {
       given: 'a server without a location',
@@ -562,6 +570,28 @@ describe('WallWeather', () => {
     { given: 'no answer yet', answer: null, card: [NOT_HERE_YET] },
   ])('reads, from the top, for $given: $card', async ({ answer, card }) => {
     expect(readCard(await renderOpenCard(answer))).toEqual(card);
+  });
+
+  it.each([
+    {
+      given: 'a forecast of an hour ago',
+      answer: AN_HOUR_OLD,
+      lines: ['Last updated 9:40 PM'],
+    },
+    {
+      given: 'a new one beside warnings of an hour ago',
+      answer: {
+        ...ANSWER,
+        warnings: { checkedAt: AN_HOUR_AGO, active: [] },
+      },
+      lines: ['Last updated 9:40 PM'],
+    },
+    { given: 'a new one beside new warnings', answer: ANSWER, lines: [] },
+  ])('has under the days, for $given: $lines', async ({ answer, lines }) => {
+    const texts = readCard(await renderOpenCard(answer));
+
+    // The days end with the last one's low.
+    expect(texts.slice(texts.indexOf('-7°') + 1)).toEqual(lines);
   });
 
   it('says that the weather loads until the kept answer is read', () => {
@@ -586,11 +616,28 @@ describe('WallWeather', () => {
   });
 
   // By a class, as the tile's last three tests do.
-  it.each([
+  it.each<{
+    readonly what: string;
+    /** An hour old and with a warning, unless it says otherwise. */
+    readonly answer?: WeatherAnswer;
+    readonly selector: string;
+    readonly texts: readonly string[];
+  }>([
     {
-      what: "each day's low, and nothing else, in the muted color",
+      what: "each day's low and how old the weather is, and nothing else, in the muted color",
       selector: '.text-text-muted',
-      texts: ['-2°', '-7°'],
+      texts: ['-2°', '-7°', 'Last updated 9:40 PM'],
+    },
+    {
+      what: 'how old the weather is as small as on the grid',
+      selector: '.text-xl.text-text-muted',
+      texts: ['Last updated 9:40 PM'],
+    },
+    {
+      what: 'since when there is no forecast as large as a warning',
+      answer: answerOf(SIX_HOURS_AGO),
+      selector: '.text-3xl',
+      texts: ['No forecast since 4:40 PM'],
     },
     {
       what: 'the edge around every picture',
@@ -613,10 +660,16 @@ describe('WallWeather', () => {
         '.rounded-3xl.border.border-border.bg-surface-raised > ol > :first-child',
       texts: ['Now🌨️7°40%', 'Tonight🌨️Snow Likely65%-2°'],
     },
-  ])('has $what', async ({ selector, texts }) => {
-    const view = await renderOpenCard(
-      answerWarning({ ...BLIZZARD, instruction: STAY_HOME }),
-    );
+  ])('has $what', async ({ answer, selector, texts }) => {
+    const warned = {
+      ...AN_HOUR_OLD,
+      warnings: {
+        checkedAt: NOW,
+        active: [{ ...BLIZZARD, instruction: STAY_HOME }],
+      },
+    };
+
+    const view = await renderOpenCard(answer ?? warned);
 
     expect(readClass(view, selector)).toEqual(texts);
   });

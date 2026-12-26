@@ -87,7 +87,7 @@ test("keeps the status line at the bottom of a window that's too low for the lon
   });
 });
 
-test('opens with a tap on 24 hours and 7 days below two warnings, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
+test('opens with a tap on two warnings, 24 hours, 7 days and how old they are, each text at its longest, with nothing that scrolls, runs over or is out of line, no axe violation, and Close alone to tap', async ({
   page,
 }) => {
   await openLongestCard(page);
@@ -100,6 +100,7 @@ test('opens with a tap on 24 hours and 7 days below two warnings, each text at i
   await expect(warnings.getByRole('listitem')).toHaveCount(2);
   await expect(hours.getByRole('listitem')).toHaveCount(24);
   await expect(week.getByRole('listitem')).toHaveCount(7);
+  await expect(dialog.getByText('Last updated 5:44 PM')).toBeVisible();
   // The last hours have no picture, and the first day, a night, has no high.
   const temperatures = hours.locator('li > :nth-child(3)');
   const lows = week.locator('li > :last-child');

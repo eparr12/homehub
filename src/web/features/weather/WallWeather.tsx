@@ -71,8 +71,8 @@ export function WallWeatherTile() {
 
 /**
  * What the open Weather card shows: the most serious warnings, each with what
- * to do about it, the next hours and the next days. It only shows, so there's
- * nothing to tap.
+ * to do about it, the next hours and the next days, and how old they are. It
+ * only shows, so there's nothing to tap.
  */
 export function WallWeather() {
   const answer = useWeatherAnswer();
@@ -80,18 +80,10 @@ export function WallWeather() {
   if (!answer?.isSetUp) {
     return <p className="text-3xl">{explainNoWeather(answer)}</p>;
   }
-  const forecast = readFreshForecast(answer, nowMs);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
       <OpenWarnings warnings={listWarnings(answer, nowMs)} nowMs={nowMs} />
-      {forecast === null ? (
-        <p className="text-3xl">{NO_FORECAST}</p>
-      ) : (
-        <>
-          <Hours hours={forecast.hours} nowMs={nowMs} />
-          <Week periods={forecast.periods} nowMs={nowMs} />
-        </>
-      )}
+      <OpenForecast answer={answer} nowMs={nowMs} />
     </div>
   );
 }
@@ -163,6 +155,37 @@ function OpenWarnings({ warnings, nowMs }: WarningsProps) {
         </li>
       ))}
     </ul>
+  );
+}
+
+interface OpenForecastProps {
+  readonly answer: WeatherAnswer;
+  readonly nowMs: number;
+}
+
+/**
+ * The next hours and the next days, or that there's no forecast, and under them
+ * how old the weather is, once it's old. A forecast too old to show leaves only
+ * since when there's none.
+ */
+function OpenForecast({ answer, nowMs }: OpenForecastProps) {
+  const forecast = readFreshForecast(answer, nowMs);
+  const age = describeAge(answer, nowMs);
+  if (answer.forecast !== null && forecast === null) {
+    return <p className="text-3xl">{age}</p>;
+  }
+  return (
+    <>
+      {forecast && <Hours hours={forecast.hours} nowMs={nowMs} />}
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {forecast ? (
+          <Week periods={forecast.periods} nowMs={nowMs} />
+        ) : (
+          <p className="text-3xl">{NO_FORECAST}</p>
+        )}
+        {age !== undefined && <p className="text-xl text-text-muted">{age}</p>}
+      </div>
+    </>
   );
 }
 
