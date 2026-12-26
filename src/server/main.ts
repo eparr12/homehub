@@ -20,8 +20,10 @@ import {
 } from './features/photos/metadata.ts';
 import { createPhotosRepo } from './features/photos/repo.ts';
 import { createWeatherSource } from './features/weather/nws.ts';
+import { createRadar } from './features/weather/radar.ts';
 import {
   createWeatherService,
+  RADAR_INTERVAL_MS,
   REFRESH_INTERVAL_MS,
 } from './features/weather/service.ts';
 import { startJobs } from './jobs.ts';
@@ -120,12 +122,13 @@ const inbox = createPhotoInbox({
   log,
 });
 
-// Here too, because a job keeps it up to date, and no request ever asks the
-// Weather Service (SRV-7).
+// Here too, because two jobs keep it up to date, and no request ever asks the
+// Weather Service or for the radar (SRV-7).
 const weather = createWeatherService({
   home: homeLocation && {
     location: homeLocation,
     source: createWeatherSource(homeLocation, fetch),
+    radar: createRadar(homeLocation, fetch),
   },
   clock,
   timeZone: homeTimeZone,
@@ -165,6 +168,7 @@ const jobs = startJobs(
   [
     { name: 'photo inbox', intervalMs: SCAN_INTERVAL_MS, run: inbox.scan },
     { name: 'weather', intervalMs: REFRESH_INTERVAL_MS, run: weather.refresh },
+    { name: 'radar', intervalMs: RADAR_INTERVAL_MS, run: weather.refreshRadar },
   ],
   log,
 );
