@@ -1,5 +1,6 @@
-import type { Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import sharp from 'sharp';
+import { z } from 'zod';
 import type {
   PhotoInList,
   PhotosPage,
@@ -9,11 +10,16 @@ import { openWithAnswer } from './countdown.ts';
 import { openCard } from './page-checks.ts';
 import { answerWith, CHRISTMAS_EVE, findTheme } from './themes.ts';
 
-// What the specs of how the photos look share: a page with made-up photos in
-// place of the server's, the open Photos card, and where the pictures are on
-// the screen. A test that asks the server for photos gets made-up-photos.ts's.
+// What the photos' specs share: the server's own list, whose photos are
+// made-up-photos.ts's, and for how the photos look a page with other made-up
+// ones in place of the server's, the longest placard, the open Photos card, and
+// where the pictures are on the screen.
 
 const PHOTOS_PATH = '/api/photos';
+// What the specs read of the server's list, keeping each photo whole.
+const LIST_ANSWER = z.object({
+  photos: z.array(z.looseObject({ id: z.string(), isFavorite: z.boolean() })),
+});
 // Along each edge of a picture, so that a cut shows, and wide enough that the
 // card's round corners leave some of it in every column.
 const LINE_PX = 16;
@@ -44,6 +50,18 @@ export interface MadeUpPhoto {
   readonly placard?: Placard;
 }
 
+/** One with a name and keywords as long, and as many, as the server's metadata.ts keeps. */
+export const LONGEST_PLACARD: Placard = {
+  camera: 'Made-up Camera '.repeat(7).slice(0, 100),
+  focalLength: 1200.5,
+  aperture: 22.6,
+  shutter: '1/16000',
+  iso: 409600,
+  keywords: Array.from({ length: 50 }, () =>
+    'Sledding '.repeat(8).slice(0, 64),
+  ),
+};
+
 /** Where something is on the screen, in CSS pixels. */
 export interface Place {
   readonly x: number;
@@ -52,17 +70,24 @@ export interface Place {
   readonly height: number;
 }
 
+/** The photos as the test's server lists them, the newest last. */
+export async function readServerPhotos(
+  request: APIRequestContext,
+): Promise<z.infer<typeof LIST_ANSWER>['photos']> {
+  const response = await request.get(PHOTOS_PATH);
+  const body: unknown = await response.json();
+  return LIST_ANSWER.parse(body).photos;
+}
+
 /**
- * Opens the path in the christmas theme on Christmas Eve, at noon unless the
- * test says when, as openWithAnswer does, with these photos in place of the
- * server's, the newest last. Only for a device's first page: no service worker
- * controls it, so its requests for the images come by here.
+ * Has the page find these photos in place of the server's, the newest last.
+ * Only for a device's first page: no service worker controls it, so its
+ * requests for the images come by here. The page keeps its clock, on which an
+ * axe scan in WebKit on Windows takes 1 s, against 3 s on openWithPhotos'.
  */
-export async function openWithPhotos(
+export async function answerWithPhotos(
   page: Page,
-  path: string,
   photos: readonly MadeUpPhoto[],
-  now = CHRISTMAS_EVE,
 ): Promise<void> {
   const listed = photos.map(listPhoto);
   const answer: PhotosPage = { photos: listed, next: null };
@@ -79,6 +104,20 @@ export async function openWithPhotos(
       (route) => route.fulfill(picture),
     );
   }
+}
+
+/**
+ * Opens the path with these photos, as answerWithPhotos has them, in the
+ * christmas theme on Christmas Eve, at noon unless the test says when, as
+ * openWithAnswer does.
+ */
+export async function openWithPhotos(
+  page: Page,
+  path: string,
+  photos: readonly MadeUpPhoto[],
+  now = CHRISTMAS_EVE,
+): Promise<void> {
+  await answerWithPhotos(page, photos);
   await openWithAnswer(page, path, answerWith(findTheme('christmas')), now);
 }
 

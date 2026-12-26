@@ -1,12 +1,12 @@
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useMatch } from 'react-router';
 import { FOCUS_RING } from '../components/focus-ring.ts';
 import { OfflineBadge } from '../components/OfflineBadge.tsx';
-import { WALL_PATH } from './paths.ts';
+import { OPEN_PHOTO_PATH, PHOTOS_PATH, WALL_PATH } from './paths.ts';
 import { UpdatePrompt } from './UpdatePrompt.tsx';
 
 const VIEWS = [
   { path: '/', label: 'Groceries' },
-  { path: '/photos', label: 'Photos' },
+  { path: PHOTOS_PATH, label: 'Photos' },
   { path: '/holidays', label: 'Holidays' },
 ] as const;
 
@@ -16,11 +16,17 @@ const LINK_FOCUS_RING = `${FOCUS_RING} focus-visible:-outline-offset-4`;
  * The phone layout: the current view above a bottom navigation, from 360 px
  * wide, with 48 px touch targets (WEB-7, WEB-10). NavLink marks the current
  * view with aria-current, and a new version's prompt sits below the header.
+ * An open photo covers the whole screen, so while the address is one's, only
+ * the view is in reach.
  */
 export function PhoneLayout() {
+  const isPhotoOpen = useMatch(OPEN_PHOTO_PATH) !== null;
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="flex items-center justify-between gap-2 px-4">
+      <header
+        inert={isPhotoOpen}
+        className="flex items-center justify-between gap-2 px-4"
+      >
         <p className="font-semibold">HomeHub</p>
         <div className="flex items-center gap-2 text-sm">
           <OfflineBadge />
@@ -33,11 +39,14 @@ export function PhoneLayout() {
           </Link>
         </div>
       </header>
-      <UpdatePrompt />
+      <div inert={isPhotoOpen}>
+        <UpdatePrompt />
+      </div>
       <main className="flex-1 px-4 py-2">
         <Outlet />
       </main>
       <nav
+        inert={isPhotoOpen}
         aria-label="Views"
         className="sticky bottom-0 border-t border-border bg-surface-raised pb-[env(safe-area-inset-bottom)]"
       >

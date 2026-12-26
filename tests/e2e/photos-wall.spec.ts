@@ -1,7 +1,7 @@
-import type { APIRequestContext, Page, Request } from '@playwright/test';
-import { z } from 'zod';
+import type { Page, Request } from '@playwright/test';
 import { photoImagePath } from '../../src/shared/photos.ts';
 import { expect, test } from './fixtures.ts';
+import { readServerPhotos } from './photos.ts';
 
 const PULL_PATH = '/api/grocery/sync/pull';
 // Portraits, so two to a slide: the slide on the wall, the next one, and two
@@ -15,8 +15,6 @@ const IMAGE = { status: 200, type: 'image/webp' };
 const FIRST_TURN = '2026-12-24T17:00:29.500Z';
 const SECOND_TURN = '2026-12-24T17:00:59.500Z';
 const THIRD_TURN = '2026-12-24T17:01:29.500Z';
-// What the test reads of the server's list.
-const LIST_ANSWER = z.object({ photos: z.array(z.object({ id: z.string() })) });
 
 test.use({ photos: PHOTOS });
 
@@ -25,7 +23,7 @@ test('keeps the photos that are on the wall and those that are next, each asked 
   context,
   request,
 }) => {
-  const ids = await readServerIds(request);
+  const ids = (await readServerPhotos(request)).map(({ id }) => id);
   const wallVersions = ids.map((id) => photoImagePath(id, 'wall'));
   const first = wallVersions.slice(0, PHOTOS_PER_SLIDE);
   const second = wallVersions.slice(PHOTOS_PER_SLIDE, 2 * PHOTOS_PER_SLIDE);
@@ -102,13 +100,6 @@ async function waitForTwoPulls(page: Page): Promise<void> {
     new URL(asked.url()).pathname === PULL_PATH;
   await page.waitForEvent('requestfinished', isPull);
   await page.waitForEvent('requestfinished', isPull);
-}
-
-/** The IDs of the photos that the server lists. */
-async function readServerIds(request: APIRequestContext): Promise<string[]> {
-  const response = await request.get('/api/photos');
-  const body: unknown = await response.json();
-  return LIST_ANSWER.parse(body).photos.map(({ id }) => id);
 }
 
 /** The images on the Photos card, from the left: a slide's, and the next one's too while that fades in. */

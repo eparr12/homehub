@@ -31,3 +31,16 @@ export function portrait(
 ): ListedPhoto {
   return photo(n, { ...fields, orientation: 'portrait' });
 }
+
+/**
+ * What a tap or a Tab can reach in the page, in its order: each link's and each
+ * button's name, but for what's inert. jsdom takes no notice of inert, so this
+ * looks for the attribute.
+ */
+export function readReach(): string[] {
+  return [...document.querySelectorAll('a, button')]
+    .filter((control) => control.closest('[inert]') === null)
+    .map(
+      (control) => control.getAttribute('aria-label') ?? control.textContent,
+    );
+}
