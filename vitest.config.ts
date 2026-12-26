@@ -63,6 +63,9 @@ export default defineConfig({
         extends: './vite.config.ts',
         test: {
           name: 'web',
+          // Here too, because the root's setting doesn't reach this project: it
+          // extends vite.config.ts in place of this file.
+          taskTitleValueFormatTruncate: 0,
           environment: 'jsdom',
           include: ['src/web/**/*.test.{ts,tsx}'],
           setupFiles: ['src/web/test-setup.ts'],
