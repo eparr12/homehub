@@ -20,7 +20,6 @@ import {
   listWarnings,
   pickEmoji,
   readFreshForecast,
-  readInstruction,
 } from './weather-view.ts';
 import { Week } from './Week.tsx';
 
@@ -160,7 +159,7 @@ function OpenWarnings({ warnings, nowMs }: WarningsProps) {
           >
             {describeWarning(warning, nowMs)}
           </p>
-          <p className="line-clamp-2 text-2xl">{readInstruction(warning)}</p>
+          <p className="line-clamp-2 text-2xl">{warning.instruction}</p>
         </li>
       ))}
     </ul>

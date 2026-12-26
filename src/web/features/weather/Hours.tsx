@@ -6,7 +6,6 @@ import {
   describeHour,
   listNextHours,
   pickEmoji,
-  readWords,
 } from './weather-view.ts';
 
 interface HoursProps {
@@ -34,7 +33,7 @@ export function Hours({ hours, nowMs }: HoursProps) {
                 stay in line. */}
             <p
               role="img"
-              aria-label={readWords(hour)}
+              aria-label={hour.text}
               className={`h-10 text-4xl ${PICTURE_EDGE}`}
             >
               {pickEmoji(hour)}

@@ -56,6 +56,7 @@ function hoursFrom(
     temperature: 20,
     precipitationChance,
     condition: conditions[index] ?? 'snow',
+    text: 'Made up',
     isDay: true,
   }));
 }
@@ -337,20 +338,12 @@ describe('daysFrom', () => {
     },
     {
       given: "no low for a day whose night isn't in the forecast",
-      now: thursday('06:00'),
-      periods: PERIODS.slice(0, 3),
-      days: [{ ...TOMORROW, low: undefined }],
-    },
-    {
-      given: "no half-day whose words it can't read, nor a low for its day",
       now: wednesday('14:20'),
-      periods: [
-        WEDNESDAY,
-        { ...WEDNESDAY_NIGHT, text: undefined },
-        THURSDAY,
-        THURSDAY_NIGHT,
+      periods: [WEDNESDAY, THURSDAY],
+      days: [
+        { ...WEDNESDAY, high: 31, low: undefined },
+        { ...TOMORROW, low: undefined },
       ],
-      days: [{ ...WEDNESDAY, high: 31, low: undefined }, TOMORROW],
     },
   ])('has $given', ({ now, periods, days }) => {
     expect(daysFrom(periods, Date.parse(now))).toEqual(days);
@@ -678,12 +671,18 @@ describe('listWarnings and describeWarning', () => {
   const BLIZZARD: Warning = {
     event: 'Blizzard Warning',
     endsAt: thursday('06:00'),
+    instruction: null,
   };
   const WIND: Warning = {
     event: 'Wind Advisory',
     endsAt: wednesday('14:20'),
+    instruction: null,
   };
-  const FLOOD: Warning = { event: 'Flood Warning', endsAt: null };
+  const FLOOD: Warning = {
+    event: 'Flood Warning',
+    endsAt: null,
+    instruction: null,
+  };
 
   // Not the order in which they end.
   it('list each warning until its end, in the order of the answer', () => {

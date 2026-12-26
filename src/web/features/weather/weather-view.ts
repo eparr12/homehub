@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type {
   DayLight,
   Forecast,
@@ -50,24 +49,11 @@ const EMOJIS: ReadonlyMap<string, string> = new Map([
 ]);
 const SEEN_AS_THE_MOON: readonly string[] = ['clear', 'partly-cloudy'];
 
-// What the open card alone shows of an hour, a half-day and a warning.
-// weather-answer.ts keeps these as they came, without a rule.
-const wordsSchema = z.string();
-const halfDaySchema = z.object({
-  /** The Weather Service's own, such as Tonight, Saturday or Christmas Day. */
-  name: z.string(),
-  text: z.string(),
-  condition: z.string(),
-  precipitationChance: z.number(),
-});
-
-type HalfDay = ForecastPeriod & z.infer<typeof halfDaySchema>;
-
 /** A day of the open card's week, with the higher of its chance and its night's. */
-export type ForecastDay = HalfDay & {
+export type ForecastDay = ForecastPeriod & {
   /** Undefined for a night whose day is over. */
   readonly high: number | undefined;
-  /** Undefined for a last day whose night the forecast doesn't have. */
+  /** Undefined for a day whose night the forecast doesn't have. */
   readonly low: number | undefined;
 };
 
@@ -138,11 +124,6 @@ export function describeHour(hour: ForecastHour, nowMs: number): string {
     : describeShortTime(Date.parse(hour.startsAt));
 }
 
-/** The Weather Service's words for an hour, or undefined when there are none to read. */
-export function readWords({ text }: ForecastHour): string | undefined {
-  return wordsSchema.safeParse(text).data;
-}
-
 /** The picture of an hour's weather, or undefined for a condition this version doesn't know. */
 export function pickEmoji({
   condition,
@@ -179,9 +160,7 @@ export function daysFrom(
   periods: readonly ForecastPeriod[],
   nowMs: number,
 ): readonly ForecastDay[] {
-  const halfDays = periods
-    .filter(({ endsAt }) => Date.parse(endsAt) > nowMs)
-    .flatMap(readHalfDay);
+  const halfDays = periods.filter(({ endsAt }) => Date.parse(endsAt) > nowMs);
   return halfDays
     .flatMap((halfDay, index) => {
       const { isDay, temperature, precipitationChance } = halfDay;
@@ -269,11 +248,6 @@ export function describeWarning(
   return `${event} until ${end}`;
 }
 
-/** What a warning says to do, or undefined when the Weather Service doesn't say. */
-export function readInstruction({ instruction }: Warning): string | undefined {
-  return wordsSchema.safeParse(instruction).data;
-}
-
 /**
  * Since when the weather is as it is, by the older of the forecast and the
  * warnings, or undefined while neither is OLD_MS old. Once the forecast is too
@@ -327,12 +301,6 @@ function nameTemperature(
 ): string {
   if (!isDay) return 'Low';
   return isSameDay(Date.parse(startsAt), nowMs) ? 'High' : 'Tomorrow';
-}
-
-/** A half-day with what the week shows of it, or none for one that doesn't say. */
-function readHalfDay(period: ForecastPeriod): HalfDay[] {
-  const { data } = halfDaySchema.safeParse(period);
-  return data ? [{ ...period, ...data }] : [];
 }
 
 /** The hours that aren't over, this one first. */

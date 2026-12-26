@@ -35,11 +35,17 @@ const TWENTY_SECONDS_LATER = '2026-12-23T22:40:20-05:00';
 const BLIZZARD: Warning = {
   event: 'Blizzard Warning',
   endsAt: '2026-12-24T06:00:00-05:00',
+  instruction: null,
 };
-const FLOOD: Warning = { event: 'Flood Warning', endsAt: null };
+const FLOOD: Warning = {
+  event: 'Flood Warning',
+  endsAt: null,
+  instruction: null,
+};
 const WIND: Warning = {
   event: 'Wind Advisory',
   endsAt: '2026-12-24T18:00:00-05:00',
+  instruction: null,
 };
 
 /** An hour of a night's snow, with 7° on its thermometer. */
@@ -49,6 +55,7 @@ function snowAt(startsAt: string, precipitationChance: number) {
     temperature: 7,
     precipitationChance,
     condition: 'snow',
+    text: 'Snow',
     isDay: false,
   };
 }
@@ -503,7 +510,7 @@ describe('WallWeather', () => {
       answerWarning(
         { ...WIND, endsAt: AN_HOUR_AGO },
         { ...BLIZZARD, instruction: STAY_HOME },
-        { ...FLOOD, instruction: null },
+        FLOOD,
         WIND,
       ),
     );
