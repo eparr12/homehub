@@ -16,7 +16,7 @@ import { findTheme } from './themes.ts';
 // that no turn changes what it reads.
 
 // What's inside the Photos card's border at 1920 by 1080, which is 3 by 2.
-const CARD: Place = { x: 25, y: 25, width: 1017, height: 678 };
+const CARD: Place = { x: 25, y: 25, width: 993, height: 662 };
 // What the open card has beside the column that Close is in, 3 by 2 as well.
 const OPEN_CARD: Place = { x: 0, y: 0, width: 1620, height: 1080 };
 
@@ -74,9 +74,9 @@ test('stands two portraits on the card at its full height, with as much room bef
   await openWall(page, [PORTRAIT, PORTRAIT]);
 
   expect(measure(await findPictures(page), CARD)).toEqual({
-    sizes: ['452 by 678', '452 by 678'],
-    // A third of 113 px for each, to the pixel.
-    strips: [38, 37, 38],
+    sizes: ['441 by 662', '441 by 662'],
+    // A third of 111 px for each.
+    strips: [37, 37, 37],
   });
 });
 
@@ -116,8 +116,8 @@ test('stands a lone portrait in the middle of the card', async ({ page }) => {
   await openWall(page, [PORTRAIT]);
 
   expect(measure(await findPictures(page), CARD)).toEqual({
-    sizes: ['452 by 678'],
-    strips: [283, 282],
+    sizes: ['441 by 662'],
+    strips: [276, 276],
   });
 });
 
@@ -132,7 +132,7 @@ test("shows a panorama whole, as wide as the card, with its placard along the ca
   const placards = await readPlaces(card.locator('figcaption'));
 
   expect({ pictures, placards: placards.map(describeLowerEdge) }).toEqual({
-    pictures: { sizes: ['1017 by 339'], strips: [0, 0] },
+    pictures: { sizes: ['993 by 331'], strips: [0, 0] },
     placards: [describeLowerEdge(CARD)],
   });
 });

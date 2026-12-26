@@ -52,7 +52,7 @@ const PHONE_OFFLINE = new RegExp(
   `^console error at ${ANY_TEST_SERVER_ORIGIN}/api/grocery/sync/\\S+: Failed to load resource: `,
 );
 // The wall's requests that the test fails, at any path under /api/, because
-// the status tile's read of /api/health can fall due too.
+// the status line's read of /api/health and the weather's can fall due too.
 const WALL_UNREACHABLE = new RegExp(
   `^wall: console error at ${ANY_TEST_SERVER_ORIGIN}/api/\\S+: Failed to load resource: `,
 );

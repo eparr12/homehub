@@ -4,6 +4,7 @@ import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
 import type { KeptPhoto } from './photo-list.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
+import type { WeatherAnswer } from './weather-answer.ts';
 
 // The name and version 1 below are frozen once the app opens this database on
 // our devices, as a migration is (DATA-4): a change is a version(2) beside
@@ -51,6 +52,8 @@ interface MetaValues {
   readonly themeAnswer: ThemeAnswer;
   /** The server's last whole photo list, the newest last, as photo-list.ts read it. */
   readonly photos: readonly KeptPhoto[];
+  /** The server's last answer about the weather, whole, as weather-answer.ts read it. Only the wall asks. */
+  readonly weatherAnswer: WeatherAnswer;
 }
 
 export type MetaKey = keyof MetaValues;

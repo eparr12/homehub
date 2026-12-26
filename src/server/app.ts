@@ -132,7 +132,7 @@ export function createApp({
   });
   const identify = identity({ allowedUsers, devUser });
   // A status report, not Problem Details, for a failed check too: Docker's
-  // health check and the wall's status tile read it, and it never carries the
+  // health check and the wall's status line read it, and it never carries the
   // error or a path (SRV-6). The database alone decides the status.
   const reportHealth = (
     database: HealthResponse['database'],

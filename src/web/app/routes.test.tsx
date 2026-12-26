@@ -39,7 +39,7 @@ const HEALTHY: HealthResponse = {
   database: 'ok',
   version: 'dev',
 };
-const WALL_CARDS = ['Photos', 'Countdown', 'Groceries', 'Status'];
+const WALL_CARDS = ['Photos', 'Countdown', 'Groceries', 'Weather'];
 const SW_URL = '/sw.js';
 // What the Groceries tile says in the items' place on a device that has never
 // synced, as every device here is.
@@ -231,16 +231,14 @@ async function renderRoute(
     routeTree = routes,
     page = createFakePage().page,
     app = createTestAppData(),
+    network = answerHealthy,
   } = {},
 ) {
   const connectivity = createConnectivity({
     navigator: { onLine: isOnline },
     addEventListener: () => undefined,
   });
-  const client = createApiClient(
-    TEST_ORIGIN,
-    connectivity.trackFetch(answerHealthy),
-  );
+  const client = createApiClient(TEST_ORIGIN, connectivity.trackFetch(network));
   const view = render(
     <BrowserPageContext value={page}>
       <ConnectivityContext value={connectivity}>
@@ -334,7 +332,7 @@ afterEach(() => {
 });
 
 describe('/wall', () => {
-  it('shows the photos, countdown, groceries and status cards, and the first three open', async () => {
+  it('shows the photos, countdown, groceries and weather cards, and the first three open', async () => {
     await renderRoute('/wall');
 
     expect({
@@ -350,12 +348,12 @@ describe('/wall', () => {
     });
   });
 
-  it('shows the status it reads from /api/health on the status card', async () => {
+  it('shows the status it reads from /api/health on the status line', async () => {
     await renderRoute('/wall');
 
-    const card = screen.getByRole('region', { name: 'Status' });
+    const line = screen.getByRole('region', { name: 'Status' });
 
-    expect(within(card).queryByText('Server and database OK')).not.toBeNull();
+    expect(within(line).queryByText('Server and database OK')).not.toBeNull();
   });
 
   // The device has never synced, so the tile says that the list appears once
@@ -500,6 +498,24 @@ describe('the phone layout', () => {
   });
 });
 
+// The phones don't show it, so they don't ask.
+describe('the weather', () => {
+  it.each([
+    { path: WALL_PATH, asked: ['/api/health', '/api/weather'] },
+    { path: '/', asked: [] },
+  ])('is asked for at /wall alone: $path asks $asked', async (route) => {
+    const asked: string[] = [];
+    const network: typeof fetch = (input, init) => {
+      asked.push(new URL(new Request(input, init).url).pathname);
+      return answerHealthy(input, init);
+    };
+
+    await renderRoute(route.path, { network });
+
+    expect(asked.toSorted()).toEqual(route.asked);
+  });
+});
+
 describe('the offline badge', () => {
   it('shows in the phone header while the browser is offline', async () => {
     await renderRoute('/', { isOnline: false });
@@ -509,12 +525,12 @@ describe('the offline badge', () => {
     expect(within(header).queryByText('Offline')).not.toBeNull();
   });
 
-  it("shows in the wall's status card while the browser is offline", async () => {
+  it("shows in the wall's status line while the browser is offline", async () => {
     await renderRoute('/wall', { isOnline: false });
 
-    const card = screen.getByRole('region', { name: 'Status' });
+    const line = screen.getByRole('region', { name: 'Status' });
 
-    expect(within(card).queryByText('Offline')).not.toBeNull();
+    expect(within(line).queryByText('Offline')).not.toBeNull();
   });
 });
 

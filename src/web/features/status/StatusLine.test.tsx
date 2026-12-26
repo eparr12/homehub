@@ -1,10 +1,14 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, type RenderResult, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HealthResponse, PhotoScan } from '../../../shared/health.ts';
 import type { Problem } from '../../../shared/problem.ts';
 import { ApiClientContext, createApiClient } from '../../data/api-client.ts';
+import {
+  ConnectivityContext,
+  createConnectivity,
+} from '../../data/connectivity.ts';
 import { HEALTH_REFRESH_MS } from '../../data/use-server-health.ts';
-import { StatusTile } from './StatusTile.tsx';
+import { StatusLine } from './StatusLine.tsx';
 
 const TEST_ORIGIN = 'http://homehub.test';
 const HTTP_INTERNAL_SERVER_ERROR = 500;
@@ -83,11 +87,17 @@ const answerProblem: typeof fetch = () =>
     }),
   );
 
-function renderTile(network: typeof fetch) {
+function renderLine(network: typeof fetch, { isOnline = true } = {}) {
+  const connectivity = createConnectivity({
+    navigator: { onLine: isOnline },
+    addEventListener: () => undefined,
+  });
   return render(
-    <ApiClientContext value={createApiClient(TEST_ORIGIN, network)}>
-      <StatusTile />
-    </ApiClientContext>,
+    <ConnectivityContext value={connectivity}>
+      <ApiClientContext value={createApiClient(TEST_ORIGIN, network)}>
+        <StatusLine />
+      </ApiClientContext>
+    </ConnectivityContext>,
   );
 }
 
@@ -96,11 +106,25 @@ async function advance(ms = 0): Promise<void> {
   await act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
-const statusText = () => screen.getByRole('status').textContent;
+// The offline badge has the role too, after the server's.
+const statusText = () => screen.getAllByRole('status')[0]?.textContent;
 const versionText = () => screen.queryByText(/^Version /)?.textContent ?? null;
-/** Each line that the tile has about photos, from the top. */
+/** Each text that the line has about photos, from the left. */
 const photoTexts = () =>
-  screen.queryAllByText(/photo/i).map((line) => line.textContent);
+  screen.queryAllByText(/photo/i).map((text) => text.textContent);
+
+/** Every text of the line, from the left, and those of them in the offline badge's colors. */
+function readLine({ container }: RenderResult) {
+  const texts = [...container.querySelectorAll('*')].filter(({ childNodes }) =>
+    [...childNodes].some(({ nodeType }) => nodeType === Node.TEXT_NODE),
+  );
+  return {
+    line: texts.map((text) => text.textContent),
+    standsOut: texts
+      .filter((text) => text.classList.contains('bg-text'))
+      .map((text) => text.textContent),
+  };
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -111,9 +135,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('StatusTile', () => {
+describe('StatusLine', () => {
   it('says it is checking until the server answers', async () => {
-    renderTile(neverAnswer);
+    renderLine(neverAnswer);
 
     await advance();
 
@@ -121,7 +145,7 @@ describe('StatusTile', () => {
   });
 
   it('shows the server and database OK', async () => {
-    renderTile(answerHealthy);
+    renderLine(answerHealthy);
 
     await advance();
 
@@ -129,7 +153,7 @@ describe('StatusTile', () => {
   });
 
   it('shows a failed database check when the server answers 503', async () => {
-    renderTile(answerDatabaseFailed);
+    renderLine(answerDatabaseFailed);
 
     await advance();
 
@@ -142,7 +166,7 @@ describe('StatusTile', () => {
     { case: 'the server answers with a problem', network: answerProblem },
     { case: 'the answer has no version', network: answerNoVersion },
   ])("says it can't reach the server when $case", async ({ network }) => {
-    renderTile(network);
+    renderLine(network);
 
     await advance();
 
@@ -150,7 +174,7 @@ describe('StatusTile', () => {
   });
 
   it('shows the first 7 characters of the version the server reports', async () => {
-    renderTile(answerFromImage);
+    renderLine(answerFromImage);
 
     await advance();
 
@@ -158,7 +182,7 @@ describe('StatusTile', () => {
   });
 
   it('shows the version when the server answers 503', async () => {
-    renderTile(answerDatabaseFailed);
+    renderLine(answerDatabaseFailed);
 
     await advance();
 
@@ -166,7 +190,7 @@ describe('StatusTile', () => {
   });
 
   it('shows no version until the server answers', async () => {
-    renderTile(neverAnswer);
+    renderLine(neverAnswer);
 
     await advance();
 
@@ -180,7 +204,7 @@ describe('StatusTile', () => {
     "shows when the photos were last checked, on a device's own clock in $zone",
     async ({ zone, text }) => {
       vi.stubEnv('TZ', zone);
-      renderTile(answerScanned());
+      renderLine(answerScanned());
 
       await advance();
 
@@ -192,9 +216,9 @@ describe('StatusTile', () => {
     { failedFiles: 1, text: "1 photo couldn't be used" },
     { failedFiles: 12, text: "12 photos couldn't be used" },
   ])(
-    'says under it how many photos failed, for $failedFiles',
+    'says after it how many photos failed, for $failedFiles',
     async ({ failedFiles, text }) => {
-      renderTile(answerScanned({ failedFiles }));
+      renderLine(answerScanned({ failedFiles }));
 
       await advance();
 
@@ -206,7 +230,7 @@ describe('StatusTile', () => {
   );
 
   it("says that the photos haven't been checked while the server has no scan", async () => {
-    renderTile(answerHealthy);
+    renderLine(answerHealthy);
 
     await advance();
 
@@ -214,16 +238,81 @@ describe('StatusTile', () => {
   });
 
   it('says nothing about photos until the server answers', async () => {
-    renderTile(neverAnswer);
+    renderLine(neverAnswer);
 
     await advance();
 
     expect(photoTexts()).toEqual([]);
   });
 
+  it.each([
+    {
+      given: 'until the server answers',
+      network: neverAnswer,
+      line: [CHECKING_TEXT],
+      standsOut: [],
+    },
+    {
+      given: 'with nothing wrong',
+      network: answerScanned(),
+      line: [OK_TEXT, DEV_VERSION_TEXT, 'Photos checked Wed 7:45 PM'],
+      standsOut: [],
+    },
+    {
+      given: 'before the first scan',
+      network: answerHealthy,
+      line: [OK_TEXT, DEV_VERSION_TEXT, 'Photos not checked yet'],
+      standsOut: [],
+    },
+    {
+      given: "with a server that can't be reached",
+      network: noAnswer,
+      line: [UNREACHABLE_TEXT],
+      standsOut: [UNREACHABLE_TEXT],
+    },
+    {
+      given: 'with a database check that failed',
+      network: answerDatabaseFailed,
+      line: [DATABASE_FAILED_TEXT, DEV_VERSION_TEXT, 'Photos not checked yet'],
+      standsOut: [DATABASE_FAILED_TEXT],
+    },
+    {
+      given: "with photos that couldn't be used",
+      network: answerScanned({ failedFiles: 2 }),
+      line: [
+        OK_TEXT,
+        DEV_VERSION_TEXT,
+        'Photos checked Wed 7:45 PM',
+        "2 photos couldn't be used",
+      ],
+      standsOut: ["2 photos couldn't be used"],
+    },
+  ])(
+    'reads $line $given, of which $standsOut stands out',
+    async ({ network, line, standsOut }) => {
+      vi.stubEnv('TZ', 'America/New_York');
+      const view = renderLine(network);
+
+      await advance();
+
+      expect(readLine(view)).toEqual({ line, standsOut });
+    },
+  );
+
+  it('ends with the offline badge', async () => {
+    const view = renderLine(answerHealthy, { isOnline: false });
+
+    await advance();
+
+    expect(readLine(view)).toEqual({
+      line: [OK_TEXT, DEV_VERSION_TEXT, 'Photos not checked yet', 'Offline'],
+      standsOut: ['Offline'],
+    });
+  });
+
   it('reads /api/health again 60 seconds after each answer', async () => {
     let network = answerHealthy;
-    renderTile((input, init) => network(input, init));
+    renderLine((input, init) => network(input, init));
     await advance();
     network = answerDatabaseFailed;
 
@@ -239,7 +328,7 @@ describe('StatusTile', () => {
 
   it('stops reading /api/health when it unmounts during a request', async () => {
     const network = vi.fn(answerHealthy);
-    const { unmount } = renderTile(network);
+    const { unmount } = renderLine(network);
 
     unmount();
     await advance(HEALTH_REFRESH_MS);
@@ -249,7 +338,7 @@ describe('StatusTile', () => {
 
   it('stops reading /api/health when it unmounts between reads', async () => {
     const network = vi.fn(answerHealthy);
-    const { unmount } = renderTile(network);
+    const { unmount } = renderLine(network);
     await advance();
 
     unmount();

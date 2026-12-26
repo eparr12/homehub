@@ -1,0 +1,295 @@
+import type {
+  DayLight,
+  Forecast,
+  ForecastHour,
+  ForecastPeriod,
+  Warning,
+  WeatherAnswer,
+} from '../../data/weather-answer.ts';
+
+const AN_HOUR_MS = 3_600_000;
+
+/** From here on the Weather Service's own words start to say "chance", in percent. */
+const LIKELY_CHANCE = 30;
+
+/** How far ahead the card looks for rain or snow: a day out of the house. */
+const HOURS_AHEAD = 12;
+
+/** From this age on the card says how old the weather is. */
+const OLD_MS = AN_HOUR_MS;
+
+/**
+ * From this age on a forecast isn't shown, because a wrong one is worse than
+ * none, and neither is a warning without an end, because it could be over.
+ */
+const TOO_OLD_MS = 6 * AN_HOUR_MS;
+
+// U+00B7, with a space on each side.
+const DOT = ' · ';
+
+const MOON = '🌙';
+const EMOJIS: ReadonlyMap<string, string> = new Map([
+  ['clear', '☀️'],
+  ['partly-cloudy', '⛅'],
+  ['cloudy', '☁️'],
+  ['fog', '🌫️'],
+  ['wind', '💨'],
+  ['rain', '🌧️'],
+  ['snow', '🌨️'],
+  ['ice', '🧊'],
+  ['storm', '⛈️'],
+]);
+const SEEN_AS_THE_MOON: readonly string[] = ['clear', 'partly-cloudy'];
+
+/** The time on the device's clock, as 10:40 PM. */
+export function describeTime(nowMs: number): string {
+  return new Date(nowMs).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** The day by the device's clock, as Wednesday, Dec 23. */
+export function describeDay(nowMs: number): string {
+  return new Date(nowMs).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/** A moment, as 5:45 PM, or 5 PM on the hour, and as 6 AM Thu when it isn't today. */
+export function describeMoment(momentMs: number, nowMs: number): string {
+  const time = describeShortTime(momentMs);
+  if (isSameDay(momentMs, nowMs)) return time;
+  const weekday = new Date(momentMs).toLocaleDateString('en-US', {
+    weekday: 'short',
+  });
+  return `${time} ${weekday}`;
+}
+
+/** The answer's forecast until it's TOO_OLD_MS old, and null from then on or without one. */
+export function readFreshForecast(
+  { forecast }: WeatherAnswer,
+  nowMs: number,
+): Forecast | null {
+  if (forecast === null) return null;
+  return isTooOld(forecast.updatedAt, nowMs) ? null : forecast;
+}
+
+/** The hour that goes on, or undefined when the forecast has none for it. */
+export function findThisHour(
+  hours: readonly ForecastHour[],
+  nowMs: number,
+): ForecastHour | undefined {
+  return listHoursToCome(hours, nowMs).find((hour) => hasBegun(hour, nowMs));
+}
+
+/** The picture of an hour's weather, or undefined for a condition this version doesn't know. */
+export function pickEmoji({
+  condition,
+  isDay,
+}: Pick<ForecastHour, 'condition' | 'isDay'>): string | undefined {
+  if (!isDay && SEEN_AS_THE_MOON.includes(condition)) return MOON;
+  return EMOJIS.get(condition);
+}
+
+/**
+ * The next high and low, from the two half-days that end next. The Weather
+ * Service's days end at 6 PM, so from then on the high is tomorrow's.
+ */
+export function describeHighAndLow(
+  periods: readonly ForecastPeriod[],
+  nowMs: number,
+): string {
+  return periods
+    .filter(({ endsAt }) => Date.parse(endsAt) > nowMs)
+    .slice(0, 2)
+    .map((period) => {
+      const name = nameTemperature(period, nowMs);
+      return `${name} ${String(period.temperature)}°`;
+    })
+    .join(DOT);
+}
+
+/**
+ * What falls next, and when: the first hour of the next HOURS_AHEAD, this one
+ * included, with LIKELY_CHANCE or more, and the hours after it until one has
+ * less, by their highest chance.
+ */
+export function describePrecipitation(
+  hours: readonly ForecastHour[],
+  nowMs: number,
+): string {
+  const toCome = listHoursToCome(hours, nowMs);
+  const start = toCome.findIndex(isWet);
+  const first = toCome[start];
+  if (first === undefined || !isSoon(first, nowMs)) {
+    return `No rain or snow in the next ${String(HOURS_AHEAD)} hours`;
+  }
+  const firstDry = toCome.slice(start).find((hour) => !isWet(hour));
+  // To the forecast's end when no hour after it is dry.
+  const wet = toCome.slice(start, firstDry && toCome.indexOf(firstDry));
+  const chance = Math.max(...wet.map((hour) => hour.precipitationChance));
+  const when = describeStretch(first, firstDry, nowMs);
+  return `${nameWhatFalls(wet)} ${when}${DOT}${String(chance)}%`;
+}
+
+/** The next golden light, in the morning or in the evening, or undefined when the answer has none left. */
+export function describeLight(
+  sun: readonly DayLight[],
+  nowMs: number,
+): string | undefined {
+  return sun
+    .flatMap((day) => [
+      describeMorningLight(day, nowMs),
+      describeEveningLight(day, nowMs),
+    ])
+    .find((light) => light !== undefined);
+}
+
+/**
+ * The warnings that still count, the most serious first: each until its end,
+ * and one without an end until the answer's warnings are TOO_OLD_MS old.
+ */
+export function listWarnings(
+  { warnings }: WeatherAnswer,
+  nowMs: number,
+): readonly Warning[] {
+  if (warnings === null) return [];
+  const { checkedAt, active } = warnings;
+  return active.filter(({ endsAt }) =>
+    endsAt === null ? !isTooOld(checkedAt, nowMs) : Date.parse(endsAt) > nowMs,
+  );
+}
+
+/** A warning and its end, as Blizzard Warning until 6 AM Thu. */
+export function describeWarning(
+  { event, endsAt }: Warning,
+  nowMs: number,
+): string {
+  const end =
+    endsAt === null
+      ? 'further notice'
+      : describeMoment(Date.parse(endsAt), nowMs);
+  return `${event} until ${end}`;
+}
+
+/**
+ * Since when the weather is as it is, by the older of the forecast and the
+ * warnings, or undefined while neither is OLD_MS old. Once the forecast is too
+ * old to show, since when there is none.
+ */
+export function describeAge(
+  { forecast, warnings }: WeatherAnswer,
+  nowMs: number,
+): string | undefined {
+  if (forecast !== null && isTooOld(forecast.updatedAt, nowMs)) {
+    const since = Date.parse(forecast.updatedAt);
+    return `No forecast since ${describeMoment(since, nowMs)}`;
+  }
+  // Infinity, which is never old, for what isn't there.
+  const oldest = Math.min(
+    forecast === null ? Infinity : Date.parse(forecast.updatedAt),
+    warnings === null ? Infinity : Date.parse(warnings.checkedAt),
+  );
+  if (nowMs - oldest < OLD_MS) return undefined;
+  return `Last updated ${describeMoment(oldest, nowMs)}`;
+}
+
+/** A time as 5:45 PM, or 5 PM on the hour. */
+function describeShortTime(momentMs: number): string {
+  return describeTime(momentMs).replace(':00', '');
+}
+
+function isSameDay(aMs: number, bMs: number): boolean {
+  return new Date(aMs).toDateString() === new Date(bMs).toDateString();
+}
+
+function isTooOld(instant: string, nowMs: number): boolean {
+  return nowMs - Date.parse(instant) >= TOO_OLD_MS;
+}
+
+/** What a half-day's temperature is: the night's low, today's high or tomorrow's. */
+function nameTemperature(
+  { isDay, startsAt }: ForecastPeriod,
+  nowMs: number,
+): string {
+  if (!isDay) return 'Low';
+  return isSameDay(Date.parse(startsAt), nowMs) ? 'High' : 'Tomorrow';
+}
+
+/** The hours that aren't over, this one first. */
+function listHoursToCome(
+  hours: readonly ForecastHour[],
+  nowMs: number,
+): readonly ForecastHour[] {
+  return hours.filter(
+    ({ startsAt }) => Date.parse(startsAt) + AN_HOUR_MS > nowMs,
+  );
+}
+
+function hasBegun({ startsAt }: ForecastHour, nowMs: number): boolean {
+  return Date.parse(startsAt) <= nowMs;
+}
+
+function isWet({ precipitationChance }: ForecastHour): boolean {
+  return precipitationChance >= LIKELY_CHANCE;
+}
+
+/** Whether an hour is one of the next HOURS_AHEAD, counted by the clock, because the list can have gaps. */
+function isSoon({ startsAt }: ForecastHour, nowMs: number): boolean {
+  const thisHourMs = nowMs - (nowMs % AN_HOUR_MS);
+  return Date.parse(startsAt) < thisHourMs + HOURS_AHEAD * AN_HOUR_MS;
+}
+
+/** When a wet stretch starts or, once it has, when it ends, unless it outlasts the forecast and has no first dry hour. */
+function describeStretch(
+  first: ForecastHour,
+  firstDry: ForecastHour | undefined,
+  nowMs: number,
+): string {
+  if (!hasBegun(first, nowMs)) {
+    return `from ${describeMoment(Date.parse(first.startsAt), nowMs)}`;
+  }
+  if (firstDry === undefined) return 'for the next day';
+  return `until ${describeMoment(Date.parse(firstDry.startsAt), nowMs)}`;
+}
+
+/** What falls in these hours, the most serious of it, and rain when their conditions don't say. */
+function nameWhatFalls(hours: readonly ForecastHour[]): string {
+  const has = (sought: string) =>
+    hours.some(({ condition }) => condition === sought);
+  if (has('storm')) return 'Storms';
+  if (has('ice')) return 'Ice';
+  if (has('snow')) return has('rain') ? 'Rain and snow' : 'Snow';
+  return 'Rain';
+}
+
+/** A day's light from sunrise on, or undefined once it's over and on a day without it. */
+function describeMorningLight(
+  { sunrise, morningGoldEnds }: DayLight,
+  nowMs: number,
+): string | undefined {
+  if (sunrise === null || morningGoldEnds === null) return undefined;
+  const riseMs = Date.parse(sunrise);
+  const endMs = Date.parse(morningGoldEnds);
+  if (endMs <= nowMs) return undefined;
+  const end = describeShortTime(endMs);
+  return riseMs <= nowMs
+    ? `Golden hour until ${end}`
+    : `Sunrise ${describeShortTime(riseMs)}${DOT}golden until ${end}`;
+}
+
+/** A day's light until sunset, as describeMorningLight says its morning's. */
+function describeEveningLight(
+  { eveningGoldStarts, sunset }: DayLight,
+  nowMs: number,
+): string | undefined {
+  if (eveningGoldStarts === null || sunset === null) return undefined;
+  const startMs = Date.parse(eveningGoldStarts);
+  const setMs = Date.parse(sunset);
+  if (setMs <= nowMs) return undefined;
+  const start = startMs <= nowMs ? 'now' : describeShortTime(startMs);
+  return `Golden hour ${start}${DOT}sunset ${describeShortTime(setMs)}`;
+}

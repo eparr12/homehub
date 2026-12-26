@@ -3,7 +3,7 @@ import { expect, test } from './fixtures.ts';
 import { ANY_TEST_SERVER_ORIGIN } from './test-server.ts';
 
 const HEALTH_URL = `${ANY_TEST_SERVER_ORIGIN}/api/health`;
-// Offline, the status tile's request for /api/health fails, in whichever
+// Offline, the status line's request for /api/health fails, in whichever
 // words the browser uses: Chromium says net::ERR_INTERNET_DISCONNECTED, and
 // WebKit "WebKit encountered an internal error". Besides the sync's below,
 // any other resource that fails, such as one missing from the precache,
@@ -32,6 +32,10 @@ const PHOTOS_PATH = '/api/photos';
 const PHOTOS_URL = `${ANY_TEST_SERVER_ORIGIN}${PHOTOS_PATH}`;
 const PHOTOS_UNREACHABLE = new RegExp(
   `^console error at ${PHOTOS_URL}: Failed to load resource: `,
+);
+// And the weather's, which the wall alone makes.
+const WEATHER_UNREACHABLE = new RegExp(
+  `^console error at ${ANY_TEST_SERVER_ORIGIN}/api/weather: Failed to load resource: `,
 );
 const EVENTS_PATH = '/api/events';
 const PULL_PATH = '/api/grocery/sync/pull';
@@ -123,6 +127,7 @@ test('loads the app offline after one visit', async ({
   expectProblem(SYNC_UNREACHABLE);
   expectProblem(THEME_UNREACHABLE);
   expectProblem(PHOTOS_UNREACHABLE);
+  expectProblem(WEATHER_UNREACHABLE);
   await context.setOffline(true);
   // In a page of its own, opened offline, so that the server has answered none
   // of its requests.

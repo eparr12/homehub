@@ -182,7 +182,7 @@ Failures are logged once, with structure, and every request can be traced throug
 - **OBS-3** Never swallow an error. Catch only what you can handle, and log an error once, where it's handled.
 - **OBS-4** Unhandled errors go through `app.onError`, which logs them and returns Problem Details. An unhandled rejection or exception at process level is logged and exits, and Docker restarts the container.
 - **OBS-5** Every request gets a request ID that appears in its log lines and in any error response.
-- **OBS-6** GET /api/health reports the version (Git commit), database status and the times of the last photo scan and backup, and the wall's status tile shows them.
+- **OBS-6** GET /api/health reports the version (Git commit), database status and the times of the last photo scan and backup, and the wall's status line shows them.
 - **OBS-7 (SHOULD)** Log counts and durations for each sync push and pull and each processed photo, so a shopping trip can be reconstructed from the logs.
 
 ## Documentation
