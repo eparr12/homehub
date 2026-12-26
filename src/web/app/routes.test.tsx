@@ -22,6 +22,7 @@ import type { MetaRow } from '../data/grocery-db.ts';
 import { createTestAppData, type TestAppData } from '../data/test-app-data.ts';
 import { fakeTimersForDexie } from '../data/test-support.ts';
 import { settleUntil } from '../features/grocery/test-support.tsx';
+import { photo, readReach } from '../features/photos/test-support.ts';
 import {
   AppUpdates,
   type BrowserPage,
@@ -448,6 +449,56 @@ describe('the phone layout', () => {
       title: within(view).getByRole('heading', { level: 1 }).textContent,
       holidays: within(view).getAllByRole('listitem').length,
     }).toEqual({ title: 'Holidays', holidays: 1 });
+  });
+
+  // The prompt too: it lies under the photo, where a Tab would still reach it.
+  it('has its header, its Reload prompt and its navigation in reach, but for as long as a photo is open', async () => {
+    const app = createTestAppData();
+    await app.db.meta.put({ key: 'photos', value: [photo(1)] });
+    await renderRoute('/photos', { app });
+    reportNewVersion();
+    const all = [
+      'Wall',
+      'Reload',
+      'Photo 1 of 1',
+      'Groceries',
+      'Photos',
+      'Holidays',
+    ];
+    await settleUntil(() => readReach().length === all.length);
+    const before = readReach();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Photo 1 of 1' }));
+    await settleUntil(() => screen.queryByRole('dialog') !== null);
+    const whileOpen = readReach();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await settleUntil(() => screen.queryByRole('dialog') === null);
+
+    expect({ before, whileOpen, after: readReach() }).toEqual({
+      before: all,
+      whileOpen: ['Favorite', 'Remove', 'Close'],
+      after: all,
+    });
+  });
+
+  // The error page says to pick a view below, which nobody can while the
+  // address is a photo's.
+  it('has its navigation in reach once the gallery has thrown under an open photo', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = createTestAppData();
+    const refuse = () => {
+      throw new Error('Internal error');
+    };
+    app.db.meta.hook('reading', refuse);
+
+    await renderRoute(`/photos/${photo(1).id}`, { app });
+    await settleUntil(
+      () => screen.queryByText('Something went wrong') !== null,
+    );
+    // The database's own check, as the test ends, reads it too.
+    app.db.meta.hook('reading').unsubscribe(refuse);
+
+    expect(readReach()).toEqual(['Wall', 'Groceries', 'Photos', 'Holidays']);
   });
 
   it('keeps the navigation when a view throws', async () => {

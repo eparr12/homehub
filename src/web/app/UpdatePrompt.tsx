@@ -1,4 +1,4 @@
-import { FOCUS_RING } from '../components/focus-ring.ts';
+import { BUTTON } from '../components/buttons.ts';
 import { useAppUpdate } from './AppUpdates.tsx';
 
 /**
@@ -17,7 +17,7 @@ export function UpdatePrompt() {
           <button
             type="button"
             onClick={apply}
-            className={`min-h-12 min-w-12 rounded-lg bg-text px-4 font-semibold text-surface ${FOCUS_RING} focus-visible:outline-offset-2`}
+            className={`${BUTTON} min-h-12 min-w-12`}
           >
             Reload
           </button>

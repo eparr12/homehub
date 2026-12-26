@@ -10,6 +10,7 @@ import { useClockStep } from '../../data/use-clock-step.ts';
 import { usePhotos } from '../../data/use-photos.ts';
 import { useThemeAnswer } from '../../data/use-theme-answer.ts';
 import { useWallPhotoLoader } from '../../data/use-wall-photo-loader.ts';
+import { LOADING_PHOTOS, NO_PHOTOS, PHOTOS_OUT_OF_REACH } from './messages.ts';
 import {
   PhotoRotationContext,
   usePhotoRotation,
@@ -91,12 +92,8 @@ function explainNoSlide(
   photos: SlideOrMessageProps['photos'],
   slide: Slide | null | undefined,
 ): string {
-  if (photos?.length === 0) {
-    return 'No photos yet. One saved from Lightroom into the HomeHub inbox shows here within minutes.';
-  }
+  if (photos?.length === 0) return NO_PHOTOS;
   // The device has never had a list, or could load none of its photos.
-  if (photos === null || slide === null) {
-    return 'The photos appear once this device reaches the server.';
-  }
-  return 'Loading the photos…';
+  if (photos === null || slide === null) return PHOTOS_OUT_OF_REACH;
+  return LOADING_PHOTOS;
 }

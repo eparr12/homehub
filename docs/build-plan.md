@@ -954,27 +954,7 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 **Why:** this is the feature your wife will judge, so framing and pacing matter.
 
-**Prompt (plan mode):**
-
-```text
-Build the photo tile and phone gallery per the Photos requirements and
-display rules in docs/project-overview.md: landscape as hero; portraits
-always in pairs, sharing a season, a holiday or a keyword when possible;
-the placard (camera, focal length, aperture, shutter speed, ISO,
-keywords, each only when the photo has it) on a semi-opaque gradient; a
-photo 4 times as likely while a theme or season it belongs to is active,
-by the day it was taken or by a keyword, and favorites twice as likely; a
-30 s opacity crossfade with the next image decoded before it shows. On
-phones, a thumbnail grid that opens a full-screen view, with a heart that
-marks a favorite and a Remove button.
-Step 5.3 left the whole photo list in each device's database, in meta's
-photos row, the newest photo last, for a hook in src/web/data to read
-(WEB-4), and photoImagePath in src/shared/photos.ts names each image.
-While the server can't be reached, the rotation passes over a photo whose
-wall version isn't on the device. A device asks for the list only every
-five minutes, so a heart and a Remove need a way to reach the other
-devices sooner, such as an event.
-```
+**Built:** in four pull requests. The first (#81) decides which photo the wall shows next: a photo is 4 times as likely while a theme that it belongs to is active, and a favorite twice as likely. The second (#83) is the wall's Photos card: a landscape from edge to edge or two portraits side by side, each photo with its placard on a gradient, for 30 s, and then the next slide, loaded and decoded ahead of its turn, fades in over it. A tap shows the same slide at the screen's full height. The third (#84) gives a photo a heart or takes it out of the rotation, with PATCH /api/photos/:id and actions that ask the server first. The fourth (#86) is the phone's gallery: a grid of thumbnails, the newest first, and over it the photo that's open, with a heart, Remove and Close, and with Put back in a note after a Remove. Five things differ from the plan. The inside of the Photos card is exactly 3 by 2, so that a landscape fills it, and the Countdown card has the room that's left beside it. No turn is drawn by lot, because a draw shows one photo twice within minutes and leaves another out for hours: each photo has a wait that runs down, and the one whose wait is over first shows. The season counts under a holiday too, so on Dec 23 the photos of christmas and those of winter both come up more often. A removed photo that's saved from Lightroom again comes back. And an event tells every device that photos have changed, so a heart or a Remove shows everywhere within moments, and not only at each device's next look at the list, up to five minutes later.
 
 **You:** watch a full rotation on the UPERFECT with your wife, and adjust the pacing and placard together.
 
@@ -1000,6 +980,8 @@ file. The server writes each upload into the inbox under a name of its
 own, which starts with a dot until the file is whole. The photo's own name
 goes on with it as text, never as a file name or a path (SEC-5), because
 another save of a photo is told by its name. The scanner handles the rest.
+Step 5.4 left it an event: the scan tells every device of a new photo, so
+the wall can show one within its next turn.
 ```
 
 **You:** tag v0.5.0.
