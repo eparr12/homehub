@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { openWithAnswer } from './countdown.ts';
 import { expect, test } from './fixtures.ts';
 import { findViolations, readOverflow } from './page-checks.ts';
@@ -27,6 +27,10 @@ const LONGEST_TEXTS = [
   'Sunrise 10:49 AM · golden until 11:37 AM',
   'Last updated 5:44 PM',
 ];
+// What a browser's own bars can leave of the wall's 1080 px, which is too low
+// for the longest card.
+const LOW_WINDOW = { width: 1920, height: 1003 };
+const STATUS_LINE_PX = 48;
 
 // The card's time and moments are the device's own, so the wall is at home.
 test.use({ timezoneId: 'America/New_York' });
@@ -34,11 +38,7 @@ test.use({ timezoneId: 'America/New_York' });
 test('keeps every line of the Weather card whole and clear of its edge, with all of them there at their longest, on a page that never scrolls and has no axe violation', async ({
   page,
 }) => {
-  await answerWeather(page, LONGEST_WEATHER);
-  const themes = answerWith(findTheme('christmas'));
-  await openWithAnswer(page, '/wall', themes, AT_THE_LONGEST_WEATHER);
-  const card = page.getByRole('region', { name: 'Weather' });
-  await expect(card.getByText('Last updated')).toBeVisible();
+  const card = await openLongestCard(page);
 
   const texts = await measureTexts(card);
 
@@ -56,6 +56,34 @@ test('keeps every line of the Weather card whole and clear of its edge, with all
     violations: [],
   });
 });
+
+test("keeps the status line at the bottom of a window that's too low for the longest Weather card, whose lines all stay on it", async ({
+  page,
+}) => {
+  await page.setViewportSize(LOW_WINDOW);
+  const card = await openLongestCard(page);
+
+  const line = await page.getByRole('region', { name: 'Status' }).boundingBox();
+  const texts = await measureTexts(card);
+
+  expect({
+    line: { top: line?.y, height: line?.height },
+    offTheCard: texts.filter(({ bottom }) => bottom < 0),
+  }).toEqual({
+    line: { top: LOW_WINDOW.height - STATUS_LINE_PX, height: STATUS_LINE_PX },
+    offTheCard: [],
+  });
+});
+
+/** Opens the wall with every line of the Weather card there, each at its longest, and returns the card. */
+async function openLongestCard(page: Page): Promise<Locator> {
+  await answerWeather(page, LONGEST_WEATHER);
+  const themes = answerWith(findTheme('christmas'));
+  await openWithAnswer(page, '/wall', themes, AT_THE_LONGEST_WEATHER);
+  const card = page.getByRole('region', { name: 'Weather' });
+  await expect(card.getByText('Last updated')).toBeVisible();
+  return card;
+}
 
 /**
  * Each text on the card, in the page's order, and how far before the card's
