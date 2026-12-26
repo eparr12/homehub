@@ -12,6 +12,11 @@ import {
   createPhotoChangeRequest,
   type PhotoActions,
 } from './photo-actions.ts';
+import {
+  createPhotoUploadRequest,
+  createPhotoUploads,
+  type PhotoUploads,
+} from './photo-uploads.ts';
 import { createSyncApi } from './sync-api.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import { createSyncEvents, type EventStream } from './sync-events.ts';
@@ -64,6 +69,8 @@ export interface AppData {
   readonly db: GroceryDb;
   readonly actions: GroceryActions;
   readonly photoActions: PhotoActions;
+  /** This page's one queue, so that the uploads go on while another view is open. */
+  readonly photoUploads: PhotoUploads;
   readonly sync: SyncManager;
   /** The clock startAppData was given, which the screens read through useNow and useClockStep (TS-8). */
   readonly now: Now;
@@ -81,7 +88,8 @@ const KEEP_STORAGE_FAILED = 'persistent storage request failed';
  * at once. The event stream follows the sync: each sync that goes through
  * opens one when none is open, and the stream asks for a sync as it opens and
  * whenever the list changes, and for the photo list whenever photos change. The
- * photos' actions wait for no sync and ask for none.
+ * photos' actions and uploads wait for no sync and ask for none, and an upload
+ * asks for no list either: the server says when the photo is in it.
  */
 export function startAppData({
   page,
@@ -130,10 +138,19 @@ export function startAppData({
     onChanged: onPhotosChanged,
     logError,
   });
+  const photoUploads = createPhotoUploads(createPhotoUploadRequest(apiClient));
   askToKeepStorage(storage, logWarning);
   events.start();
   sync.start();
-  return { db, actions, photoActions, sync, now, loadWallPhoto };
+  return {
+    db,
+    actions,
+    photoActions,
+    photoUploads,
+    sync,
+    now,
+    loadWallPhoto,
+  };
 }
 
 /**
