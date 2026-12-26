@@ -26,10 +26,22 @@ export const MAX_PHOTO_FILE_BYTES = MAX_PHOTO_FILE_MB * 1024 * 1024;
 // an SVG can name other files, so nothing else gets that far (SEC-5).
 const JPEG_START = [0xff, 0xd8, 0xff];
 
+/** How many of a file's bytes isJpeg reads. */
+export const JPEG_START_BYTES = JPEG_START.length;
+
 /** Whether a file is a JPEG, by its first bytes and never by its name. */
 export function isJpeg(bytes: Uint8Array): boolean {
   return JPEG_START.every((byte, index) => bytes[index] === byte);
 }
+
+/**
+ * The answer of POST /api/photos/upload: HomeHub has the file. What it makes of
+ * it, the next scan finds out. A field that it doesn't know is dropped, as in
+ * photoFlagsSchema.
+ */
+export const photoReceivedSchema = z.object({ status: z.literal('received') });
+
+export type PhotoReceived = z.infer<typeof photoReceivedSchema>;
 
 /**
  * How a photo stands: the answer of PATCH /api/photos/:id. A field that it

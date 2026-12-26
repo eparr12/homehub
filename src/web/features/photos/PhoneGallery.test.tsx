@@ -33,6 +33,7 @@ const FAVORITE = 'Favorite';
 const REMOVE = 'Remove';
 const CLOSE = 'Close';
 const PUT_BACK = 'Put back';
+const ADD_PHOTOS = 'Add photos';
 const THE_BUTTONS = [FAVORITE, REMOVE, CLOSE];
 
 const GALLERY = '/photos';
@@ -434,6 +435,27 @@ describe('an open photo', () => {
   });
 });
 
+describe('a picture of the gallery', () => {
+  // A picture that's dragged brings a file with it, so one that was dropped on
+  // the page by accident would be on the list of uploads.
+  it("can't be dragged, neither in the grid nor open", async () => {
+    await openGallery([photo(1), photo(2)]);
+    await openFromGrid(1);
+
+    const pictures = [...document.querySelectorAll('img')].map((image) => ({
+      version: image.getAttribute('src')?.split('/').at(-1),
+      draggable: image.getAttribute('draggable'),
+    }));
+
+    expect(pictures).toEqual([
+      { version: 'thumb.webp', draggable: 'false' },
+      { version: 'thumb.webp', draggable: 'false' },
+      { version: 'thumb.webp', draggable: 'false' },
+      { version: 'wall.webp', draggable: 'false' },
+    ]);
+  });
+});
+
 describe('closing a photo', () => {
   it.each([
     {
@@ -459,7 +481,7 @@ describe('closing a photo', () => {
         ...(await readWayBack(gallery)),
       }).toEqual({
         isThumbnailFocused: true,
-        inReach: ['Photo 1 of 3', 'Photo 2 of 3', 'Photo 3 of 3'],
+        inReach: [ADD_PHOTOS, 'Photo 1 of 3', 'Photo 2 of 3', 'Photo 3 of 3'],
         at: GALLERY,
         backLeadsTo: ANOTHER_VIEW,
       });
@@ -554,7 +576,7 @@ describe('closing a photo', () => {
         ...(await readWayBack(gallery)),
       }).toEqual({
         grid: [2],
-        inReach: ['Photo 1 of 1'],
+        inReach: [ADD_PHOTOS, 'Photo 1 of 1'],
         at: GALLERY,
         backLeadsTo: ANOTHER_VIEW,
       });
@@ -712,7 +734,7 @@ describe('Remove', () => {
     }).toEqual({
       sent: [{ id: testId(2), isRemoved: true }],
       isPutBackFocused: true,
-      inReach: ['Photo 1 of 2', 'Photo 2 of 2', PUT_BACK],
+      inReach: [ADD_PHOTOS, 'Photo 1 of 2', 'Photo 2 of 2', PUT_BACK],
       alert: '',
     });
   });
@@ -858,7 +880,7 @@ describe('the note of a removed photo', () => {
 
     expect({ status: readStatus(), inReach: readReach() }).toEqual({
       status: NO_PHOTOS,
-      inReach: [PUT_BACK],
+      inReach: [ADD_PHOTOS, PUT_BACK],
     });
   });
 

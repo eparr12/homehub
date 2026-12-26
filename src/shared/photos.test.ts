@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   isJpeg,
+  JPEG_START_BYTES,
   photoChangeSchema,
   photoFlagsSchema,
   photoImagePath,
+  photoReceivedSchema,
 } from './photos.ts';
 
 const PHOTO_ID = '01a30b52-7c1e-7d3a-9b4f-2e6a8c0d5f17';
@@ -49,6 +51,32 @@ describe('isJpeg', () => {
   ])('takes $what for no JPEG', ({ bytes }) => {
     expect(isJpeg(Uint8Array.from(bytes))).toBe(false);
   });
+
+  it('needs JPEG_START_BYTES of a JPEG, and not one fewer', () => {
+    const jpeg = Uint8Array.from([255, 216, 255, 224, 0]);
+
+    const enough = isJpeg(jpeg.slice(0, JPEG_START_BYTES));
+    const oneFewer = isJpeg(jpeg.slice(0, JPEG_START_BYTES - 1));
+
+    expect({ enough, oneFewer }).toEqual({ enough: true, oneFewer: false });
+  });
+});
+
+describe('photoReceivedSchema', () => {
+  it("reads the answer to an upload, and drops a field that it doesn't know", () => {
+    const answer = { status: 'received', waiting: 3 };
+
+    expect(photoReceivedSchema.parse(answer)).toStrictEqual({
+      status: 'received',
+    });
+  });
+
+  it.each([{}, { status: 'refused' }])(
+    "refuses %j, which doesn't say that the photo has arrived",
+    (answer) => {
+      expect(photoReceivedSchema.safeParse(answer).success).toBe(false);
+    },
+  );
 });
 
 // The route's tests refuse each kind of body that isn't one (routes.test.ts).

@@ -11,6 +11,7 @@ import {
   MAX_PHOTO_FILE_MB,
   PHOTO_VERSIONS,
   photoChangeSchema,
+  type PhotoReceived,
 } from '../../../shared/photos.ts';
 import { problem } from '../../middleware/errors.ts';
 import type { IdentifiedEnv } from '../../middleware/identity.ts';
@@ -143,7 +144,8 @@ export function createPhotoUploadRoutes(receiveUpload: ReceiveUpload) {
         name: photo.name,
       });
       if (!ok) return problem(c, HTTP_UNSUPPORTED_MEDIA_TYPE, NOT_A_JPG_REASON);
-      return c.json({ status: 'received' }, HTTP_OK);
+      const received: PhotoReceived = { status: 'received' };
+      return c.json(received, HTTP_OK);
     },
   );
 }

@@ -24,6 +24,7 @@ import {
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
   testId,
+  testJpg,
 } from './test-support.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
 import { useClockStep } from './use-clock-step.ts';
@@ -33,6 +34,7 @@ import { useGroceryItems } from './use-grocery-items.ts';
 import { useItemName } from './use-item-name.ts';
 import { useNow } from './use-now.ts';
 import { usePhotoActions } from './use-photo-actions.ts';
+import { usePhotoUploads } from './use-photo-uploads.ts';
 import { usePhotos } from './use-photos.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useStaples } from './use-staples.ts';
@@ -806,6 +808,39 @@ describe('usePhotoActions', () => {
   });
 });
 
+describe('usePhotoUploads', () => {
+  it("hands back how the page's own queue stands, each time that it changes, with the queue's own functions", async () => {
+    const app = createTestAppData();
+    const { add, tryAgain, forgetEnded } = app.photoUploads;
+    const { result } = renderWithData(app, usePhotoUploads);
+    const atFirst = result.current;
+
+    act(() => {
+      add([testJpg('a.jpg')]);
+    });
+    const added = result.current;
+    await waitFor(() => {
+      expect(result.current.uploads[0]?.status).toBe('uploaded');
+    });
+
+    const functions = { add, tryAgain, forgetEnded };
+    const upload = { number: 1, name: 'a.jpg' };
+    expect({ atFirst, added, then: result.current }).toEqual({
+      atFirst: { uploads: [], hasStopped: false, ...functions },
+      added: {
+        uploads: [{ ...upload, status: 'waiting' }],
+        hasStopped: false,
+        ...functions,
+      },
+      then: {
+        uploads: [{ ...upload, status: 'uploaded' }],
+        hasStopped: false,
+        ...functions,
+      },
+    });
+  });
+});
+
 describe('useWallPhotoLoader', () => {
   it("hands back the data layer's own loader", () => {
     const app = createTestAppData();
@@ -1016,6 +1051,7 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'usePhotos', useHook: usePhotos },
     { name: 'usePhotoActions', useHook: usePhotoActions },
+    { name: 'usePhotoUploads', useHook: usePhotoUploads },
     { name: 'useWallPhotoLoader', useHook: useWallPhotoLoader },
     { name: 'useNow', useHook: () => useNow(REFRESH_MS) },
     { name: 'useClockStep', useHook: () => useClockStep(STEP_MS) },

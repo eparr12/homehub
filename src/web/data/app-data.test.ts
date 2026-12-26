@@ -31,6 +31,7 @@ import {
   TEST_DEVICE_NAME,
   TEST_SHORT_NAME,
   testId,
+  testJpg,
 } from './test-support.ts';
 import type { LoadWallPhoto } from './wall-photo-loader.ts';
 
@@ -79,6 +80,7 @@ const OK = { ok: true } as const;
 // A photo on the device, and the request for a change of it.
 const PHOTO = { id: testId(1), isFavorite: false, orientation: 'portrait' };
 const CHANGE_THE_PHOTO = `PATCH /api/photos/${PHOTO.id}`;
+const UPLOAD_A_PHOTO = 'POST /api/photos/upload';
 // The data layer hands it on, and never calls it.
 const LOAD_WALL_PHOTO: LoadWallPhoto = () => Promise.resolve(true);
 
@@ -121,8 +123,8 @@ function describeRequest(request: Request): string {
 /**
  * A fetch that plays the server and keeps each request it's sent: it answers
  * /api/me, reads each push with the shared push schema and answers every
- * mutation applied, answers a pull with an empty page, and says of PHOTO that
- * it's a favorite.
+ * mutation applied, answers a pull with an empty page, says of PHOTO that it's
+ * a favorite, and takes every upload.
  */
 function createTestServer() {
   const requests: string[] = [];
@@ -154,6 +156,8 @@ function createTestServer() {
       }
       case CHANGE_THE_PHOTO:
         return Response.json({ isFavorite: true, isRemoved: false });
+      case UPLOAD_A_PHOTO:
+        return Response.json({ status: 'received' });
       default:
         return new Response(null, { status: HTTP_NOT_FOUND });
     }
@@ -710,5 +714,24 @@ describe("startAppData and the photos' actions", () => {
       errors: app.logError.mock.calls,
       warnings: app.logWarning.mock.calls,
     }).toEqual({ errors: [[PHOTO_NOT_KEPT, diskFull]], warnings: [] });
+  });
+});
+
+describe("startAppData and the page's uploads", () => {
+  // The photo is in the list only after the next scan, and then an event says
+  // so.
+  it('sends a photo through the client it was given, and asks for no photo list', async () => {
+    const app = startTestApp();
+    await synced(app.db);
+
+    app.photoUploads.add([testJpg('a.jpg')]);
+    await until(
+      () => app.photoUploads.state().uploads[0]?.status === 'uploaded',
+    );
+
+    expect({
+      requests: app.server.requests,
+      photosAsks: app.photosAsks,
+    }).toEqual({ requests: [...FIRST_SYNC, UPLOAD_A_PHOTO], photosAsks: [] });
   });
 });

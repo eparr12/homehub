@@ -896,7 +896,7 @@ the banner with Playwright.
 
 **Why:** real use exposes rough edges that are cheap to fix while the code is fresh.
 
-**You:** have Claude fix what real trips revealed, run /standards-review in a fresh session, update any ADRs, and tag v0.4.0.
+**You:** have Claude fix what real trips revealed, run /standards-review in a fresh session, update any ADRs, and tag the next minor version.
 
 **Done when:** the wall is your main way of adding items, and Shopping Mode works on real trips. This is the Phase 4 gate.
 
@@ -971,20 +971,9 @@ Phase 5 brings your wife's photography to the wall: the photos she saves from Li
 
 **Why:** it's the backup path for when she's on another computer.
 
-**Prompt:**
+**Built:** in two pull requests, the server's half and the app's. The first (#89) is POST /api/photos/upload, which takes one JPG of at most 50 MB, told by its first bytes, and puts it into the inbox under a name of the server's own. The photo's own name goes along in a text file, because another save of a photo is told by its name. The next scan makes a photo of it, as of any other file there, and tells every device. The second (#91) is the Photos view's Add photos button, the whole page as a drop zone, and a list that says how each file stands. The device looks at each file first, and doesn't send one that's too large, no JPG or can't be read, as a folder can't. When one doesn't go through, as with no signal, they all stop until someone taps Try again. Three things differ from the plan. There's a button beside the drop zone, on the phones too, because a photo saved from Lightroom on a phone can be added there. Each request has one photo, and the next goes once it's answered, so one that fails costs only itself. And a deploy no longer waits for a slow request: six seconds after the server is told to stop, it closes every connection that's left, or a photo on a slow line would hold it.
 
-```text
-Add POST /api/photos/upload (multipart, bodyLimit 50 MB per file, JPEG
-only, checked by its first bytes) and a drop zone with a status for each
-file. The server writes each upload into the inbox under a name of its
-own, which starts with a dot until the file is whole. The photo's own name
-goes on with it as text, never as a file name or a path (SEC-5), because
-another save of a photo is told by its name. The scanner handles the rest.
-Step 5.4 left it an event: the scan tells every device of a new photo, so
-the wall can show one within its next turn.
-```
-
-**You:** tag v0.5.0.
+**You:** tag the next minor version.
 
 **Done when:** a dropped photo joins the rotation within about a minute. With steps 5.1 to 5.4, this is the Phase 5 gate.
 

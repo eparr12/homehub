@@ -3,6 +3,7 @@ import { expect, onTestFinished } from 'vitest';
 import type { AppData } from './app-data.ts';
 import { createFakeServer, type FakeServer } from './fake-server.ts';
 import { createGroceryActions } from './grocery-actions.ts';
+import { createPhotoUploads } from './photo-uploads.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import {
   createSyncManager,
@@ -13,6 +14,7 @@ import {
   createTestClock,
   createTestDb,
   createTestIds,
+  PHOTO_RECEIVED,
   type TestClock,
 } from './test-support.ts';
 
@@ -39,8 +41,8 @@ const MAX_TURNS = 1_000;
  * its manager syncs only when the test asks: nothing starts it, and the
  * actions ask for no sync. Its page is visible until the test finishes, so a
  * heartbeat after that does nothing, and a sync that throws fails the test.
- * Every photo loads at once, and every change to one goes through and changes
- * nothing. Call it inside a test.
+ * Every photo loads at once, every change to one goes through and changes
+ * nothing, and so does every upload. Call it inside a test.
  */
 export function createTestAppData(): TestAppData {
   const db = createTestDb();
@@ -93,6 +95,7 @@ export function createTestAppData(): TestAppData {
       remove: () => Promise.resolve(true),
       putBack: () => Promise.resolve(true),
     },
+    photoUploads: createPhotoUploads(() => Promise.resolve(PHOTO_RECEIVED)),
     sync,
     now: clock.now,
     loadWallPhoto: () => Promise.resolve(true),

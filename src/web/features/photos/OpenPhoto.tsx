@@ -179,16 +179,22 @@ const WHOLE = 'absolute inset-0 size-full object-contain';
 /**
  * The photo's thumbnail, and its wall version over it once that has come, which
  * without a signal may be never. What we know of the photo is in its placard,
- * so neither has a text of its own.
+ * so neither has a text of its own. Neither can be dragged, as in the grid.
  */
 function WholePhoto({ id }: { readonly id: string }) {
   const [hasWallVersion, setHasWallVersion] = useState(false);
   return (
     <div className="relative min-h-0 min-w-0 flex-1">
-      <img src={photoImagePath(id, 'thumb')} alt="" className={WHOLE} />
+      <img
+        src={photoImagePath(id, 'thumb')}
+        alt=""
+        draggable={false}
+        className={WHOLE}
+      />
       <img
         src={photoImagePath(id, 'wall')}
         alt=""
+        draggable={false}
         hidden={!hasWallVersion}
         onLoad={() => {
           setHasWallVersion(true);
