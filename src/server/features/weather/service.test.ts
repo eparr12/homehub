@@ -130,10 +130,29 @@ const RADAR = {
       path: '/media/weather/radar-1798160388000.webp',
     },
   ],
+  // Made of the newest, one for each five minutes after it.
+  ahead: [
+    ['2026-12-25T01:04:48.000Z', '1798160688000'],
+    ['2026-12-25T01:09:48.000Z', '1798160988000'],
+    ['2026-12-25T01:14:48.000Z', '1798161288000'],
+    ['2026-12-25T01:19:48.000Z', '1798161588000'],
+    ['2026-12-25T01:24:48.000Z', '1798161888000'],
+    ['2026-12-25T01:29:48.000Z', '1798162188000'],
+    ['2026-12-25T01:34:48.000Z', '1798162488000'],
+    ['2026-12-25T01:39:48.000Z', '1798162788000'],
+    ['2026-12-25T01:44:48.000Z', '1798163088000'],
+    ['2026-12-25T01:49:48.000Z', '1798163388000'],
+    ['2026-12-25T01:54:48.000Z', '1798163688000'],
+    ['2026-12-25T01:59:48.000Z', '1798163988000'],
+  ].map(([at = '', ms = '']) => ({
+    at,
+    path: `/media/weather/ahead-1798160388000-${ms}.webp`,
+  })),
 };
-// The edges of the box that the radar's pictures show, which has the home in
-// its middle.
-const BOX = /8730225|4551755|8421882|4860099/;
+// The edges of the boxes that the map and NOAA's pictures show, which both have
+// the home in their middle.
+const MAP_BOX = /8730225|4551755|8421882|4860099/;
+const RADAR_BOX = /8897135|4384846|8254972|5027009/;
 
 type Answer = (request: Request) => Response | Promise<Response>;
 
@@ -192,13 +211,15 @@ function updatesAgain(what: string): unknown {
 }
 
 /** Answers as the map's service and NOAA do, with a list of two times. */
-const answerRadar: Answer = async ({ url }) =>
-  new Response(url.endsWith('GetCapabilities') ? RADAR_TIMES : await makePng());
+const answerRadar: Answer = async ({ url }) => {
+  if (url.endsWith('GetCapabilities')) return new Response(RADAR_TIMES);
+  return new Response(await makePng(MAP_BOX.test(url) ? 702 : 1462));
+};
 
-/** A picture as small as one can be. */
-function makePng(): Promise<Buffer<ArrayBuffer>> {
+/** A picture of so many pixels each way, in a gray, which is no rain. */
+function makePng(px: number): Promise<Buffer<ArrayBuffer>> {
   return sharp({
-    create: { width: 1, height: 1, channels: 3, background: '#808080' },
+    create: { width: px, height: px, channels: 3, background: '#808080' },
   })
     .png()
     .toBuffer();
@@ -677,32 +698,44 @@ describe("the weather service's radar", () => {
 
   // Each request says where the home is but the one for the times, and a
   // service can repeat it in its answer.
-  it.each<{ what: string; answer: Answer; message: string }>([
+  const FAILURES: readonly { what: string; answer: Answer; says: string }[] = [
     {
       what: 'a refusal',
       answer: ({ url }) => new Response(url, { status: 400 }),
-      message: 'The map answered 400',
+      says: 'answered 400',
     },
     {
       what: 'a text in place of a picture',
       answer: ({ url }) => new Response(url),
-      message: "The map can't be read: It isn't a PNG",
+      says: "can't be read: It isn't a PNG",
     },
     {
       what: 'a failed connection',
       answer: () => Promise.reject(new TypeError('fetch failed')),
-      message: "The map didn't answer: fetch failed",
+      says: "didn't answer: fetch failed",
     },
-  ])(
-    'logs what went wrong with $what, and never where the home is',
-    async ({ answer, message }) => {
-      const { service, lines, texts, requests } = setUp(answer);
+  ];
+
+  it.each(
+    [
+      { asked: 'The map', box: MAP_BOX },
+      { asked: "The radar's picture", box: RADAR_BOX },
+    ].flatMap((request) =>
+      FAILURES.map((failure) => ({ ...request, ...failure })),
+    ),
+  )(
+    'logs "$asked $says" after $what, and never where the home is',
+    async ({ asked, box, answer, says }) => {
+      const { service, lines, texts, requests } = setUp((request) =>
+        box.test(request.url) ? answer(request) : answerRadar(request),
+      );
 
       await service.refreshRadar(neverAborts());
 
-      expect(requests[0]?.url).toMatch(BOX);
-      expect(lines).toEqual([notUpdated('radar', message)]);
-      expect(texts.join('')).not.toMatch(BOX);
+      expect(requests.at(-1)?.url).toMatch(box);
+      expect(lines).toEqual([notUpdated('radar', `${asked} ${says}`)]);
+      expect(texts.join('')).not.toMatch(MAP_BOX);
+      expect(texts.join('')).not.toMatch(RADAR_BOX);
     },
   );
 

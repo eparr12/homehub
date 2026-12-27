@@ -21,6 +21,7 @@ const HALF_A_DAY_MS = 12 * AN_HOUR_MS;
 const HOURS = 36;
 const HALF_DAYS = 14;
 const RADAR_FRAMES = 13;
+const PICTURES_AHEAD = 12;
 // As the server's pictures are.
 const PICTURE_PX = 702;
 // What the Weather Service calls the third Monday in February.
@@ -173,7 +174,7 @@ export async function answerWeather(
   }
 }
 
-/** A radar with a picture for each five minutes of the hour until that instant. */
+/** A radar with a picture for each five minutes of the hour until that instant, and of the hour after it. */
 function radarUntil(newest: string): Radar {
   return {
     mapPath: `${PICTURES_PATH}/map.webp`,
@@ -181,6 +182,11 @@ function radarUntil(newest: string): Radar {
       const at = after(newest, (index + 1 - RADAR_FRAMES) * FIVE_MINUTES_MS);
       const path = `${PICTURES_PATH}/radar-${String(Date.parse(at))}.webp`;
       return { at, path };
+    }),
+    ahead: Array.from({ length: PICTURES_AHEAD }, (_, index) => {
+      const at = after(newest, (index + 1) * FIVE_MINUTES_MS);
+      const name = ['ahead', Date.parse(newest), Date.parse(at)].join('-');
+      return { at, path: `${PICTURES_PATH}/${name}.webp` };
     }),
   };
 }
@@ -190,11 +196,13 @@ function radarUntil(newest: string): Radar {
  * river and two roads that cross at the home, with a ring around it, which
  * shows when the map isn't as wide as it's high, and on each picture a round
  * patch of rain, further to the right and in another color than on the one
- * before it. The newest has it over the home, whose dot has to show on it.
+ * before it. The newest has it over the home, whose dot has to show on it. In
+ * the next hour it goes on to the right, and keeps the newest's color.
  */
 async function drawRadar({
   mapPath,
   frames,
+  ahead,
 }: Radar): Promise<ReadonlyMap<string, Buffer>> {
   const map = await draw(`
     <rect width="702" height="702" fill="#dfeccb" />
@@ -203,9 +211,10 @@ async function drawRadar({
     <circle cx="351" cy="351" r="180" fill="none" stroke="#b5533c" stroke-width="6" />
   `);
   const rains = await Promise.all(
-    frames.map(async ({ path }, index) => {
+    [...frames, ...ahead].map(async ({ path }, index) => {
       const left = String(51 + index * 25);
-      const color = `rgb(${String(index * 20)}, ${String(250 - index * 15)}, 60)`;
+      const shade = Math.min(index, frames.length - 1);
+      const color = `rgb(${String(shade * 20)}, ${String(250 - shade * 15)}, 60)`;
       const rain = await draw(
         `<circle cx="${left}" cy="300" r="90" fill="${color}" />`,
       );

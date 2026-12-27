@@ -12,6 +12,7 @@ import type { CurrentWeather } from './service.ts';
 const WEATHER_PATH = '/api/weather';
 const MAP_PATH = '/media/weather/map.webp';
 const FRAME_PATH = '/media/weather/radar-1798135788000.webp';
+const AHEAD_PATH = '/media/weather/ahead-1798135788000-1798136088000.webp';
 
 // Identity's one fixed sentence.
 const NO_IDENTITY =
@@ -50,6 +51,7 @@ const WEATHER: CurrentWeather = {
       },
       { at: '2026-12-24T18:09:48.000Z', path: FRAME_PATH },
     ],
+    ahead: [{ at: '2026-12-24T18:14:48.000Z', path: AHEAD_PATH }],
   },
   sun: [],
 };
@@ -131,7 +133,7 @@ describe('GET /media/weather/:name', () => {
   // Any bytes, because the route hands on what the service has.
   const PICTURE = Buffer.from('a picture');
 
-  it.each([MAP_PATH, FRAME_PATH])(
+  it.each([MAP_PATH, FRAME_PATH, AHEAD_PATH])(
     'answers %s with its picture, for the browser to keep for an hour',
     async (path) => {
       const names: string[] = [];
@@ -169,6 +171,8 @@ describe('GET /media/weather/:name', () => {
     'radar-.webp',
     'radar-17981e5.webp',
     'radar-1798135788000.png',
+    'radar-1798135788000-1798136088000.webp',
+    'ahead-1798136088000.webp',
     '..%2Fmap.webp',
   ])('answers 404 for %s, which is no name of a picture', async (name) => {
     const app = await createTestApp({ weather: weatherWith(PICTURE) });

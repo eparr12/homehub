@@ -69,6 +69,21 @@ export function describeTime(nowMs: number): string {
   });
 }
 
+/**
+ * What time a picture of the radar shows, as 10:40 PM, and for one that's still
+ * to come as 10:40 PM · forecast.
+ */
+export function describeRadarTime({
+  at,
+  isAhead,
+}: {
+  readonly at: string;
+  readonly isAhead: boolean;
+}): string {
+  const time = describeTime(Date.parse(at));
+  return isAhead ? `${time}${DOT}forecast` : time;
+}
+
 /** The day by the device's clock, as Wednesday, Dec 23. */
 export function describeDay(nowMs: number): string {
   return new Date(nowMs).toLocaleDateString('en-US', {
