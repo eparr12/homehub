@@ -34,7 +34,7 @@ This changes two things that ADR-0014 says: that the loop has no forecast, and w
 
 **One motion for each part of the picture.** Storms on one picture can go different ways, and this could follow each. Measured at the same times, it did no better.
 
-**The loop as it was.** It can't be wrong. But whoever looks then goes by the newest picture, and by the table below that's further off than the forecast, more so with every quarter of an hour.
+**The loop as it was.** It can't be wrong. But whoever looks then goes by the newest picture, and by the table below that's further off than the forecast at each of its four times.
 
 ## Consequences
 
@@ -48,8 +48,9 @@ This changes two things that ADR-0014 says: that the loop has no forecast, and w
   | 60 | 77% | 78% | 64% and 65% |
 
 - **It's better at widespread rain than at showers.** An hour ahead it was right for 87% and found 93% in widespread rain, and 70% and 67% in showers. It did better than the newest picture left where it is in 43 of the 77, about as well in 28, and worse in 6, all of them showers.
+- **Measured again, it was a few points lower.** That was at 630 other random times of 2026 at the same three places, of which 246 had rain and 242 got a forecast. An hour ahead it was right for 72% and found 75%, where the newest picture left where it is had 59% and 62%. In widespread rain it had 86% and 89%, and in showers 61% and 64%. It did better than the newest picture left where it is in 141 of the 242 and worse in 25, again all showers.
 - **It knows nothing of storms that grow, die down or turn.** The word forecast and the fainter rain say so, and nothing else on the card does.
-- **It moves the rain too little when a band of it stands still and the rain runs along the band.** One motion for the whole picture sees mostly the band. That happened at San Francisco on Dec 26, 2026: the rain went at about 80 km/h, and the forecast at 34. Half an hour ahead it was 22 km behind, where the newest picture left where it is was 38.
+- **It moves the rain too little when a band of it stands still and the rain runs along the band.** As the pictures are compared, the band counts for more than what moves in it. That happened at San Francisco on Dec 26, 2026: the rain went at about 80 km/h, and the forecast at 34. Half an hour ahead it was 22 km behind, where the newest picture left where it is was 38. Comparing how much each cell stands out from the ones around it finds 68 to 94 km/h there, still as one motion. It was tried and left out: over 242 forecasts it did no better, and an hour ahead in that storm neither way did better than the newest picture left where it is.
 - **It costs NOAA three to four times the bytes**, for as many requests as before, about 660 a day: about 18 MB on a day with an empty sky, where it was 6, and up to about 215 MB in storms, where it was 60. NOAA learns nothing new, because home is still in the middle of what it's asked for.
 
 I'd come back to this if:
