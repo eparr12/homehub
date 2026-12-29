@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { FOCUS_RING } from '../../components/focus-ring.ts';
 import type {
   AddStapleResult,
@@ -20,6 +20,7 @@ import { useLayoutStyles } from './layout.ts';
 import { StapleRows } from './StapleRows.tsx';
 import { listEveryStaple, listTopStaples } from './staples-view.ts';
 import type { ActionRunner } from './use-action-runner.ts';
+import { useExpiring } from './use-expiring.ts';
 
 // How long the status line says what a tap did.
 const SAID_FOR_MS = 4_000;
@@ -27,7 +28,6 @@ const SAID_FOR_MS = 4_000;
 // than a quick second tap takes to come.
 const FOUND_FOR_MS = 1_000;
 const LOADING = 'Loading the staples…';
-const NO_TEXT = { text: '' };
 
 // A staple's button, and the same one once the list asks for any of it. Both
 // have a border and a padding of one size, so that the name stays where it is
@@ -61,8 +61,8 @@ export function QuickAdd({ items, run, typed, onSearchDone }: QuickAddProps) {
   const staples = useStaples();
   const actions = useGroceryActions();
   const styles = useLayoutStyles();
-  const [said, say] = useExpiringText(SAID_FOR_MS);
-  const [lastSearch, keepSearch] = useExpiringText(FOUND_FOR_MS);
+  const [said, say] = useExpiring<string>(SAID_FOR_MS);
+  const [lastSearch = '', keepSearch] = useExpiring<string>(FOUND_FOR_MS);
   const [isEditing, setIsEditing] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
@@ -137,30 +137,6 @@ export function QuickAdd({ items, run, typed, onSearchDone }: QuickAddProps) {
       </div>
     </section>
   );
-}
-
-/**
- * A text that goes by itself after forMs, and a way to set another. Each one
- * is an object of its own, so that the same text set again stays for the whole
- * time too.
- */
-function useExpiringText(
-  forMs: number,
-): readonly [string, (text: string) => void] {
-  const [current, setCurrent] = useState(NO_TEXT);
-  useEffect(() => {
-    if (current === NO_TEXT) return;
-    const end = setTimeout(() => {
-      setCurrent(NO_TEXT);
-    }, forMs);
-    return () => {
-      clearTimeout(end);
-    };
-  }, [current, forMs]);
-  const set = (text: string) => {
-    setCurrent({ text });
-  };
-  return [current.text, set];
 }
 
 interface GridProps {

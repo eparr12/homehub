@@ -17,6 +17,8 @@ export interface LayoutStyles {
   readonly text: string;
   /** The sync line, quieter than the rest. */
   readonly quiet: string;
+  /** What keeps the list where it is as the sync line grows. */
+  readonly syncLine: string;
   /** A section's heading. */
   readonly heading: string;
   /** What makes a control a touch target: 48 px tall on the phone, 64 on the wall (WEB-7). */
@@ -29,7 +31,7 @@ export interface LayoutStyles {
   readonly checkbox: string;
   /** The view's root, a column of where the sync stands, the alert and what the device shows. */
   readonly view: string;
-  /** A block between the view's root and the wall's two frames. */
+  /** What the device shows, under the alert, with the gap above it. */
   readonly fill: string;
   /** The add form. */
   readonly addForm: string;
@@ -53,13 +55,17 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     sectionHeading: 'h2',
     text: 'text-base',
     quiet: 'text-sm',
+    // Always two lines tall, because a tap on a row has it say on a second one
+    // that a change waits, and the rows have to stay under the finger. It takes
+    // half a line from the gap above it, and half from the one below, in fill.
+    syncLine: '-mt-[0.5lh] flex min-h-[2lh] items-center',
     heading: 'text-xl font-semibold',
     target: 'min-h-12',
     squareTarget: 'size-12',
     row: 'gap-3 py-2',
     checkbox: 'size-6',
     view: 'flex flex-col',
-    fill: '',
+    fill: 'mt-1.5',
     addForm: 'flex flex-col gap-4',
     addFormStatus: '',
     besideFields: '',
@@ -69,13 +75,14 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     sectionHeading: 'h3',
     text: 'text-2xl',
     quiet: 'text-xl',
+    syncLine: '',
     heading: 'text-3xl font-semibold',
     target: 'min-h-16',
     squareTarget: 'size-16',
     row: 'gap-4 py-3',
     checkbox: 'size-10',
     view: 'flex min-h-0 flex-1 flex-col',
-    fill: 'flex min-h-0 flex-1 flex-col',
+    fill: 'mt-4 flex min-h-0 flex-1 flex-col',
     // Name, Category, the stepper, Notes and Add. Each starts at the row's
     // top, so that the name's question under its field moves none of them.
     addForm:

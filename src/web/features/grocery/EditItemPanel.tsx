@@ -102,7 +102,7 @@ export function EditItemPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className={`flex flex-col gap-4 ${styles.sheet}`}
+      className={`flex animate-settle flex-col gap-4 ${styles.sheet}`}
     >
       <Heading
         id={headingId}

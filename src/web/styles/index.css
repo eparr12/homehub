@@ -27,6 +27,23 @@
   --color-placard-text: var(--placard-text);
 }
 
+/*
+ * For a view that takes another's place, or shows again: no tap for its first
+ * half second, so that a quick second tap on whatever brought it lands on
+ * nothing. It begins each time the view is drawn anew, also after hidden, and
+ * neither the focus nor a key feels it.
+ */
+@theme inline {
+  --animate-settle: settle 0.5s;
+
+  @keyframes settle {
+    from,
+    to {
+      pointer-events: none;
+    }
+  }
+}
+
 @layer base {
   html {
     /*

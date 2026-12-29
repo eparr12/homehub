@@ -23,6 +23,7 @@ import { QuickAdd } from './QuickAdd.tsx';
 import { RejectedChanges } from './RejectedChanges.tsx';
 import { SyncStatus } from './SyncStatus.tsx';
 import { type ActionRunner, useActionRunner } from './use-action-runner.ts';
+import { useSteadyRows } from './use-steady-rows.ts';
 
 /**
  * What takes focus as the list shows: nothing, as it first shows and after a
@@ -110,7 +111,7 @@ function GroceryContent() {
         {runner.problem}
       </p>
       {/* A margin, not the column's gap, so that an empty alert adds no space. */}
-      <div className={`mt-4 ${styles.fill}`}>
+      <div className={styles.fill}>
         <DeviceContent items={items} device={device} run={runner.run} />
       </div>
     </div>
@@ -280,10 +281,13 @@ function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
   const layout = useGroceryLayout();
   const actions = useGroceryActions();
   const styles = useLayoutStyles();
+  const { placed, takeTap } = useSteadyRows(items);
   const list = (
     <ItemList
       items={items}
+      placed={placed}
       onToggle={(item) => {
+        if (!takeTap(item)) return;
         // Voided because run() never rejects: what went wrong shows in the
         // alert.
         void run(() => toggle(actions, item));
@@ -302,7 +306,7 @@ function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
     );
   }
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex animate-settle flex-col gap-6">
       <button
         type="button"
         ref={focus.kind === 'add-an-item' ? focusOnMount : undefined}
@@ -336,7 +340,10 @@ interface WallPanesProps {
 function WallPanes({ items, run, isHidden, children }: WallPanesProps) {
   const [name, setName] = useState('');
   return (
-    <div hidden={isHidden} className="flex min-h-0 flex-1 flex-col gap-6">
+    <div
+      hidden={isHidden}
+      className="flex min-h-0 flex-1 animate-settle flex-col gap-6"
+    >
       <AddItemForm run={run} name={name} onNameChange={setName} />
       <div className="flex min-h-0 flex-1 gap-12">
         <QuickAdd
@@ -371,7 +378,7 @@ function AddSheet({ run, onBack }: AddSheetProps) {
   const [name, setName] = useState('');
   const styles = useLayoutStyles();
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex animate-settle flex-col gap-6">
       <AddItemForm run={run} name={name} onNameChange={setName} />
       <button
         type="button"

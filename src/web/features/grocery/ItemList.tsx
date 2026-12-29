@@ -27,17 +27,23 @@ interface RowControls {
 
 interface ItemListProps extends RowControls {
   readonly items: readonly LocalItem[];
+  /** The same items as their rows are placed (use-steady-rows.ts). */
+  readonly placed: readonly LocalItem[];
 }
 
 /**
  * The list: a section for each category with needed items, in the categories'
  * order, then the checked-off items under Bought, the latest first, one under
- * another. Each row has an Edit beside it.
+ * another. The sections are made from the items as they're placed, and each row
+ * shows its item as it is now, with an Edit beside it.
  */
-export function ItemList({ items, ...controls }: ItemListProps) {
+export function ItemList({ items, placed, ...controls }: ItemListProps) {
   if (items.length === 0) return <p>The list is empty.</p>;
-  const groups = groupNeeded(items);
-  const bought = listBought(items);
+  const groups = groupNeeded(placed);
+  const bought = listBought(placed);
+  const itemsNow = new Map(items.map((item) => [item.id, item]));
+  const asTheyAre = (rows: readonly LocalItem[]) =>
+    rows.map((row) => itemsNow.get(row.id) ?? row);
   return (
     <div className="flex flex-col gap-6">
       {groups.length === 0 && <p>Nothing left to buy.</p>}
@@ -45,12 +51,16 @@ export function ItemList({ items, ...controls }: ItemListProps) {
         <ItemSection
           key={category}
           title={CATEGORY_LABELS[category]}
-          items={needed}
+          items={asTheyAre(needed)}
           controls={controls}
         />
       ))}
       {bought.length > 0 && (
-        <ItemSection title={BOUGHT} items={bought} controls={controls} />
+        <ItemSection
+          title={BOUGHT}
+          items={asTheyAre(bought)}
+          controls={controls}
+        />
       )}
     </div>
   );

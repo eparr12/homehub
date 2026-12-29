@@ -100,8 +100,8 @@ test('shows on the wall both items that a phone checked off offline, within 5 s 
   await context.setOffline(true);
   await expect(syncLine(phone, OFFLINE)).toBeVisible();
   await row(phone, MILK).tap();
-  // Checking Milk off moves Eggs' row up a row's height, and the line that
-  // says a change waits is one line longer, so the next tap waits for both.
+  // A second after the tap, Milk's row moves under Bought, and Eggs' up a
+  // row's height, so the next tap waits for that.
   await expect(bought(phone, MILK)).toBeChecked();
   await expect(syncLine(phone, ONE_WAITING)).toBeVisible();
   await row(phone, EGGS).tap();

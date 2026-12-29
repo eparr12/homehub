@@ -11,7 +11,10 @@ import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryActions } from '../../data/grocery-actions.ts';
 import { type GroceryDb, readMeta } from '../../data/grocery-db.ts';
 import type { LocalItem } from '../../data/local-item.ts';
-import { createTestAppData } from '../../data/test-app-data.ts';
+import {
+  createTestAppData,
+  type TestAppData,
+} from '../../data/test-app-data.ts';
 import {
   fakeTimersForDexie,
   TEST_DEVICE_NAME,
@@ -21,6 +24,7 @@ import { useDevice } from '../../data/use-device.ts';
 import { useGroceryItems } from '../../data/use-grocery-items.ts';
 import { useRejectedChanges } from '../../data/use-rejected-changes.ts';
 import { GroceryView } from './GroceryView.tsx';
+import type { GroceryLayout } from './layout.ts';
 import {
   ADD_APPLES,
   ADD_BAGELS,
@@ -46,6 +50,14 @@ const THREE_MINUTES_MS = 180_000;
 // the fake clock against a literal).
 const JUST_BEFORE_THE_REFRESH_MS = 59_999;
 const THE_LAST_MS = 1;
+// A tapped row stays in its place for a second after the last tap on any, and
+// for half a second another tap on it is the same one: a millisecond short of
+// each, as literals too.
+const JUST_BEFORE_THE_ROWS_MOVE_MS = 999;
+const JUST_BEFORE_ANOTHER_TAP_MS = 499;
+// How long a test on the real clock waits for a tapped row to move: longer than
+// that second, which is all that findBy waits by itself.
+const ROWS_MOVE_LIMIT_MS = 3_000;
 
 const LOADING = 'Loading the list…';
 const NAME_FORM = 'Name this device';
@@ -337,6 +349,18 @@ function firstChange(
   };
 }
 
+/**
+ * The changes that wait to go out, the first one first, each as its intent and
+ * its item's ID. Read as a change is written, in a transaction that starts only
+ * once those of the taps before it are done: a plain read would overtake them.
+ */
+async function readQueue({ db }: TestAppData): Promise<string[]> {
+  const entries = await db.transaction('rw', db.outbox, () =>
+    db.outbox.orderBy('seq').toArray(),
+  );
+  return entries.map(({ intent }) => `${intent.intent} ${intent.itemId}`);
+}
+
 /** A section as the test reads it: its heading, and each row as readRow writes it. */
 interface ShownSection {
   readonly heading: string;
@@ -407,6 +431,42 @@ function tapRow(name: string): void {
   const row = screen.getByRole('checkbox', { name }).closest('label');
   if (row === null) throw new Error(`The row ${name} has no label`);
   fireEvent.click(row);
+}
+
+/** Whether the row shows its item as checked off, wherever the row is. */
+function isChecked(name: string): boolean {
+  return screen.getByRole<HTMLInputElement>('checkbox', { name }).checked;
+}
+
+/** Whether the element is in a view that takes no tap as it shows (index.css). */
+function settles(element: HTMLElement): boolean {
+  return element.closest('.animate-settle') !== null;
+}
+
+/** Waits for a section that shows only once a row that was tapped has moved. */
+async function findSectionOnceRowsMove(name: string): Promise<void> {
+  await screen.findByRole('region', { name }, { timeout: ROWS_MOVE_LIMIT_MS });
+}
+
+/** Moves the fake clock on, and has React draw what that changed. */
+function passTime(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+/**
+ * Opens the list of the four groceries on a fake clock. The app has synced
+ * before the timers are faked, so that nothing syncs as the clock moves on.
+ */
+async function openOnAFakeClock(layout: GroceryLayout): Promise<TestAppData> {
+  const app = await createSyncedTestApp(ADD_GROCERIES);
+  fakeTimersForDexie();
+  renderInApp(<GroceryView layout={layout} />, app);
+  await settleUntil(
+    () => screen.queryByRole('region', { name: 'Dairy' }) !== null,
+  );
+  return app;
 }
 
 /**
@@ -844,7 +904,7 @@ describe('GroceryView with the list', () => {
 
     tapRow(YOGURT_ROW);
 
-    await screen.findByRole('region', { name: 'Bought' });
+    await findSectionOnceRowsMove('Bought');
     expect({
       list: readList(),
       outbox: await app.db.outbox.toArray(),
@@ -893,7 +953,7 @@ describe('GroceryView with the list', () => {
 
     tapRow(YOGURT_ROW);
 
-    await screen.findByRole('region', { name: 'Dairy' });
+    await findSectionOnceRowsMove('Dairy');
     expect({
       list: readList(),
       outbox: await app.db.outbox.toArray(),
@@ -920,6 +980,162 @@ describe('GroceryView with the list', () => {
   });
 });
 
+describe('GroceryView after a tap on a row', () => {
+  it.each(['phone', 'wall'] as const)(
+    'keeps the rows that were tapped in their places, checked, until a second after the last tap that counted, then moves them together, on the %s',
+    async (layout) => {
+      await openOnAFakeClock(layout);
+      tapRow(SPINACH_ROW);
+      await settleUntil(() => isChecked(SPINACH_ROW));
+      passTime(JUST_BEFORE_THE_ROWS_MOVE_MS);
+      tapRow(YOGURT_ROW);
+      await settleUntil(() => isChecked(YOGURT_ROW));
+
+      passTime(JUST_BEFORE_ANOTHER_TAP_MS);
+      // Doesn't count, and so keeps nothing any longer.
+      tapRow(YOGURT_ROW);
+      passTime(JUST_BEFORE_THE_ROWS_MOVE_MS - JUST_BEFORE_ANOTHER_TAP_MS);
+      const before = readList();
+      passTime(THE_LAST_MS);
+
+      expect({ before, after: readList() }).toEqual({
+        before: [
+          {
+            heading: 'Produce',
+            rows: ['[x] ~Spinach~ Baby leaves', `[ ] ${APPLES_ROW}`],
+          },
+          BAKERY,
+          { heading: 'Dairy', rows: ['[x] ~Yogurt~ × 2 Plain, the big tub'] },
+        ],
+        after: [
+          { heading: 'Produce', rows: [`[ ] ${APPLES_ROW}`] },
+          BAKERY,
+          {
+            heading: 'Bought',
+            rows: [
+              '[x] ~Spinach~ Baby leaves',
+              '[x] ~Yogurt~ × 2 Plain, the big tub',
+            ],
+          },
+        ],
+      });
+    },
+  );
+
+  it('takes a second tap on a row for the same one until half a second after the first, and then takes the check-off back, with every row where it was for a second more', async () => {
+    const app = await openOnAFakeClock('phone');
+    tapRow(BAGELS_ROW);
+    tapRow(SPINACH_ROW);
+    await settleUntil(() => isChecked(SPINACH_ROW));
+    passTime(JUST_BEFORE_ANOTHER_TAP_MS);
+    tapRow(SPINACH_ROW);
+    const afterTheSameTap = await readQueue(app);
+    passTime(THE_LAST_MS);
+
+    tapRow(SPINACH_ROW);
+
+    await settleUntil(() => !isChecked(SPINACH_ROW));
+    const queue = await readQueue(app);
+    passTime(JUST_BEFORE_THE_ROWS_MOVE_MS);
+    const checkedOff = [
+      `MarkPurchased ${ADD_BAGELS.itemId}`,
+      `MarkPurchased ${ADD_SPINACH.itemId}`,
+    ];
+    expect({ afterTheSameTap, queue, list: readList() }).toEqual({
+      afterTheSameTap: checkedOff,
+      queue: [...checkedOff, `NeedAgain ${ADD_SPINACH.itemId}`],
+      list: [PRODUCE, { heading: 'Bakery', rows: ['[x] ~Bagels~'] }, DAIRY],
+    });
+  });
+
+  it('counts a tap on another row at once, and still not one on the row before it, and keeps every row in its place as the last item is checked off', async () => {
+    const app = await openOnAFakeClock('phone');
+
+    tapRow(SPINACH_ROW);
+    tapRow(YOGURT_ROW);
+    // Before then, a second tap on Spinach would check it off again, which
+    // changes nothing and so queues nothing.
+    await settleUntil(() => isChecked(YOGURT_ROW));
+    tapRow(SPINACH_ROW);
+    tapRow(APPLES_ROW);
+    tapRow(BAGELS_ROW);
+
+    await settleUntil(() => isChecked(BAGELS_ROW));
+    expect({ queue: await readQueue(app), list: readList() }).toEqual({
+      queue: [
+        `MarkPurchased ${ADD_SPINACH.itemId}`,
+        `MarkPurchased ${ADD_YOGURT.itemId}`,
+        `MarkPurchased ${ADD_APPLES.itemId}`,
+        `MarkPurchased ${ADD_BAGELS.itemId}`,
+      ],
+      list: [
+        {
+          heading: 'Produce',
+          rows: ['[x] ~Spinach~ Baby leaves', '[x] ~Apples~ × 6'],
+        },
+        { heading: 'Bakery', rows: ['[x] ~Bagels~'] },
+        { heading: 'Dairy', rows: ['[x] ~Yogurt~ × 2 Plain, the big tub'] },
+      ],
+    });
+  });
+
+  it('moves a row at once when another device checks it off, while one that was tapped here stays where it is', async () => {
+    const app = await openOnAFakeClock('phone');
+    tapRow(SPINACH_ROW);
+    await settleUntil(() => isChecked(SPINACH_ROW));
+    app.server.pushAs(SAM, [CHECK_OFF_YOGURT]);
+
+    await app.syncOnce();
+
+    await settleUntil(() => isChecked(YOGURT_ROW));
+    expect(readList()).toEqual([
+      {
+        heading: 'Produce',
+        rows: ['[x] ~Spinach~ Baby leaves', `[ ] ${APPLES_ROW}`],
+      },
+      BAKERY,
+      { heading: 'Bought', rows: ['[x] ~Yogurt~ × 2 Plain, the big tub'] },
+    ]);
+  });
+});
+
+// What the class does shows only in a browser, in the end-to-end tests.
+describe("GroceryView as a view takes another's place", () => {
+  it('has the add sheet, the list and the edit sheet settle on the phone', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheSheet();
+    const isAddSheetSettling = settles(screen.getByRole('form'));
+
+    fireEvent.click(screen.getByRole('button', { name: BACK_TO_THE_LIST }));
+
+    expect({
+      isAddSheetSettling,
+      isListSettling: settles(getList()),
+      isEditSheetSettling: settles(await openTheEditSheet('Yogurt')),
+    }).toEqual({
+      isAddSheetSettling: true,
+      isListSettling: true,
+      isEditSheetSettling: true,
+    });
+  });
+
+  it('has the edit sheet settle on the wall, and after it the form, the staples and the list', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="wall" />, app);
+    const sheet = await openTheEditSheet('Yogurt');
+
+    tapOnTheSheet(sheet, CANCEL);
+
+    expect({
+      sheet: settles(sheet),
+      form: settles(screen.getByRole('form')),
+      staples: settles(screen.getByRole('region', { name: STAPLES })),
+      list: settles(getList()),
+    }).toEqual({ sheet: true, form: true, staples: true, list: true });
+  });
+});
+
 describe('GroceryView when something goes wrong', () => {
   it('shows and changes the list offline, and the line says how many changes wait and since when', async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
@@ -930,7 +1146,7 @@ describe('GroceryView when something goes wrong', () => {
     tapRow(SPINACH_ROW);
 
     // The list and the line each answer to a live query of their own.
-    await screen.findByRole('region', { name: 'Bought' });
+    await findSectionOnceRowsMove('Bought');
     await screen.findByText(
       'Offline, last synced 2 min ago. 1 change waiting to go out, made just now.',
     );
@@ -977,7 +1193,7 @@ describe('GroceryView when something goes wrong', () => {
 
     tapRow(SPINACH_ROW);
 
-    await screen.findByRole('region', { name: 'Bought' });
+    await findSectionOnceRowsMove('Bought');
     await waitFor(() => {
       expect(getViewAlert().textContent).toBe('');
     });
@@ -2269,7 +2485,7 @@ describe('GroceryView editing an item', () => {
 
     tapRow(SPINACH_ROW);
 
-    await screen.findByRole('region', { name: 'Bought' });
+    await findSectionOnceRowsMove('Bought');
     await waitFor(() => {
       expect(getViewAlert().textContent).toBe('');
     });

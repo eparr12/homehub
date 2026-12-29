@@ -5,6 +5,7 @@ import {
   addFromTheForm,
   editButton,
   editSheet,
+  pushItems,
   row,
   saveDeviceName,
   SYNCED_JUST_NOW,
@@ -14,6 +15,8 @@ import {
   findSmallTargets,
   findViolations,
   readOverflow,
+  readTargetAt,
+  tapTwice,
   waitForBothPulls,
 } from './page-checks.ts';
 import {
@@ -41,6 +44,13 @@ const NAME_MISSING = 'Give the item a name.';
 // Long enough to outlast an add many times over in either engine: one takes
 // about 10 ms in Chromium and 200 in Playwright's WebKit on Windows.
 const STORM_MS = 1_000;
+// As a finger bounces, as it taps twice on purpose, and just short of the half
+// second after which a second tap counts.
+const QUICK_TAPS_APART_MS = [60, 250, 450];
+// Enough for a row to come where an edit sheet's Save was.
+const A_DOZEN = Array.from({ length: 12 }, (_, index) => ({
+  name: `Item ${String(index + 1).padStart(2, '0')}`,
+}));
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -68,6 +78,44 @@ test('adds an item under Produce, then moves it under Bought once it is checked 
     produce.getByRole('checkbox', { name, exact: true }),
   ).toHaveCount(0);
 });
+
+for (const apartMs of QUICK_TAPS_APART_MS) {
+  test(`checks off one item with two taps at one place on its row, and none with two on Save, where a row comes, ${String(apartMs)} ms apart`, async ({
+    page,
+    request,
+  }) => {
+    await pushItems(request, A_DOZEN);
+    const checked = page.getByRole('checkbox', { checked: true });
+    const checkedRows = page.locator('label', { has: checked });
+    // As on a slow line, the change waits until both taps are done, and the
+    // sync line says so on a second line, which must not move the rows.
+    const bothTapped = Promise.withResolvers<undefined>();
+    await page.route('**/api/grocery/sync/push', async (route) => {
+      await bothTapped.promise;
+      await route.continue();
+    });
+    const checkedAndWaiting = page
+      .getByRole('main')
+      .filter({ has: checked, hasText: '1 change waiting to go out' });
+
+    await tapTwice(row(page, 'Item 02'), apartMs, checkedAndWaiting);
+    bothTapped.resolve(undefined);
+    // One tap more, on a row that the second can't have met, shows once
+    // whatever that one did does.
+    await row(page, 'Item 05').tap();
+    await expect(checkedRows).toHaveText(['Item 05', 'Item 02']);
+
+    await editButton(page, 'Item 03').tap();
+    const save = editSheet(page, 'Item 03').getByRole('button', {
+      name: 'Save',
+    });
+    const place = await tapTwice(save, apartMs, addAnItem(page));
+    // Before the next tap, which can scroll the page while it waits.
+    await expect.poll(() => readTargetAt(page, place)).toMatch(/^Item \d\d$/);
+    await row(page, 'Item 06').tap();
+    await expect(checkedRows).toHaveText(['Item 06', 'Item 05', 'Item 02']);
+  });
+}
 
 test('adds an item once while Add is clicked in every task for a second', async ({
   page,

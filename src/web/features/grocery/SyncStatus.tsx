@@ -78,9 +78,9 @@ interface SyncLineProps {
 export function SyncLine({ status }: SyncLineProps) {
   const isOffline = useIsOffline();
   const nowMs = useNow(STATUS_REFRESH_MS);
-  const { quiet } = useLayoutStyles();
+  const { quiet, syncLine } = useLayoutStyles();
   return (
-    <p className={`text-text-muted ${quiet}`}>
+    <p className={`text-text-muted ${quiet} ${syncLine}`}>
       {status === undefined ? '' : describeSync(status, isOffline, nowMs)}
     </p>
   );
