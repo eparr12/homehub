@@ -1,4 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createTestAppData } from '../../data/test-app-data.ts';
 import { TEST_DEVICE_NAME, testId } from '../../data/test-support.ts';
@@ -30,15 +31,16 @@ const CATEGORY_LABELS = [
 ];
 
 /**
- * The form on the phone, run as the view runs it, with what the runner keeps
- * to say beside it, in a paragraph that's no alert, so that the form's is the
- * only one.
+ * The form on the phone, run as the view runs it, which holds its name, with
+ * what the runner keeps to say beside it, in a paragraph that's no alert, so
+ * that the form's is the only one.
  */
 function FormInView() {
   const runner = useActionRunner();
+  const [name, setName] = useState('');
   return (
     <GroceryLayoutContext value="phone">
-      <AddItemForm run={runner.run} />
+      <AddItemForm run={runner.run} name={name} onNameChange={setName} />
       <p>{runner.problem}</p>
     </GroceryLayoutContext>
   );

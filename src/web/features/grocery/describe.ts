@@ -1,10 +1,16 @@
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import { INVALID_MUTATION_REASON } from '../../../shared/grocery/sync.ts';
-import type { GroceryActionReason } from '../../data/grocery-actions.ts';
+import type {
+  GroceryActionReason,
+  StapleAdded,
+} from '../../data/grocery-actions.ts';
 import type { RejectedChange } from '../../data/grocery-db.ts';
 import type { SyncStopReason } from '../../data/sync-manager.ts';
 import type { SyncStatus } from '../../data/use-sync-status.ts';
 import { CATEGORY_LABELS, listedCategory } from './categories.ts';
+
+/** U+00D7, between a name and a quantity above 1. */
+export const TIMES = '×';
 
 const A_MINUTE_MS = 60_000;
 const MINUTES_IN_AN_HOUR = 60;
@@ -140,6 +146,30 @@ function describeReason(reason: string): string {
     default:
       return `the server refused it (${reason})`;
   }
+}
+
+/** What a tap on a staple did, which the wall says for a moment. */
+export function describeStapleAdded(
+  name: string,
+  { kind, quantity }: Pick<StapleAdded, 'kind' | 'quantity'>,
+): string {
+  if (kind === 'one-more') {
+    return `${name}: now ${String(quantity)} on the list.`;
+  }
+  return quantity > 1
+    ? `Added ${name} ${TIMES} ${String(quantity)}.`
+    : `Added ${name}.`;
+}
+
+/**
+ * Why there's no staple to show: none has what's typed in its name, or with
+ * nothing typed, there's none to offer.
+ */
+export function describeNoStaples(typed: string): string {
+  const name = typed.trim();
+  return name === ''
+    ? 'No staples to show. Whatever you check off shows up here.'
+    : `No staple has “${name}” in its name. Add puts it on the list.`;
 }
 
 /** Why an action turned a change down, having written nothing. */

@@ -19,6 +19,12 @@ export const CATEGORY_LABELS: Readonly<Record<GroceryCategory, string>> = {
   other: 'Other',
 };
 
+/** What a screen lists under one category, such as its needed items or its staples. */
+export interface CategoryGroup<Entry> {
+  readonly category: GroceryCategory;
+  readonly items: readonly Entry[];
+}
+
 /**
  * The category an item is listed under: its own, when it's exactly one of
  * this version's keys, and other for anything else, such as a newer server's
@@ -28,4 +34,20 @@ export const CATEGORY_LABELS: Readonly<Record<GroceryCategory, string>> = {
  */
 export function listedCategory(category: string): GroceryCategory {
   return GROCERY_CATEGORIES.find((key) => key === category) ?? 'other';
+}
+
+/**
+ * Items or staples by the category they're listed under, in
+ * GROCERY_CATEGORIES' order, each category's in the order given, and no
+ * category without one.
+ */
+export function groupByCategory<Entry extends { readonly category: string }>(
+  entries: readonly Entry[],
+): CategoryGroup<Entry>[] {
+  return GROCERY_CATEGORIES.flatMap((category) => {
+    const items = entries.filter(
+      (entry) => listedCategory(entry.category) === category,
+    );
+    return items.length === 0 ? [] : [{ category, items }];
+  });
 }

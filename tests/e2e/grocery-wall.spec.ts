@@ -12,15 +12,15 @@ import {
   addFromTheForm,
   editButton,
   editSheet,
+  openGroceries,
   row,
-  saveDeviceName,
   SYNCED_JUST_NOW,
   syncLine,
 } from './grocery-list.ts';
 import {
+  countCutRings,
   findSmallTargets,
   findViolations,
-  openCard,
   readOverflow,
   readSpill,
   waitForBothPulls,
@@ -44,8 +44,6 @@ const NOTHING_TO_BUY = 'Nothing to buy.';
 const NAME_MISSING = 'Give the item a name.';
 // The edit sheet's widest, max-w-3xl.
 const MAX_SHEET_PX = 768;
-// The list's columns in the open card.
-const LIST_COLUMNS = 3;
 const PULL_PATH = '/api/grocery/sync/pull';
 // What the test reads of a pull's answer: its items, keeping the rest whole.
 const PULL_ANSWER = z.looseObject({ items: z.array(z.unknown()) });
@@ -79,7 +77,7 @@ test('adds an item under Dairy from the open card, and names it, and no other, o
   await expect(card.getByText(NOTHING_TO_BUY)).toHaveCount(0);
 });
 
-test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list in the upper half of the screen, under the add form's controls on one line", async ({
+test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list, with the staples on its left, in the upper half of the screen, under the add form's controls on one line", async ({
   page,
 }) => {
   const name = 'Ghee';
@@ -96,7 +94,13 @@ test("never scrolls the page or spills out of the open card, on the list or on a
     page: await readOverflow(page),
     spill: await readSpill(dialog),
   };
-  const firstSection = await dialog.getByRole('region').first().boundingBox();
+  // The staples start where the list does, and end before it.
+  const list = await dialog
+    .getByRole('region', { name: 'Produce' })
+    .boundingBox();
+  const staples = await dialog
+    .getByRole('region', { name: 'Staples' })
+    .boundingBox();
   await editButton(dialog, name).tap();
   const edit = editSheet(dialog, name);
   await expect(edit.getByRole('heading')).toBeFocused();
@@ -117,8 +121,12 @@ test("never scrolls the page or spills out of the open card, on the list or on a
     },
     onTheList,
     onTheSheet,
-    isFirstSectionInTheUpperHalf:
-      firstSection !== null && firstSection.y < viewport.height / 2,
+    isListInTheUpperHalf: list !== null && list.y < viewport.height / 2,
+    areStaplesOnItsLeft:
+      staples !== null &&
+      list !== null &&
+      staples.y === list.y &&
+      staples.x + staples.width <= list.x,
     isRemoveOnTheScreen:
       remove !== null && remove.y + remove.height <= viewport.height,
     isSheetNarrow: sheet !== null && sheet.width <= MAX_SHEET_PX,
@@ -126,7 +134,8 @@ test("never scrolls the page or spills out of the open card, on the list or on a
     formLines: { asOpened: 1, withTheQuestion: 1 },
     onTheList: { page: { x: 0, y: 0 }, spill: 0 },
     onTheSheet: { page: { x: 0, y: 0 }, spill: 0 },
-    isFirstSectionInTheUpperHalf: true,
+    isListInTheUpperHalf: true,
+    areStaplesOnItsLeft: true,
     isRemoveOnTheScreen: true,
     isSheetNarrow: true,
   });
@@ -168,20 +177,23 @@ test("gives the add form's controls, a row and its Edit, and the edit sheet's co
   expect([...onTheForm, ...theRow, ...onTheEditSheet]).toEqual([]);
 });
 
-test("passes axe on the open card's list and on an edit sheet", async ({
+test("passes axe on the open card's list, whose frame cuts off no focus ring, and on an edit sheet", async ({
   page,
 }) => {
   const name = 'Plums';
   const dialog = await openGroceries(page);
   await addItem(dialog, name);
-  const onTheList = await findViolations(page);
+  const onTheList = {
+    violations: await findViolations(page),
+    cutRings: await countCutRings(dialog),
+  };
   await editButton(dialog, name).tap();
   await expect(editSheet(dialog, name).getByRole('heading')).toBeFocused();
 
   const onTheEditSheet = await findViolations(page);
 
   expect({ onTheList, onTheEditSheet }).toEqual({
-    onTheList: [],
+    onTheList: { violations: [], cutRings: 0 },
     onTheEditSheet: [],
   });
 });
@@ -228,7 +240,7 @@ test('stops the sync in the open card for a login the server refuses, with a 64 
   });
 });
 
-test('scrolls a long list in three columns, which no section breaks across, inside the open card, under the add form, and the page never scrolls', async ({
+test('scrolls a long list in one column inside the open card, under the add form and beside the staples, and the page never scrolls', async ({
   page,
 }) => {
   // The categories in the list's order, round after round, so that the last
@@ -254,32 +266,19 @@ test('scrolls a long list in three columns, which no section breaks across, insi
   await expect(
     addForm(dialog).getByRole('textbox', { name: 'Name' }),
   ).toBeInViewport();
-  const sections = await readSections(dialog);
+  await expect(
+    dialog.getByRole('button', { name: 'Edit staples' }),
+  ).toBeInViewport();
   expect({
     page: await readOverflow(page),
     spill: await readSpill(dialog),
-    columns: new Set(sections.map((section) => section.left)).size,
-    broken: sections
-      .filter((section) => section.boxes > 1)
-      .map((section) => section.heading),
+    columns: await countColumns(dialog),
   }).toEqual({
     page: { x: 0, y: 0 },
     spill: 0,
-    columns: LIST_COLUMNS,
-    broken: [],
+    columns: 1,
   });
 });
-
-/**
- * Opens the Groceries card, saves the name that it offers a new device, wall,
- * and waits for the add form.
- */
-async function openGroceries(page: Page): Promise<Locator> {
-  const dialog = await openCard(page, 'Groceries');
-  await saveDeviceName(dialog, 'wall');
-  await expect(addForm(dialog)).toBeVisible();
-  return dialog;
-}
 
 function viewportOf(page: Page): { width: number; height: number } {
   const viewport = page.viewportSize();
@@ -315,23 +314,14 @@ async function countLines(controls: Record<string, Locator>): Promise<number> {
   return new Set(edges).size;
 }
 
-/**
- * The list's sections in the open card: each one's heading, the left edge of
- * its first box, and how many boxes it takes, one for each column it's in.
- */
-async function readSections(
-  dialog: Locator,
-): Promise<{ heading: string; left: number; boxes: number }[]> {
-  return dialog.getByRole('region').evaluateAll((sections) =>
-    sections.map((section) => {
-      const boxes = section.getClientRects();
-      return {
-        heading: section.firstElementChild?.textContent ?? '',
-        left: Math.round(boxes[0]?.left ?? Number.NaN),
-        boxes: boxes.length,
-      };
-    }),
-  );
+/** How many columns the list's rows are in: one while each row starts where the others do. */
+async function countColumns(dialog: Locator): Promise<number> {
+  const lefts = await dialog
+    .getByRole('checkbox')
+    .evaluateAll((boxes) =>
+      boxes.map((box) => box.getBoundingClientRect().left),
+    );
+  return new Set(lefts).size;
 }
 
 /**

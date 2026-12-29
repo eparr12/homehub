@@ -19,6 +19,9 @@ const FIRST_QUANTITY = 1;
 interface AddItemFormProps {
   /** The view's runner, so that why an add didn't go through shows in the view's alert. */
   readonly run: ActionRunner['run'];
+  /** The name as typed so far. The view's, because on the wall it's the staples' search too. */
+  readonly name: string;
+  readonly onNameChange: (name: string) => void;
 }
 
 /**
@@ -34,11 +37,10 @@ interface AddItemFormProps {
  * tap opens, so the name takes focus as it mounts; on the wall it's there
  * from the start, its five controls on one row, and takes none.
  */
-export function AddItemForm({ run }: AddItemFormProps) {
+export function AddItemForm({ run, name, onNameChange }: AddItemFormProps) {
   const actions = useGroceryActions();
   const layout = useGroceryLayout();
   const styles = useLayoutStyles();
-  const [name, setName] = useState('');
   const [category, setCategory] = useState<string>(FIRST_CATEGORY);
   const [quantity, setQuantity] = useState(FIRST_QUANTITY);
   const [notes, setNotes] = useState('');
@@ -77,7 +79,7 @@ export function AddItemForm({ run }: AddItemFormProps) {
     setIsAdding(false);
     if (!isAdded) return;
     setAdded(itemName.data);
-    setName('');
+    onNameChange('');
     setQuantity(FIRST_QUANTITY);
     setNotes('');
   };
@@ -93,13 +95,13 @@ export function AddItemForm({ run }: AddItemFormProps) {
       }}
       className={styles.addForm}
     >
-      <Heading id={headingId} className={`${styles.heading} ${styles.ownRow}`}>
+      <Heading id={headingId} className={styles.heading}>
         Add an item
       </Heading>
       <NameField
         ref={nameRef}
         value={name}
-        onChange={setName}
+        onChange={onNameChange}
         isMissing={isNameMissing}
       />
       <CategoryField value={category} onChange={setCategory} />
@@ -128,7 +130,7 @@ export function AddItemForm({ run }: AddItemFormProps) {
       </button>
       {/* In the page from the start, as the view's alert is, because a screen
           reader reads out what fills a live region that's already there. */}
-      <p role="status" className={`wrap-break-word ${styles.ownRow}`}>
+      <p role="status" className={`wrap-break-word ${styles.addFormStatus}`}>
         {added === undefined ? '' : `Added ${added}.`}
       </p>
     </form>

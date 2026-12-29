@@ -1,4 +1,5 @@
 import { act, render, type RenderResult } from '@testing-library/react';
+import type { Table } from 'dexie';
 import type { ReactElement, ReactNode } from 'react';
 import { vi } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
@@ -8,6 +9,7 @@ import {
   ConnectivityContext,
   createConnectivity,
 } from '../../data/connectivity.ts';
+import type { GroceryDb } from '../../data/grocery-db.ts';
 import {
   createTestAppData,
   type TestAppData,
@@ -127,6 +129,24 @@ export function renderInApp(
       </AppDataContext>
     ),
   });
+}
+
+/**
+ * Holds one of the database's tables as another tab's write would, until the
+ * function it returns lets go: a read from it waits until then, and a read
+ * from another doesn't.
+ */
+export function holdTable(db: GroceryDb, held: Table): () => Promise<void> {
+  let isHeld = true;
+  const holding = db.transaction('rw', held, async () => {
+    // Each read keeps the transaction open for one more turn, and it awaits
+    // only Dexie's own calls (CLAUDE.md).
+    while (isHeld) await held.count();
+  });
+  return async () => {
+    isHeld = false;
+    await holding;
+  };
 }
 
 /**

@@ -3,8 +3,10 @@ import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryActionReason } from '../../data/grocery-actions.ts';
 import {
   describeAge,
+  describeNoStaples,
   describeRefusal,
   describeRejected,
+  describeStapleAdded,
   describeStop,
   describeSync,
 } from './describe.ts';
@@ -449,6 +451,48 @@ describe('describeRejected', () => {
     expect(describeRejected({ intent: CHECK_OFF_MILK, reason }, 'Milk')).toBe(
       says,
     );
+  });
+});
+
+describe('describeStapleAdded', () => {
+  it.each([
+    { tap: 'a new item', kind: 'new', quantity: 1, says: 'Added Milk.' },
+    {
+      tap: 'one bought item put back',
+      kind: 'back',
+      quantity: 1,
+      says: 'Added Milk.',
+    },
+    {
+      tap: 'a bought item of 3 put back',
+      kind: 'back',
+      quantity: 3,
+      says: 'Added Milk × 3.',
+    },
+    {
+      tap: 'one more of a needed item',
+      kind: 'one-more',
+      quantity: 2,
+      says: 'Milk: now 2 on the list.',
+    },
+  ] as const)('says "$says" of $tap', ({ kind, quantity, says }) => {
+    expect(describeStapleAdded('Milk', { kind, quantity })).toBe(says);
+  });
+});
+
+describe('describeNoStaples', () => {
+  const NO_STAPLES =
+    'No staples to show. Whatever you check off shows up here.';
+
+  it.each([
+    { typed: '', says: NO_STAPLES },
+    { typed: '   ', says: NO_STAPLES },
+    {
+      typed: ' Kale ',
+      says: 'No staple has “Kale” in its name. Add puts it on the list.',
+    },
+  ])('says "$says" once "$typed" is typed', ({ typed, says }) => {
+    expect(describeNoStaples(typed)).toBe(says);
   });
 });
 

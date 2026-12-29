@@ -5,7 +5,6 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import type { Table } from 'dexie';
 import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
@@ -29,6 +28,7 @@ import {
   ADD_SPINACH,
   ADD_YOGURT,
   createSyncedTestApp,
+  holdTable,
   renderInApp,
   SAM,
   settleUntil,
@@ -53,6 +53,8 @@ const NAME_FORM = 'Name this device';
 // shows above the list.
 const ADD_AN_ITEM = 'Add an item';
 const BACK_TO_THE_LIST = 'Back to the list';
+// The wall's staples, under the form and beside the list.
+const STAPLES = 'Staples';
 const LIST_ONCE_SYNCED =
   'The list appears, and can be changed, once this device has synced.';
 const EMPTY = 'The list is empty.';
@@ -341,9 +343,15 @@ interface ShownSection {
   readonly rows: readonly string[];
 }
 
-/** The element that holds the list's sections and anything beside them. */
+/**
+ * The element that holds the list's sections and anything beside them, found
+ * by the first of them, which on the wall comes after the staples.
+ */
 function getList(): HTMLElement {
-  const [firstSection] = screen.getAllByRole('region');
+  const staples = screen.queryByRole('region', { name: STAPLES });
+  const firstSection = screen
+    .getAllByRole('region')
+    .find((region) => region !== staples);
   const list = firstSection?.parentElement ?? null;
   if (list === null) throw new Error('The list has no section');
   return list;
@@ -527,24 +535,6 @@ async function openTheSheet(): Promise<void> {
 function offeredName(): string {
   return screen.getByRole<HTMLInputElement>('textbox', { name: 'Device name' })
     .value;
-}
-
-/**
- * Holds one of the database's tables as another tab's write would, until the
- * function it returns lets go: a read from it waits until then, and a read
- * from another doesn't.
- */
-function holdTable(db: GroceryDb, held: Table): () => Promise<void> {
-  let isHeld = true;
-  const holding = db.transaction('rw', held, async () => {
-    // Each read keeps the transaction open for one more turn, and it awaits
-    // only Dexie's own calls (CLAUDE.md).
-    while (isHeld) await held.count();
-  });
-  return async () => {
-    isHeld = false;
-    await holding;
-  };
 }
 
 /**
@@ -1363,17 +1353,35 @@ describe('GroceryView adding an item', () => {
     });
   });
 
-  it("shows the form under the alert and above the list on the wall, with its heading at the sections' level and no button to open or leave it", async () => {
+  // As it always has: the wall's form, whose name the staples share, keeps a
+  // half-typed one under an edit sheet, and the phone's sheet doesn't.
+  it('starts with an empty name each time the sheet opens on the phone', async () => {
+    const app = await createSyncedTestApp(ADD_GROCERIES);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await openTheSheet();
+    typeName(screen.getByRole('form', { name: ADD_AN_ITEM }), 'Oat mi');
+    fireEvent.click(screen.getByRole('button', { name: BACK_TO_THE_LIST }));
+
+    await openTheSheet();
+
+    expect(nameOf(screen.getByRole('form', { name: ADD_AN_ITEM })).value).toBe(
+      '',
+    );
+  });
+
+  it("shows the form under the alert and above the staples and the list on the wall, with its heading at the sections' level and no button to open or leave it", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     renderInApp(<GroceryView layout="wall" />, app);
 
     await screen.findByRole('region', { name: 'Dairy' });
 
     const form = screen.getByRole('form', { name: ADD_AN_ITEM });
+    const staples = screen.getByRole('region', { name: STAPLES });
     expect({
       heading: within(form).getByRole('heading').tagName,
       isAlertAboveTheForm: comesBefore(getViewAlert(), form),
-      isFormAboveTheList: comesBefore(form, getList()),
+      isFormAboveTheStaples: comesBefore(form, staples),
+      areStaplesBeforeTheList: comesBefore(staples, getList()),
       buttons: [ADD_AN_ITEM, BACK_TO_THE_LIST].map((name) =>
         screen.queryByRole('button', { name }),
       ),
@@ -1381,7 +1389,8 @@ describe('GroceryView adding an item', () => {
     }).toEqual({
       heading: 'H3',
       isAlertAboveTheForm: true,
-      isFormAboveTheList: true,
+      isFormAboveTheStaples: true,
+      areStaplesBeforeTheList: true,
       buttons: [null, null],
       list: [PRODUCE, BAKERY, DAIRY],
     });

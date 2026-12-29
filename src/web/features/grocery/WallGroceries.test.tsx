@@ -265,7 +265,7 @@ describe('WallGroceryTile', () => {
 });
 
 describe('WallGroceries', () => {
-  it("shows the add form above the whole list, bought items too, with the wall's headings", async () => {
+  it("shows the add form above the staples and the whole list, bought items too, with the wall's headings", async () => {
     const app = await createSyncedTestApp(ADD_GROCERIES);
     await app.actions.markPurchased(ADD_BAGELS.itemId);
     renderInApp(<WallGroceries />, app);
@@ -275,7 +275,7 @@ describe('WallGroceries', () => {
     const form = screen.getByRole('form', { name: 'Add an item' });
     const sections = screen.getAllByRole('region');
     expect({
-      isFormAboveTheList: sections.every((section) =>
+      isFormAboveThemAll: sections.every((section) =>
         comesBefore(form, section),
       ),
       sections: sections.map((section) => {
@@ -283,8 +283,8 @@ describe('WallGroceries', () => {
         return `${heading.tagName} ${heading.textContent}`;
       }),
     }).toEqual({
-      isFormAboveTheList: true,
-      sections: ['H3 Produce', 'H3 Dairy', 'H3 Bought'],
+      isFormAboveThemAll: true,
+      sections: ['H3 Staples', 'H3 Produce', 'H3 Dairy', 'H3 Bought'],
     });
   });
 });

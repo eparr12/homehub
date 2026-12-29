@@ -9,7 +9,9 @@ import {
   isStapleIntent,
 } from '../../shared/grocery/staples.ts';
 import { type GroceryDb, readMeta } from './grocery-db.ts';
+import type { LocalItem } from './local-item.ts';
 import type { Now } from './now.ts';
+import { chooseQuickAdd, countNeeded, type QuickAddKind } from './quick-add.ts';
 import {
   applyToLocalItem,
   currentItem,
@@ -38,6 +40,21 @@ export interface NewItem {
   readonly notes: string;
 }
 
+/** A staple as a tap adds it: its name, and the category for a new item. */
+export type StapleToAdd = Pick<NewItem, 'name' | 'category'>;
+
+/** What a tap on a staple did. */
+export interface StapleAdded {
+  readonly ok: true;
+  readonly kind: QuickAddKind;
+  /** How many of the staple the list asks for from then on. */
+  readonly quantity: number;
+}
+
+/** What addStaple answers: what the tap did, or why it was turned down. */
+export type AddStapleResult =
+  StapleAdded | Extract<GroceryActionResult, { readonly ok: false }>;
+
 /**
  * The screens' only way to change the list and the staples (WEB-4). A change
  * applies with the shared reducer on top of what the device shows, and its
@@ -46,6 +63,11 @@ export interface NewItem {
  */
 export interface GroceryActions {
   readonly addItem: (item: NewItem) => Promise<GroceryActionResult>;
+  /**
+   * Puts one of the staple on the list, as chooseQuickAdd says: one more of a
+   * needed item of its name, a bought one back as it was, or a new item.
+   */
+  readonly addStaple: (staple: StapleToAdd) => Promise<AddStapleResult>;
   readonly markPurchased: (itemId: string) => Promise<GroceryActionResult>;
   readonly needAgain: (itemId: string) => Promise<GroceryActionResult>;
   readonly setQuantity: (
@@ -112,24 +134,54 @@ type ChangeOutcome =
   | { readonly queued: true }
   | { readonly queued: false; readonly result: GroceryActionResult };
 
+// What a tap on a staple comes to: the change that it queues, and what
+// addStaple answers once that has gone through.
+interface StapleTap {
+  readonly fields: IntentFields;
+  readonly added: StapleAdded;
+}
+
+// The item that a tap on a staple makes, when the list has none of its name.
+const FIRST_QUANTITY = 1;
+const NO_NOTES = '';
+
 /** Creates the actions over the device's database. */
 export function createGroceryActions(
   dependencies: GroceryActionsDependencies,
 ): GroceryActions {
   const { db, newId, onQueued } = dependencies;
-  const change = async (fields: IntentFields): Promise<GroceryActionResult> => {
-    const outcome = await db.transaction(
-      'rw',
-      [db.meta, db.serverItems, db.outbox, db.items],
-      () => queueChange(fields, dependencies),
-    );
+  const tables = [db.meta, db.serverItems, db.outbox, db.items];
+  // Called only once a change's transaction has committed, so that whatever
+  // onQueued starts finds the entry.
+  const answer = (outcome: ChangeOutcome): GroceryActionResult => {
     if (!outcome.queued) return outcome.result;
-    // Only once the transaction has committed, so that whatever this starts
-    // finds the entry.
     onQueued();
     return OK;
   };
+  const change = async (fields: IntentFields): Promise<GroceryActionResult> =>
+    answer(
+      await db.transaction('rw', tables, () =>
+        queueChange(fields, dependencies),
+      ),
+    );
+  const addStaple = async (staple: StapleToAdd): Promise<AddStapleResult> => {
+    // The choice in the change's own transaction, so that a second tap at once
+    // sees what the first one wrote.
+    const { tap, outcome } = await db.transaction('rw', tables, async () => {
+      // Read once, and before the change: the answer's number comes from this
+      // read too, because Dexie can fail one made after queueChange (sync.md).
+      const items = await db.items.toArray();
+      const chosen = readTap(items, staple, newId);
+      return {
+        tap: chosen,
+        outcome: await queueChange(chosen.fields, dependencies),
+      };
+    });
+    const result = answer(outcome);
+    return result.ok ? tap.added : result;
+  };
   return {
+    addStaple,
     addItem: ({ name, category, quantity, notes }) =>
       change({
         intent: 'AddItem',
@@ -163,6 +215,51 @@ export function createGroceryActions(
     },
     dismissRejected: (seq) => db.rejected.delete(seq),
   };
+}
+
+/**
+ * Reads a tap on a staple as a change to the screens' items, with how many of
+ * it they ask for once it's made. One more is an absolute number, as the
+ * stepper's is.
+ */
+function readTap(
+  items: readonly LocalItem[],
+  { name, category }: StapleToAdd,
+  newId: () => string,
+): StapleTap {
+  const choice = chooseQuickAdd(items, name);
+  switch (choice.kind) {
+    case 'one-more':
+      return {
+        fields: {
+          intent: 'SetQuantity',
+          itemId: choice.item.id,
+          quantity: choice.item.quantity + 1,
+        },
+        added: {
+          ok: true,
+          kind: choice.kind,
+          quantity: countNeeded(items, name) + 1,
+        },
+      };
+    case 'back':
+      return {
+        fields: { intent: 'NeedAgain', itemId: choice.item.id },
+        added: { ok: true, kind: choice.kind, quantity: choice.item.quantity },
+      };
+    case 'new':
+      return {
+        fields: {
+          intent: 'AddItem',
+          itemId: newId(),
+          name,
+          category,
+          quantity: FIRST_QUANTITY,
+          notes: NO_NOTES,
+        },
+        added: { ok: true, kind: choice.kind, quantity: FIRST_QUANTITY },
+      };
+  }
 }
 
 /**
