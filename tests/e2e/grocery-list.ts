@@ -1,7 +1,9 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { v7 } from 'uuid';
 import type { GroceryIntent } from '../../src/shared/grocery/intents.ts';
+import type { GroceryItem } from '../../src/shared/grocery/item.ts';
 import { expect } from './fixtures.ts';
+import { openCard } from './page-checks.ts';
 
 // What three or more specs do with the grocery list, on the server or on a
 // screen, written once (GEN-8). A screen is a device's page, or the wall's
@@ -18,6 +20,8 @@ export const SYNCED_JUST_NOW = 'Synced just now.';
 export interface ItemToPush {
   readonly name: string;
   readonly itemId?: string;
+  /** Dairy when it doesn't say. */
+  readonly category?: GroceryItem['category'];
   /** How many to buy: 1 when it doesn't say. */
   readonly quantity?: number;
   /** None when it doesn't say. */
@@ -39,6 +43,7 @@ export async function pushItems(
     ({
       name,
       itemId = v7(),
+      category = 'dairy',
       quantity = 1,
       notes = '',
       isBought = false,
@@ -49,7 +54,7 @@ export async function pushItems(
         mutationId: v7(),
         ...added,
         name,
-        category: 'dairy',
+        category,
         quantity,
         notes,
       };
@@ -131,4 +136,16 @@ export async function saveDeviceName(
     screen.getByRole('textbox', { name: 'Device name' }),
   ).toHaveValue(offered);
   await screen.getByRole('button', { name: 'Save the name' }).tap();
+}
+
+/**
+ * Opens the wall's Groceries card on a new device, saves the name that it
+ * offers, wall, and waits for the add form. Returns the open card, whose
+ * page() is the wall's page.
+ */
+export async function openGroceries(page: Page): Promise<Locator> {
+  const card = await openCard(page, 'Groceries');
+  await saveDeviceName(card, 'wall');
+  await expect(addForm(card)).toBeVisible();
+  return card;
 }

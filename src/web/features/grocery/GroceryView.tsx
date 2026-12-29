@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useState } from 'react';
 import { focusOnMount } from '../../components/focus-on-mount.ts';
 import type {
   GroceryActionResult,
@@ -19,6 +19,7 @@ import {
   useGroceryLayout,
   useLayoutStyles,
 } from './layout.ts';
+import { QuickAdd } from './QuickAdd.tsx';
 import { RejectedChanges } from './RejectedChanges.tsx';
 import { SyncStatus } from './SyncStatus.tsx';
 import { type ActionRunner, useActionRunner } from './use-action-runner.ts';
@@ -36,7 +37,7 @@ type ListFocus =
 /**
  * What shows below the alert once the device is set up: the list, the
  * phone's add sheet in the list's place, or an item's edit sheet in the place
- * of the list and of the wall's add form.
+ * of the list and of the wall's add form and staples.
  */
 type Shown =
   | { readonly view: 'list'; readonly focus: ListFocus }
@@ -72,8 +73,8 @@ interface GroceryViewProps {
  * the form that names the device, the first thing a device asks, even before
  * its first sync; a note, while the device has its name but not the short
  * name its first sync brings; or the list, once it has both, since an action
- * before then would only answer not-set-up, with the form that adds an item
- * and each item's edit sheet.
+ * before then would only answer not-set-up, with the form that adds an item,
+ * each item's edit sheet and, on the wall, the staples.
  */
 export function GroceryView({ layout }: GroceryViewProps) {
   return (
@@ -104,7 +105,7 @@ function GroceryContent() {
       {/* Pinned to the top of the phone's screen, so that it shows wherever
           the list was tapped. It stays pinned only inside its parent, so it's
           a child of the whole view, not of a block with the line. On the wall
-          only the list's frame scrolls, under it. */}
+          only the staples' frame and the list's scroll, under it. */}
       <p role="alert" className="sticky top-0 z-10 bg-surface font-semibold">
         {runner.problem}
       </p>
@@ -274,11 +275,7 @@ interface ListViewProps {
   readonly isHidden: boolean;
 }
 
-/**
- * The list, under "Add an item" on the phone, and on the wall under the add
- * form, in a frame that takes the rest of the open card's height and scrolls
- * by itself.
- */
+/** The list, under "Add an item" on the phone, and on the wall in its place beside the staples. */
 function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
   const layout = useGroceryLayout();
   const actions = useGroceryActions();
@@ -299,10 +296,9 @@ function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
   );
   if (layout === 'wall') {
     return (
-      <div hidden={isHidden} className="flex min-h-0 flex-1 flex-col gap-6">
-        <AddItemForm run={run} />
-        <div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
-      </div>
+      <WallPanes items={items} run={run} isHidden={isHidden}>
+        {list}
+      </WallPanes>
     );
   }
   return (
@@ -322,18 +318,61 @@ function ListView({ items, run, focus, onShow, isHidden }: ListViewProps) {
   );
 }
 
+interface WallPanesProps {
+  readonly items: readonly LocalItem[];
+  readonly run: ActionRunner['run'];
+  /** Whether an edit sheet is open in its place. */
+  readonly isHidden: boolean;
+  /** The list. */
+  readonly children: ReactNode;
+}
+
+/**
+ * The wall's add form, and under it the staples on the left and the list on
+ * the right, each in a frame of its own, which takes the rest of the open
+ * card's height and scrolls by itself. The form's name is held here, because
+ * it's the staples' search too.
+ */
+function WallPanes({ items, run, isHidden, children }: WallPanesProps) {
+  const [name, setName] = useState('');
+  return (
+    <div hidden={isHidden} className="flex min-h-0 flex-1 flex-col gap-6">
+      <AddItemForm run={run} name={name} onNameChange={setName} />
+      <div className="flex min-h-0 flex-1 gap-12">
+        <QuickAdd
+          items={items}
+          run={run}
+          typed={name}
+          onSearchDone={() => {
+            setName('');
+          }}
+        />
+        {/* 28.75rem, with the room for focus rings that the staples' frame has
+            around it. */}
+        <div className="-m-1.5 w-118 shrink-0 overflow-y-auto p-1.5">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface AddSheetProps {
   readonly run: ActionRunner['run'];
   /** Shows the list again. */
   readonly onBack: () => void;
 }
 
-/** The phone's add form, in the list's place, with Back to the list under it. */
+/**
+ * The phone's add form, in the list's place, with Back to the list under it.
+ * Its name is held here, so that it's empty each time the sheet opens.
+ */
 function AddSheet({ run, onBack }: AddSheetProps) {
+  const [name, setName] = useState('');
   const styles = useLayoutStyles();
   return (
     <div className="flex flex-col gap-6">
-      <AddItemForm run={run} />
+      <AddItemForm run={run} name={name} onNameChange={setName} />
       <button
         type="button"
         onClick={onBack}

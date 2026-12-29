@@ -828,22 +828,7 @@ Phase 4 turns the list into the household tool from the requirements: one-tap st
 
 **Why:** typing on a wall-mounted screen is tiring, so the wall is mainly for one-tap adding.
 
-**Prompt:**
-
-```text
-Build the wall's quick-add grid: the top staples grouped by category with
-64-pixel targets (WEB-7). useStaples, in src/web/data, gives every staple,
-the hidden ones too, and rankStaples, in src/shared/grocery/staples.ts,
-leaves out the ones not to offer and puts the rest in order. A tap sends
-AddItem, or SetQuantity +1 if the item is already needed, through the
-actions, and shows a brief confirmation. An item is already needed when a
-needed one has the staple's name in any letter case. No screen has a button
-for pinStaple, hideStaple and rankStaple yet, so say where a staple is
-pinned, where it's hidden, and where a hidden one is shown again. Keep a
-search-and-add field for anything not in the grid. The end-to-end tests make
-staples with pushItems, in tests/e2e/grocery-list.ts: an item with isBought
-is checked off, and the server counts it.
-```
+**Built:** in one pull request (#94): the 30 staples we buy most, by category, beside the list in the wall's open Groceries card. Each is a 64 px button with the staple's name and, once the list asks for any of it, how many. A tap adds one through addStaple, an action that chooses and changes in one transaction, and a line above the grid says for 4 seconds what it did. To make room for the grid, the list is one column now, where it had three. Three things differ from the plan, or are what it left open. A staple that's under Bought goes back as it was, with its last quantity and notes, where the plan has an AddItem, so that each thing stays one row and its note is typed once. The search-and-add field is the add form's own Name: what's in it narrows the grid, down to staples far below the first 30, and Add puts anything else on the list. And Edit staples, above the grid, is the one place where a staple is pinned, hidden and shown again: it puts a row for every staple in the grid's place, until Done. The phones have none of it. No intent was added, because every change that a tap comes to had one.
 
 **Done when:** you can add five staples from the wall in under ten seconds.
 

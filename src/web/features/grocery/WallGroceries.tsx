@@ -4,7 +4,7 @@ import {
   type SyncStatus as SyncStanding,
   useSyncStatus,
 } from '../../data/use-sync-status.ts';
-import { describeStop } from './describe.ts';
+import { describeStop, TIMES } from './describe.ts';
 import { GroceryView } from './GroceryView.tsx';
 import { GroceryLayoutContext } from './layout.ts';
 import { groupNeeded } from './list-view.ts';
@@ -15,9 +15,6 @@ import { SyncLine } from './SyncStatus.tsx';
  * under the sync line, three columns of three.
  */
 export const TILE_ITEMS = 9;
-
-// U+00D7, between an item's name and a quantity above 1, as the list has it.
-const TIMES = '×';
 
 /**
  * What the wall's Groceries card shows: where the sync stands, then the first
@@ -35,7 +32,7 @@ export function WallGroceryTile() {
   );
 }
 
-/** What the open Groceries card shows: the add form above the whole list. */
+/** What the open Groceries card shows: the add form, and under it the staples beside the whole list. */
 export function WallGroceries() {
   return <GroceryView layout="wall" />;
 }

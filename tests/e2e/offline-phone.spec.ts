@@ -2,10 +2,10 @@ import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { z } from 'zod';
 import { expect, type OpenDevice, test } from './fixtures.ts';
 import {
-  addForm,
   addFromTheForm,
   editButton,
   editSheet,
+  openGroceries,
   pushItems,
   row,
   saveDeviceName,
@@ -15,7 +15,6 @@ import {
 import {
   findSmallTargets,
   findViolations,
-  openCard,
   waitForBothPulls,
 } from './page-checks.ts';
 import { ANY_TEST_SERVER_ORIGIN, TEST_SHORT_NAME } from './test-server.ts';
@@ -223,18 +222,11 @@ async function openPhone(phone: Page): Promise<void> {
   ).toBeVisible();
 }
 
-/**
- * Opens the wall as a second device, opens its Groceries card and names the
- * device, as grocery-wall.spec.ts does. Returns the open card, whose page() is
- * the wall's page.
- */
+/** Opens the wall as a second device, and its Groceries card. Returns the open card. */
 async function openWall(openDevice: OpenDevice): Promise<Locator> {
   const page = await openDevice('wall', WALL_DEVICE);
   await page.goto('/wall');
-  const card = await openCard(page, 'Groceries');
-  await saveDeviceName(card, 'wall');
-  await expect(addForm(card)).toBeVisible();
-  return card;
+  return openGroceries(page);
 }
 
 /** Removes an item on the wall from its edit sheet. */

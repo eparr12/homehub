@@ -1,12 +1,5 @@
-import { GROCERY_CATEGORIES } from '../../../shared/grocery/fields.ts';
 import type { LocalItem } from '../../data/local-item.ts';
-import { type GroceryCategory, listedCategory } from './categories.ts';
-
-/** A category and its needed items, which the list shows under its label. */
-export interface CategoryGroup {
-  readonly category: GroceryCategory;
-  readonly items: readonly LocalItem[];
-}
+import { type CategoryGroup, groupByCategory } from './categories.ts';
 
 /** The needed items, in the order given. */
 export function listNeeded(items: readonly LocalItem[]): LocalItem[] {
@@ -14,18 +7,13 @@ export function listNeeded(items: readonly LocalItem[]): LocalItem[] {
 }
 
 /**
- * The needed items by category, in GROCERY_CATEGORIES' order, each category's
- * in the order given, and no category without one. An item whose category
- * this version doesn't know is listed under other as it is.
+ * The needed items by category, as groupByCategory groups them. An item whose
+ * category this version doesn't know is listed under other as it is.
  */
-export function groupNeeded(items: readonly LocalItem[]): CategoryGroup[] {
-  const needed = listNeeded(items);
-  return GROCERY_CATEGORIES.flatMap((category) => {
-    const inCategory = needed.filter(
-      (item) => listedCategory(item.category) === category,
-    );
-    return inCategory.length === 0 ? [] : [{ category, items: inCategory }];
-  });
+export function groupNeeded(
+  items: readonly LocalItem[],
+): CategoryGroup<LocalItem>[] {
+  return groupByCategory(listNeeded(items));
 }
 
 /**

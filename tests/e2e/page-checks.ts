@@ -7,6 +7,8 @@ const PULL_PATH = '/api/grocery/sync/pull';
 const PULLS_AS_THE_PAGE_SETTLES = 2;
 // axe's ID for its check of a text's contrast (WEB-6).
 const CONTRAST_RULE = 'color-contrast';
+// How far a focus ring reaches outside its control: 4 px wide, 2 px away.
+const RING_PX = 6;
 
 /** How far a page overflows its viewport, in CSS pixels. */
 export interface Overflow {
@@ -109,6 +111,34 @@ export async function readOverflow(page: Page): Promise<Overflow> {
 export async function readSpill(dialog: Locator): Promise<number> {
   return dialog.evaluate(
     (element) => element.scrollHeight - element.clientHeight,
+  );
+}
+
+/**
+ * How many of an open card's buttons and checkboxes are too close to the edge
+ * of the frame that scrolls them for the whole of their focus ring, which the
+ * frame would cut off (WEB-11). It reads them as they are, so none of the
+ * frames should have anything to scroll to.
+ */
+export async function countCutRings(dialog: Locator): Promise<number> {
+  return dialog.locator('button, input').evaluateAll(
+    (controls, ring) =>
+      controls.filter((control) => {
+        let frame = control.parentElement;
+        while (frame !== null && getComputedStyle(frame).overflowY !== 'auto') {
+          frame = frame.parentElement;
+        }
+        if (frame === null) return false;
+        const edge = frame.getBoundingClientRect();
+        const box = control.getBoundingClientRect();
+        return (
+          box.left - ring < edge.left ||
+          box.top - ring < edge.top ||
+          box.right + ring > edge.right ||
+          box.bottom + ring > edge.bottom
+        );
+      }).length,
+    RING_PX,
   );
 }
 

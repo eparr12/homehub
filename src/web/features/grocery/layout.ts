@@ -29,29 +29,25 @@ export interface LayoutStyles {
   readonly checkbox: string;
   /** The view's root, a column of where the sync stands, the alert and what the device shows. */
   readonly view: string;
-  /** A block between the view's root and the list's frame. */
+  /** A block between the view's root and the wall's two frames. */
   readonly fill: string;
   /** The add form. */
   readonly addForm: string;
-  /** What gives a part of the add form a line of its own beside a row of fields: its heading and its status. */
-  readonly ownRow: string;
+  /** Where the add form says what it added: under Add on the phone, and on the wall in one line beside the heading, so that it takes no height from the staples and the list. */
+  readonly addFormStatus: string;
   /** What lines Add up with the fields beside it, under their labels. */
   readonly besideFields: string;
-  /** What holds the list's sections. */
-  readonly sections: string;
   /** The edit sheet. */
   readonly sheet: string;
 }
 
 // The phone's page scrolls, and its view is one column. The wall's page never
 // scrolls (WEB-10): its view fills the open card, every block from the root
-// down to the list's frame a column that takes what's left of its parent's
-// height, and can take less than its content (min-h-0), so that the frame
+// down to the staples' frame and the list's takes what's left of its parent's
+// height, and can take less than its content (min-h-0), so that each frame
 // scrolls by itself. The add form is a row of five under its heading, so that
-// the list starts in the screen's upper half, above a touch keyboard, and the
-// list is three columns that no section breaks across. The columns have no
-// height of their own: columns in a box with a height overflow sideways
-// (CLAUDE.md).
+// the staples and the list start in the screen's upper half, above a touch
+// keyboard.
 const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
   phone: {
     sectionHeading: 'h2',
@@ -65,9 +61,8 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     view: 'flex flex-col',
     fill: '',
     addForm: 'flex flex-col gap-4',
-    ownRow: '',
+    addFormStatus: '',
     besideFields: '',
-    sections: 'flex flex-col gap-6',
     sheet: '',
   },
   wall: {
@@ -85,10 +80,10 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     // top, so that the name's question under its field moves none of them.
     addForm:
       'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_minmax(0,2fr)_auto] items-start gap-x-6 gap-y-4',
-    ownRow: 'col-span-full',
+    addFormStatus:
+      'col-start-2 -col-end-1 row-start-1 line-clamp-1 self-center',
     // Below a label's line and the gap under it, as the fields are.
     besideFields: 'mt-[calc(1lh+0.25rem)]',
-    sections: 'columns-3 gap-x-12 space-y-6 *:break-inside-avoid',
     sheet: 'max-w-3xl',
   },
 };
