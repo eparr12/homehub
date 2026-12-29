@@ -25,6 +25,8 @@ const CLOCK_START = '2026-11-28T16:10:00.000Z';
 // millisecond that completes them.
 const JUST_UNDER_4_S = 3_999;
 const THE_LAST_MS = 1;
+// A millisecond short of the second for which what a search found stays.
+const JUST_UNDER_1_S = 999;
 // How long after the first tap the second one of the same words comes.
 const THREE_SECONDS_MS = 3_000;
 
@@ -154,6 +156,26 @@ async function openTheGrid(app: TestAppData, name: string): Promise<void> {
   await findStaple(name);
 }
 
+/** Waits for a button as findStaple does, but on fake timers. */
+async function settleOn(name: string): Promise<HTMLElement> {
+  await settleUntil(() => screen.queryByRole('button', { name }) !== null);
+  return screen.getByRole('button', { name });
+}
+
+/** Opens the wall's view, and waits for Milk's button, on fake timers. */
+async function openTheGridOnFakeTimers(app: TestAppData): Promise<void> {
+  fakeTimersForDexie();
+  renderInApp(<GroceryView layout="wall" />, app);
+  await settleOn('Milk');
+}
+
+/** Searches for Milk, taps it and waits until the list has it, all on fake timers, whose clock stands still meanwhile. */
+async function searchAndTapMilk(): Promise<void> {
+  typeName('mil');
+  tap(await settleOn('Milk'));
+  await settleOn('Milk 1 on the list');
+}
+
 /** Opens the wall's view, and Edit staples in the grid's place. */
 async function openTheRows(app: TestAppData): Promise<void> {
   await openTheGrid(app, 'Milk');
@@ -239,6 +261,12 @@ function fillTheDisk(app: TestAppData): void {
   app.db.outbox.hook('creating', () => {
     throw new Error('The disk is full');
   });
+}
+
+function isTitleFocused(): boolean {
+  return (
+    document.activeElement === screen.getByRole('heading', { name: 'Staples' })
+  );
 }
 
 /** Moves the fake clock on, and has React draw what that changed. */
@@ -453,12 +481,8 @@ describe('a tap on a staple', () => {
 
   it('is said for 4 seconds, and not a millisecond less', async () => {
     const app = await createAppWithStaples(STAPLES);
-    fakeTimersForDexie();
-    renderInApp(<GroceryView layout="wall" />, app);
-    await settleUntil(
-      () => screen.queryByRole('button', { name: 'Milk' }) !== null,
-    );
-    tap(screen.getByRole('button', { name: 'Milk' }));
+    await openTheGridOnFakeTimers(app);
+    tap(await settleOn('Milk'));
     await settleUntil(() => getStatus().textContent !== '');
 
     passTime(JUST_UNDER_4_S);
@@ -475,18 +499,13 @@ describe('a tap on a staple', () => {
   // first one did.
   it('is said for 4 seconds from the last tap, though that one says the same words', async () => {
     const app = await createAppWithStaples(STAPLES);
-    fakeTimersForDexie();
-    renderInApp(<GroceryView layout="wall" />, app);
-    const findNow = async (name: string) => {
-      await settleUntil(() => screen.queryByRole('button', { name }) !== null);
-      return screen.getByRole('button', { name });
-    };
-    tap(await findNow('Milk'));
-    await findNow('Milk 1 on the list');
+    await openTheGridOnFakeTimers(app);
+    tap(await settleOn('Milk'));
+    await settleOn('Milk 1 on the list');
     passTime(THREE_SECONDS_MS);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Milk' }));
-    tap(await findNow('Milk'));
-    await findNow('Milk 1 on the list');
+    tap(await settleOn('Milk'));
+    await settleOn('Milk 1 on the list');
 
     passTime(JUST_UNDER_4_S);
     const before = getStatus().textContent;
@@ -523,23 +542,29 @@ describe('a tap on a staple', () => {
     });
   });
 
-  it("says in the view's alert that one more than 99 isn't allowed, and leaves 99 on the list", async () => {
+  it("says in the view's alert that one more than 99 isn't allowed, and leaves 99 on the list, what's typed, the staples that it found and the focus", async () => {
     const app = await createAppWithStaples(STAPLES, [
       { ...ADD_2_MILK, quantity: 99 },
     ]);
     await openTheGrid(app, 'Milk 99 on the list');
+    typeName('mil');
+    const milk = await findStaple('Milk 99 on the list');
 
-    tap(await findStaple('Milk 99 on the list'));
+    tap(milk);
 
     const problem = await screen.findByText(NOT_ALLOWED);
     expect({
       role: problem.getAttribute('role'),
       status: getStatus().textContent,
-      dairy: readGrid().at(-1),
+      typed: nameField().value,
+      grid: readGrid(),
+      isFocused: document.activeElement === milk,
     }).toEqual({
       role: 'alert',
       status: '',
-      dairy: { ...DAIRY, staples: ['Butter', 'Milk 99 on the list'] },
+      typed: 'mil',
+      grid: [{ ...DAIRY, staples: ['Milk 99 on the list'] }],
+      isFocused: true,
     });
   });
 });
@@ -568,7 +593,7 @@ describe("the add form's name, as the staples' search", () => {
 
     tap(await findStaple('Milk'));
 
-    await findStaple('Bread');
+    await findStaple('Milk 1 on the list');
     // Found again: a form made anew would leave the fields from before the tap
     // with what was in them, off the page.
     const form = findForm();
@@ -578,9 +603,7 @@ describe("the add form's name, as the staples' search", () => {
       quantity: form.quantity,
       notes: form.notes.value,
       status: getStatus().textContent,
-      isTitleFocused:
-        document.activeElement ===
-        screen.getByRole('heading', { name: 'Staples' }),
+      isTitleFocused: isTitleFocused(),
     }).toEqual({
       name: '',
       category: 'snacks',
@@ -589,6 +612,50 @@ describe("the add form's name, as the staples' search", () => {
       status: 'Added Milk.',
       isTitleFocused: true,
     });
+  });
+
+  // A second quick tap comes before anyone has read what the first one did, so
+  // no other staple may be under the finger by then.
+  it('is emptied at once by a tap on what it found, which stays in the grid for a second from the last tap on it, for one more of the same', async () => {
+    const app = await createAppWithStaples(STAPLES);
+    await openTheGridOnFakeTimers(app);
+    await searchAndTapMilk();
+
+    passTime(JUST_UNDER_1_S);
+    const beforeTheSecondTap = { name: nameField().value, grid: readGrid() };
+    tap(await settleOn('Milk 1 on the list'));
+    await settleOn('Milk 2 on the list');
+    passTime(JUST_UNDER_1_S);
+    const afterIt = { grid: readGrid(), isTitleFocused: isTitleFocused() };
+    passTime(THE_LAST_MS);
+
+    expect({ beforeTheSecondTap, afterIt, aSecondAfterIt: readGrid() }).toEqual(
+      {
+        beforeTheSecondTap: {
+          name: '',
+          grid: [{ ...DAIRY, staples: ['Milk 1 on the list'] }],
+        },
+        afterIt: {
+          grid: [{ ...DAIRY, staples: ['Milk 2 on the list'] }],
+          isTitleFocused: true,
+        },
+        aSecondAfterIt: [
+          PRODUCE,
+          BAKERY,
+          { ...DAIRY, staples: ['Butter', 'Milk 2 on the list'] },
+        ],
+      },
+    );
+  });
+
+  it('narrows the grid at once by what is typed within that second', async () => {
+    const app = await createAppWithStaples(STAPLES);
+    await openTheGridOnFakeTimers(app);
+    await searchAndTapMilk();
+
+    typeName('bre');
+
+    expect(readGrid()).toEqual([BAKERY]);
   });
 
   it('is left as it is by a tap when it holds spaces alone, which find every staple, and so is the focus', async () => {
@@ -732,6 +799,16 @@ describe('Edit staples', () => {
     expect(readRows()).toEqual([
       { category: 'Dairy', rows: [MILK_ROW, OAT_MILK_ROW] },
     ]);
+  });
+
+  it('lists every staple at once, even within the second for which the grid keeps what a search found', async () => {
+    const app = await createAppWithStaples(STAPLES);
+    await openTheGridOnFakeTimers(app);
+    await searchAndTapMilk();
+
+    fireEvent.click(screen.getByRole('button', { name: EDIT_STAPLES }));
+
+    expect(readRows()).toEqual([PRODUCE_ROWS, BAKERY_ROWS, DAIRY_ROWS]);
   });
 
   it('says that no staple has it once nothing is found', async () => {

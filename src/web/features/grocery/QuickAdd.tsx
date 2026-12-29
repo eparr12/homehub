@@ -23,8 +23,11 @@ import type { ActionRunner } from './use-action-runner.ts';
 
 // How long the status line says what a tap did.
 const SAID_FOR_MS = 4_000;
+// How long what a search found stays in the grid after a tap on it: longer
+// than a quick second tap takes to come.
+const FOUND_FOR_MS = 1_000;
 const LOADING = 'Loading the staples…';
-const NOTHING_SAID = { text: '' };
+const NO_TEXT = { text: '' };
 
 // A staple's button, and the same one once the list asks for any of it. Both
 // have a border and a padding of one size, so that the name stays where it is
@@ -48,26 +51,32 @@ interface QuickAddProps {
  * each. A tap adds the staple as addStaple says, and the line beside the title
  * says for a moment what that did. Edit staples puts a row for every staple in
  * the grid's place, where someone pins, hides and shows them, until Done. Once
- * a tap has added a staple that a search found, the title takes the focus,
- * because the tapped button goes with the text that found it.
+ * a tap has added a staple that a search found, the search is emptied and the
+ * title takes the focus, because the tapped button can go with the search. What
+ * was found stays in the grid for FOUND_FOR_MS after the last such tap, though,
+ * or a quick second one would add whatever came back under the finger.
+ * Something typed meanwhile narrows the grid at once.
  */
 export function QuickAdd({ items, run, typed, onSearchDone }: QuickAddProps) {
   const staples = useStaples();
   const actions = useGroceryActions();
   const styles = useLayoutStyles();
-  const [said, say] = useSaying();
+  const [said, say] = useExpiringText(SAID_FOR_MS);
+  const [lastSearch, keepSearch] = useExpiringText(FOUND_FOR_MS);
   const [isEditing, setIsEditing] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const { sectionHeading: Title } = styles;
+  // What narrows the grid. Spaces alone narrow nothing.
+  const search = typed.trim() === '' ? lastSearch : typed;
 
   const add = async (staple: StapleToAdd): Promise<AddStapleResult> => {
     const result = await actions.addStaple(staple);
     if (!result.ok) return result;
     say(describeStapleAdded(staple.name, result));
-    // Not for spaces alone: they narrow nothing, so the button stays, and the
-    // focus with it.
-    if (typed.trim() !== '') {
+    // Without a search the button stays, and the focus with it.
+    if (search !== '') {
+      keepSearch(search);
       onSearchDone();
       titleRef.current?.focus();
     }
@@ -112,7 +121,9 @@ export function QuickAdd({ items, run, typed, onSearchDone }: QuickAddProps) {
         {staples !== undefined && (
           <ShownStaples
             staples={staples}
-            typed={typed}
+            // The last search isn't kept for the rows: they'd open on what it
+            // found, and move once it's gone.
+            typed={isEditing ? typed : search}
             isEditing={isEditing}
             items={items}
             run={run}
@@ -129,25 +140,27 @@ export function QuickAdd({ items, run, typed, onSearchDone }: QuickAddProps) {
 }
 
 /**
- * What the status line says, and a way to say something else, for SAID_FOR_MS.
- * Each saying is an object of its own, so that the same words said again stay
- * for the whole time too.
+ * A text that goes by itself after forMs, and a way to set another. Each one
+ * is an object of its own, so that the same text set again stays for the whole
+ * time too.
  */
-function useSaying(): readonly [string, (text: string) => void] {
-  const [saying, setSaying] = useState(NOTHING_SAID);
+function useExpiringText(
+  forMs: number,
+): readonly [string, (text: string) => void] {
+  const [current, setCurrent] = useState(NO_TEXT);
   useEffect(() => {
-    if (saying === NOTHING_SAID) return;
+    if (current === NO_TEXT) return;
     const end = setTimeout(() => {
-      setSaying(NOTHING_SAID);
-    }, SAID_FOR_MS);
+      setCurrent(NO_TEXT);
+    }, forMs);
     return () => {
       clearTimeout(end);
     };
-  }, [saying]);
-  const say = (text: string) => {
-    setSaying({ text });
+  }, [current, forMs]);
+  const set = (text: string) => {
+    setCurrent({ text });
   };
-  return [saying.text, say];
+  return [current.text, set];
 }
 
 interface GridProps {
