@@ -99,6 +99,66 @@ const RANK_STAPLE = {
   occurredAt: '2026-11-28T15:10:49.103Z',
   device: 'sam-phone',
 } as const;
+const ADD_ITEM_FOR_A_STORE = {
+  intent: 'AddItem',
+  mutationId: '01a222a5-8b3d-7f4e-9a61-2c7d5e0f8b14',
+  itemId: '01a222a5-8b3d-7c09-b2f7-4e1a6d3c9058',
+  occurredAt: '2026-11-28T14:53:24.157Z',
+  device: 'wall',
+  name: 'Cider',
+  category: 'beverages',
+  quantity: 2,
+  notes: 'The unfiltered one',
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const;
+const SET_STORE = {
+  intent: 'SetStore',
+  mutationId: '01a222b7-3c84-7b2d-8e90-7a5f1c4d6b23',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  occurredAt: '2026-11-28T15:12:43.652Z',
+  device: 'sam-phone',
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const;
+const SET_ANY_STORE = {
+  intent: 'SetStore',
+  mutationId: '01a222b7-9e15-7d6c-a3f8-1b8e4c7d2a90',
+  itemId: '01a222a5-8b3d-7c09-b2f7-4e1a6d3c9058',
+  occurredAt: '2026-11-28T15:13:08.629Z',
+  device: 'sam-phone',
+  storeId: null,
+} as const;
+const ADD_STORE = {
+  intent: 'AddStore',
+  mutationId: '01a222b8-51e6-7d0f-a4b3-9c8e2f6a1d75',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  occurredAt: '2026-11-28T15:13:54.662Z',
+  device: 'alex-phone',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen', 'dairy'],
+} as const;
+const RENAME_STORE = {
+  intent: 'RenameStore',
+  mutationId: '01a222b9-7a2c-7e58-b1d6-0f4c8a3e5b97',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  occurredAt: '2026-11-28T15:15:10.508Z',
+  device: 'alex-phone',
+  name: 'Farm Stand',
+} as const;
+const SET_AISLE_ORDER = {
+  intent: 'SetAisleOrder',
+  mutationId: '01a222ba-0d93-7c41-9f2a-6e7b5d1c8f30',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  occurredAt: '2026-11-28T15:15:48.243Z',
+  device: 'alex-phone',
+  aisleOrder: ['bakery', 'produce', 'household'],
+} as const;
+const DELETE_STORE = {
+  intent: 'DeleteStore',
+  mutationId: '01a222ba-e6f8-7391-8d47-a1c5e9b2f064',
+  itemId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  occurredAt: '2026-11-28T15:16:43.896Z',
+  device: 'sam-phone',
+} as const;
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
 const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
@@ -148,8 +208,8 @@ const UNREADABLE = [
 // The largest mutation the intent schema returns, as JSON.stringify writes
 // it: an AddItem with every field at its limit, and a name and notes of a
 // control character, which JSON writes in six bytes, as \u0001. It takes
-// 3,746 bytes, so a full batch of 25 takes 93,690 of the 102,400 the server
-// takes: 27 would fit, and 28 wouldn't. When the cap or a limit grows, or
+// 3,795 bytes, so a full batch of 25 takes 94,915 of the 102,400 the server
+// takes: 26 would fit, and 27 wouldn't. When the cap or a limit grows, or
 // AddItem gains a field, a test below fails, and whoever made the change
 // works the batch out again.
 const LARGEST_MUTATION = {
@@ -162,6 +222,7 @@ const LARGEST_MUTATION = {
   category: 'personal-care',
   quantity: 99,
   notes: '\u0001'.repeat(500),
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
 } as const;
 
 // A full batch: as many of the largest mutation as a push may carry, so that
@@ -210,6 +271,13 @@ describe('pushRequestSchema', () => {
         PIN_STAPLE,
         { ...HIDE_STAPLE, fromNewerApp: true },
         RANK_STAPLE,
+        ADD_ITEM_FOR_A_STORE,
+        SET_STORE,
+        { ...SET_ANY_STORE, fromNewerApp: true },
+        { ...ADD_STORE, name: ' Corner Market\n' },
+        { ...RENAME_STORE, name: 'Farm Stand ' },
+        SET_AISLE_ORDER,
+        { ...DELETE_STORE, fromNewerApp: true },
       ],
     };
 
@@ -226,6 +294,13 @@ describe('pushRequestSchema', () => {
         PIN_STAPLE,
         HIDE_STAPLE,
         RANK_STAPLE,
+        ADD_ITEM_FOR_A_STORE,
+        SET_STORE,
+        SET_ANY_STORE,
+        ADD_STORE,
+        RENAME_STORE,
+        SET_AISLE_ORDER,
+        DELETE_STORE,
       ],
     });
   });
@@ -403,6 +478,13 @@ describe('pushRequestSchema without compiled parsers', () => {
           PIN_STAPLE,
           { ...HIDE_STAPLE, fromNewerApp: true },
           RANK_STAPLE,
+          ADD_ITEM_FOR_A_STORE,
+          SET_STORE,
+          { ...SET_ANY_STORE, fromNewerApp: true },
+          { ...ADD_STORE, name: ' Corner Market\n' },
+          RENAME_STORE,
+          SET_AISLE_ORDER,
+          { ...DELETE_STORE, fromNewerApp: true },
         ],
       },
     },
@@ -528,5 +610,70 @@ describe('pullQuerySchema, given a catalogSince', () => {
     expect(pullQuerySchema.safeParse({ catalogSince: '5' }).success).toBe(
       false,
     );
+  });
+});
+
+// The stores' cursor, by the same rules, for an app that asks for them.
+describe('pullQuerySchema, given a storesSince', () => {
+  it.each([
+    { storesSince: '0', version: 0 },
+    { storesSince: '1042', version: 1042 },
+    { storesSince: '9007199254740991', version: 9007199254740991 },
+  ])(
+    'reads storesSince=$storesSince as the version $version',
+    ({ storesSince, version }) => {
+      expect(pullQuerySchema.parse({ since: '5', storesSince })).toEqual({
+        since: 5,
+        storesSince: version,
+      });
+    },
+  );
+
+  it('reads all three versions beside each other, as an app that has the staples and the stores sends them, each as its own', () => {
+    expect(
+      pullQuerySchema.parse({
+        since: '5',
+        catalogSince: '6',
+        storesSince: '7',
+      }),
+    ).toEqual({ since: 5, catalogSince: 6, storesSince: 7 });
+  });
+
+  // An app from before the stores sends none, and must get the answer it
+  // knows, so a missing one is never read as 0.
+  it('takes a query without one, and adds none', () => {
+    expect(
+      pullQuerySchema.parse({ since: '5', catalogSince: '6' }),
+    ).toStrictEqual({ since: 5, catalogSince: 6 });
+  });
+
+  it.each([
+    { what: 'an empty one', storesSince: '' },
+    { what: 'a space', storesSince: ' ' },
+    { what: 'a negative one', storesSince: '-1' },
+    { what: 'one with a plus sign', storesSince: '+1' },
+    { what: 'a fraction', storesSince: '1.5' },
+    { what: 'an exponent', storesSince: '1e3' },
+    { what: 'a leading zero', storesSince: '007' },
+    { what: 'a trailing line break', storesSince: '5\n' },
+    { what: 'a word', storesSince: 'latest' },
+    {
+      what: 'the first number past the largest safe integer',
+      storesSince: '9007199254740992',
+    },
+    {
+      what: 'one given twice, which Hono hands over as an array',
+      storesSince: ['1', '2'],
+    },
+    { what: 'a number, not text', storesSince: 5 },
+    { what: 'null', storesSince: null },
+  ])('refuses $what', ({ storesSince }) => {
+    expect(pullQuerySchema.safeParse({ since: '5', storesSince }).success).toBe(
+      false,
+    );
+  });
+
+  it('refuses one with no since', () => {
+    expect(pullQuerySchema.safeParse({ storesSince: '5' }).success).toBe(false);
   });
 });

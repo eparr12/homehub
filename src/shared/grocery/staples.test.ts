@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from 'vitest';
-import type { ItemIntent, StapleIntent } from './intents.ts';
+import type { ItemIntent, StapleIntent, StoreIntent } from './intents.ts';
 import {
   applyStapleIntent,
   isStapleIntent,
@@ -79,11 +79,23 @@ const ITEM_INTENTS: readonly ItemIntent[] = [
   { intent: 'DeleteItem', ...CHANGE },
   { intent: 'RenameItem', ...CHANGE, name: 'Free-range eggs' },
   { intent: 'SetCategory', ...CHANGE, category: 'pantry' },
+  {
+    intent: 'SetStore',
+    ...CHANGE,
+    storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  },
+];
+const STORES_INTENTS: readonly StoreIntent[] = [
+  { intent: 'AddStore', ...CHANGE, name: 'Corner Market', aisleOrder: [] },
+  { intent: 'RenameStore', ...CHANGE, name: 'Farm Stand' },
+  { intent: 'SetAisleOrder', ...CHANGE, aisleOrder: ['dairy', 'produce'] },
+  { intent: 'DeleteStore', ...CHANGE },
 ];
 
 describe('isStapleIntent', () => {
   it.each([
     ...ITEM_INTENTS.map((intent) => ({ intent, answer: false })),
+    ...STORES_INTENTS.map((intent) => ({ intent, answer: false })),
     ...STAPLE_INTENTS.map((intent) => ({ intent, answer: true })),
   ])('answers $answer for $intent.intent', ({ intent, answer }) => {
     expect(isStapleIntent(intent)).toBe(answer);

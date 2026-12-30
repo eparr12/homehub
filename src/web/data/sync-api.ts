@@ -5,6 +5,7 @@ import { problemSchema } from '../../shared/problem.ts';
 import type { ApiClient } from './api-client.ts';
 import { localItemSchema } from './local-item.ts';
 import { localStapleSchema } from './local-staple.ts';
+import { localStoreSchema } from './local-store.ts';
 
 /**
  * How long a sync request has, from sending it to the last byte of its
@@ -36,10 +37,10 @@ const pushResultSchema = z.discriminatedUnion('status', [
 ]);
 
 // What this version reads of a 200, which is all the sync uses: a field it
-// doesn't know is dropped, and a pulled row or staple is read loosely and
-// kept whole (local-item.ts). A 200 that it still can't read is unreadable,
-// never guessed at. They're exported for the test that reads them as the
-// browser does, without compiled parsers.
+// doesn't know is dropped, and a pulled row, staple or store is read loosely
+// and kept whole (local-item.ts). A 200 that it still can't read is
+// unreadable, never guessed at. They're exported for the test that reads them
+// as the browser does, without compiled parsers.
 export const pushAnswerSchema = z.object({
   results: z.array(pushResultSchema),
 });
@@ -55,14 +56,22 @@ export const pullAnswerSchema = z.object({
       cursor: z.int().nonnegative(),
     })
     .optional(),
+  // The same for a server from before the stores.
+  stores: z
+    .object({
+      stores: z.array(localStoreSchema),
+      cursor: z.int().nonnegative(),
+    })
+    .optional(),
 });
 
 /** A push's 200: one result for each mutation, in the batch's order. */
 export type PushAnswer = z.infer<typeof pushAnswerSchema>;
 
 /**
- * A pull's 200: a page of rows and one of staples, each with where its next
- * pull starts, and whether more of either is waiting.
+ * A pull's 200: a page of rows, one of staples and every changed store, each
+ * with where its next pull starts, and whether more rows or staples are
+ * waiting.
  */
 export type PullAnswer = z.infer<typeof pullAnswerSchema>;
 
@@ -97,12 +106,14 @@ export interface SyncApi {
     mutations: readonly GroceryIntent[],
   ) => Promise<SyncAnswer<PushAnswer>>;
   /**
-   * GET /api/grocery/sync/pull: the rows changed after version since, and the
-   * staples changed after version catalogSince. It always sends both.
+   * GET /api/grocery/sync/pull: the rows changed after version since, the
+   * staples changed after version catalogSince and the stores changed after
+   * version storesSince. It always sends all three.
    */
   readonly pull: (
     since: number,
     catalogSince: number,
+    storesSince: number,
   ) => Promise<SyncAnswer<PullAnswer>>;
 }
 
@@ -144,13 +155,13 @@ export function createSyncApi(
         timeoutMs,
       ),
     // A query string is text, which the server reads back as digits. The
-    // client's type wants since as text, and catalogSince, which can be left
-    // out, as the number that its schema returns: both arrive as digits.
-    pull: (since, catalogSince) =>
+    // client's type wants since as text, and the other two, which can be left
+    // out, as the numbers that their schemas return: all three arrive as digits.
+    pull: (since, catalogSince, storesSince) =>
       settle(
         (init) =>
           sync.pull.$get(
-            { query: { since: String(since), catalogSince } },
+            { query: { since: String(since), catalogSince, storesSince } },
             { init },
           ),
         pullAnswerSchema,

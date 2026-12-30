@@ -2,6 +2,7 @@ import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import type { KeptPhoto } from './photo-list.ts';
 import type { ThemeAnswer } from './theme-answer.ts';
 import type { WeatherAnswer } from './weather-answer.ts';
@@ -36,12 +37,21 @@ export interface KeptCatalog {
   readonly staples: readonly LocalStaple[];
 }
 
+/** The server's stores as the last pull left them, the removed ones too. */
+export interface KeptStores {
+  /** The version the device has every change of a store up to. */
+  readonly cursor: number;
+  readonly stores: readonly LocalStore[];
+}
+
 /** What the device knows about itself, and the kind of value each key holds. */
 interface MetaValues {
   /** The version the device has every change of an item up to. */
   readonly cursor: number;
   /** In one row, read whole each time, because it's a few hundred staples. */
   readonly catalog: KeptCatalog;
+  /** In one row too: it's a handful of stores. */
+  readonly stores: KeptStores;
   /** Who uses the device, as the server's identity names them (SEC-3). */
   readonly shortName: string;
   /** Where its changes are made, such as alex-phone. */

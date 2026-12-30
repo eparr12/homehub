@@ -32,6 +32,9 @@ export const groceryItemSchema = z
     purchasedAt: instantSchema.nullable(),
     // Pulls return deleted items too, as tombstones (SYNC-6).
     isDeleted: z.boolean(),
+    // The store to buy it at, and missing for any store. It can name one that
+    // was removed, or that nobody has: nothing checks it.
+    storeId: idSchema.optional(),
   })
   .readonly();
 

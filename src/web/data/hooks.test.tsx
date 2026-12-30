@@ -120,7 +120,7 @@ const WIPES_FROM_A_NEWER_SERVER: LocalItem = {
   notes: 'Unscented',
   addedAt: '2026-11-28T08:02:55.630Z',
   updatedAt: '2026-11-28T08:02:55.630Z',
-  storeId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
+  fromNewerServer: true,
 };
 const DELETE_EGGS_ON_THE_WALL = {
   intent: 'DeleteItem',
@@ -882,7 +882,7 @@ describe('useTryAgain', () => {
       requests: [
         { kind: 'me' },
         { kind: 'me' },
-        { kind: 'pull', since: 0, catalogSince: 0 },
+        { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
       ],
     });
   });

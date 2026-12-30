@@ -9,6 +9,7 @@ import {
   groceryItemSchema,
 } from '../../../shared/grocery/item.ts';
 import type { Staple } from '../../../shared/grocery/staples.ts';
+import type { Store } from '../../../shared/grocery/stores.ts';
 import { countIds, openMigratedDatabase, testId } from '../../test-support.ts';
 import {
   type CatalogRepo,
@@ -25,6 +26,7 @@ import {
   type GroceryService,
   PULL_PAGE_SIZE,
 } from './service.ts';
+import { createStoresRepo, type StoresRepo } from './stores-repo.ts';
 
 // No two fields share a value where their types allow it, so a field read
 // from another column shows.
@@ -263,6 +265,14 @@ const MOVE_EGGS_AS_ADDED = {
   device: 'wall',
   category: 'pantry',
 } as const satisfies GroceryIntent;
+const SET_EGGS_STORE_AS_ADDED = {
+  intent: 'SetStore',
+  mutationId: mutationId(29),
+  itemId: ADD_EGGS.itemId,
+  occurredAt: ADD_EGGS.occurredAt,
+  device: 'wall',
+  storeId: storeId(1),
+} as const satisfies GroceryIntent;
 
 // Another change under ADD_MILK's mutation ID.
 const DELETE_MILK_UNDER_ADD_MILKS_ID = {
@@ -317,6 +327,79 @@ const PIN_BY_THE_ITEMS_ID = {
   itemId: ADD_EGGS.itemId,
 } as const satisfies GroceryIntent;
 
+// Made up, as every store in a test is: ours are in no file (GIT-7).
+const ADD_MARKET = {
+  intent: 'AddStore',
+  mutationId: mutationId(30),
+  itemId: storeId(1),
+  occurredAt: CHANGED_AT,
+  device: 'alex-phone',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery'],
+} as const satisfies GroceryIntent;
+const RENAME_MARKET = {
+  intent: 'RenameStore',
+  mutationId: mutationId(31),
+  itemId: ADD_MARKET.itemId,
+  occurredAt: LATER,
+  device: 'wall',
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+const PUT_MARKET_IN_ORDER = {
+  intent: 'SetAisleOrder',
+  mutationId: mutationId(32),
+  itemId: ADD_MARKET.itemId,
+  occurredAt: LATER,
+  device: 'sam-phone',
+  aisleOrder: ['dairy', 'produce', 'bakery'],
+} as const satisfies GroceryIntent;
+const DELETE_MARKET = {
+  intent: 'DeleteStore',
+  mutationId: mutationId(33),
+  itemId: ADD_MARKET.itemId,
+  occurredAt: LATER,
+  device: 'wall',
+} as const satisfies GroceryIntent;
+const ADD_MARKET_AGAIN = {
+  ...ADD_MARKET,
+  mutationId: mutationId(34),
+  occurredAt: SENT_AGAIN_AT,
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+const RENAME_MARKET_AGAIN = {
+  ...RENAME_MARKET,
+  mutationId: mutationId(35),
+  occurredAt: SENT_AGAIN_AT,
+} as const satisfies GroceryIntent;
+
+const BUY_EGGS_AT_MARKET = {
+  ...SET_EGGS_STORE_AS_ADDED,
+  mutationId: mutationId(36),
+  occurredAt: LATER,
+} as const satisfies GroceryIntent;
+const ADD_BREAD_AT_MARKET = {
+  ...ADD_BREAD,
+  mutationId: mutationId(37),
+  storeId: ADD_MARKET.itemId,
+} as const satisfies GroceryIntent;
+
+// An item's intent with a store's ID, and a store's with an item's.
+const MARK_BY_THE_STORES_ID = {
+  ...MARK_EGGS,
+  mutationId: mutationId(38),
+  itemId: ADD_MARKET.itemId,
+} as const satisfies GroceryIntent;
+const ADD_STORE_UNDER_THE_ITEMS_ID = {
+  ...ADD_MARKET,
+  mutationId: mutationId(39),
+  itemId: ADD_EGGS.itemId,
+} as const satisfies GroceryIntent;
+const RENAME_BY_THE_ITEMS_ID = {
+  ...RENAME_MARKET,
+  mutationId: mutationId(40),
+  itemId: ADD_EGGS.itemId,
+} as const satisfies GroceryIntent;
+
 const PUSHED_INTENTS: readonly GroceryIntent[] = [
   ADD_MILK,
   ADD_EGGS,
@@ -347,6 +430,18 @@ const PUSHED_INTENTS: readonly GroceryIntent[] = [
   HIDE_EGGS,
   PIN_EGGS_AGAIN,
   PIN_BY_THE_ITEMS_ID,
+  SET_EGGS_STORE_AS_ADDED,
+  ADD_MARKET,
+  RENAME_MARKET,
+  PUT_MARKET_IN_ORDER,
+  DELETE_MARKET,
+  ADD_MARKET_AGAIN,
+  RENAME_MARKET_AGAIN,
+  BUY_EGGS_AT_MARKET,
+  ADD_BREAD_AT_MARKET,
+  MARK_BY_THE_STORES_ID,
+  ADD_STORE_UNDER_THE_ITEMS_ID,
+  RENAME_BY_THE_ITEMS_ID,
 ];
 
 const MILK = itemFrom(ADD_MILK);
@@ -389,6 +484,14 @@ const EGGS_STAPLE: Staple = {
   placement: 'ranked',
 };
 
+// What ADD_MARKET adds.
+const MARKET: Store = {
+  id: ADD_MARKET.itemId,
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery'],
+  isDeleted: false,
+};
+
 const APPLIED = { status: 'applied' } as const;
 const DUPLICATE = { status: 'duplicate' } as const;
 const INVALID = { status: 'rejected', reason: 'invalid-mutation' } as const;
@@ -419,6 +522,11 @@ function itemIds(count: number): string[] {
   return Array.from({ length: count }, (_, index) => itemId(index + 1));
 }
 
+/** A UUIDv7 that sorts by `n`, unlike any item's ID or any staple's. */
+function storeId(n: number): string {
+  return `019ad3c2-8c00-7e2f-9a3b-${n.toString(16).padStart(12, '0')}`;
+}
+
 /** A UUIDv7 for mutation `n`, unlike any item's ID. */
 function mutationId(n: number): string {
   return `019ad3c2-6a00-7b1c-9d2e-${n.toString(16).padStart(12, '0')}`;
@@ -446,12 +554,14 @@ async function openService(): Promise<{
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
   readonly catalogRepo: CatalogRepo;
+  readonly storesRepo: StoresRepo;
   readonly service: GroceryService;
   readonly notices: readonly Notice[];
 }> {
   const db = await openMigratedDatabase();
   const repo = createGroceryRepo(db);
   const catalogRepo = createCatalogRepo(db);
+  const storesRepo = createStoresRepo(db);
   const notices: Notice[] = [];
   const onChanged = (syncVersion: number): void => {
     notices.push({ syncVersion, inTransaction: db.inTransaction });
@@ -460,10 +570,12 @@ async function openService(): Promise<{
     db,
     repo,
     catalogRepo,
+    storesRepo,
     service: createGroceryService({
       db,
       repo,
       catalogRepo,
+      storesRepo,
       clock: () => PUSHED_AT,
       newId: countIds(),
       onChanged,
@@ -499,6 +611,22 @@ function storeStaples(
     for (let n = 1; n <= count; n += 1) {
       catalogRepo.upsert(
         { ...EGGS_STAPLE, id: testId(n), name: `Staple ${String(n)}` },
+        n,
+      );
+    }
+  })();
+}
+
+/** Stores `count` stores, each at a version of its own from 1, in one transaction. */
+function storeStores(
+  db: Database.Database,
+  storesRepo: StoresRepo,
+  count: number,
+): void {
+  db.transaction(() => {
+    for (let n = 1; n <= count; n += 1) {
+      storesRepo.upsert(
+        { ...MARKET, id: storeId(n), name: `Store ${String(n)}` },
         n,
       );
     }
@@ -555,12 +683,14 @@ function groceryTables(db: Database.Database): {
   readonly syncState: unknown[];
   readonly items: unknown[];
   readonly staples: unknown[];
+  readonly stores: unknown[];
   readonly mutations: unknown[];
 } {
   return {
     syncState: db.prepare('SELECT * FROM sync_state').all(),
     items: db.prepare('SELECT * FROM grocery_items ORDER BY id').all(),
     staples: db.prepare('SELECT * FROM catalog_items ORDER BY id').all(),
+    stores: db.prepare('SELECT * FROM stores ORDER BY id').all(),
     mutations: records(db),
   };
 }
@@ -852,7 +982,7 @@ describe('pull, given a catalogSince', () => {
     catalogRepo.upsert(EGGS_STAPLE, 3);
 
     expect(service.pull(0)).toStrictEqual({
-      items: [NEEDED],
+      items: [{ ...NEEDED, storeId: undefined }],
       cursor: 1,
       hasMore: false,
     });
@@ -895,6 +1025,149 @@ describe('pull, given a catalogSince', () => {
       ).toEqual(pages);
     },
   );
+});
+
+// What the stores a pull brings look like is the repo's to test. Here: which
+// ones, their cursor, and that they leave the rest of the answer alone.
+describe('pull, given a storesSince', () => {
+  // As every app from now on asks. Every number differs, so a cursor or a
+  // since read from another kind shows, and so does a kind left out because
+  // another was asked for.
+  it("answers all three kinds, each from its own version with its own last one's version as its cursor, a removed store too", async () => {
+    const { repo, catalogRepo, storesRepo, service } = await openService();
+    const milk: Staple = { ...EGGS_STAPLE, id: testId(2), name: 'Milk' };
+    const farmStand = { ...MARKET, id: storeId(3), name: 'Farm Stand' };
+    const removed = { ...MARKET, id: storeId(2), isDeleted: true };
+    const oldMarket = { ...MARKET, id: storeId(4), name: 'Old Market' };
+    repo.upsertItem({ ...NEEDED, id: itemId(1) }, 3);
+    repo.upsertItem({ ...NEEDED, id: itemId(2) }, 7);
+    catalogRepo.upsert(EGGS_STAPLE, 2);
+    catalogRepo.upsert(milk, 4);
+    storesRepo.upsert(MARKET, 5);
+    storesRepo.upsert(farmStand, 6);
+    storesRepo.upsert(removed, 6);
+    storesRepo.upsert(oldMarket, 8);
+
+    expect(service.pull(3, 2, 5)).toEqual({
+      items: [{ ...NEEDED, id: itemId(2) }],
+      cursor: 7,
+      hasMore: false,
+      catalog: { staples: [milk], cursor: 4 },
+      stores: { stores: [removed, farmStand, oldMarket], cursor: 8 },
+    });
+  });
+
+  // A device's first ask, once the app that it runs knows of the stores.
+  it('answers every store from 0 to a device that has all the rest', async () => {
+    const { repo, catalogRepo, storesRepo, service } = await openService();
+    repo.upsertItem(NEEDED, 5);
+    catalogRepo.upsert(EGGS_STAPLE, 4);
+    storesRepo.upsert(MARKET, 1);
+
+    expect(service.pull(5, 4, 0)).toEqual({
+      items: [],
+      cursor: 5,
+      hasMore: false,
+      catalog: { staples: [], cursor: 4 },
+      stores: { stores: [MARKET], cursor: 1 },
+    });
+  });
+
+  it.each([
+    { what: 'at the last change', storesSince: 3 },
+    { what: 'past the last change', storesSince: 4 },
+  ])(
+    'answers no stores, and itself as their cursor, $what',
+    async ({ storesSince }) => {
+      const { repo, storesRepo, service } = await openService();
+      repo.upsertItem(NEEDED, 1);
+      storesRepo.upsert(MARKET, 3);
+
+      expect(service.pull(1, 0, storesSince)).toEqual({
+        items: [],
+        cursor: 1,
+        hasMore: false,
+        catalog: { staples: [], cursor: 0 },
+        stores: { stores: [], cursor: storesSince },
+      });
+    },
+  );
+
+  // An app from before the stores can't read one, so it gets the answer that
+  // it always got, and no hasMore for one that waits.
+  it.each([
+    { what: 'the items alone', catalogSince: undefined, rest: {} },
+    {
+      what: 'the items and the staples',
+      catalogSince: 0,
+      rest: { catalog: { staples: [EGGS_STAPLE], cursor: 2 } },
+    },
+  ])(
+    'answers no stores without one, and no more though a store waits, to a pull of $what',
+    async ({ catalogSince, rest }) => {
+      const { repo, catalogRepo, storesRepo, service } = await openService();
+      repo.upsertItem(NEEDED, 1);
+      catalogRepo.upsert(EGGS_STAPLE, 2);
+      storesRepo.upsert(MARKET, 3);
+
+      expect(service.pull(0, catalogSince)).toStrictEqual({
+        items: [{ ...NEEDED, storeId: undefined }],
+        cursor: 1,
+        hasMore: false,
+        ...rest,
+      });
+    },
+  );
+
+  it('answers the stores, and no catalog, to a pull that asks for them and not for the staples', async () => {
+    const { repo, catalogRepo, storesRepo, service } = await openService();
+    repo.upsertItem(NEEDED, 1);
+    catalogRepo.upsert(EGGS_STAPLE, 2);
+    storesRepo.upsert(MARKET, 3);
+
+    expect(service.pull(0, undefined, 0)).toStrictEqual({
+      items: [{ ...NEEDED, storeId: undefined }],
+      cursor: 1,
+      hasMore: false,
+      stores: { stores: [MARKET], cursor: 3 },
+    });
+  });
+
+  // No hasMore speaks for them, so nothing would ask for a store that a limit
+  // had left out.
+  it('answers every store at once, past the size of a page too', async () => {
+    const { db, storesRepo, service } = await openService();
+    storeStores(db, storesRepo, 501);
+
+    const page = service.pull(0, 0, 0);
+
+    expect({
+      stores: page.stores?.stores.length,
+      cursor: page.stores?.cursor,
+      hasMore: page.hasMore,
+    }).toEqual({ stores: 501, cursor: 501, hasMore: false });
+  });
+
+  // The stores all come with the first answer, however much of the rest waits.
+  it('has more for a pull that asks for all three while the staples have', async () => {
+    const { db, catalogRepo, storesRepo, service } = await openService();
+    storeStaples(db, catalogRepo, 501);
+    storesRepo.upsert(MARKET, 502);
+
+    const first = service.pull(0, 0, 0);
+    const second = service.pull(0, first.catalog?.cursor, first.stores?.cursor);
+
+    expect(
+      [first, second].map((page) => ({
+        staples: page.catalog?.staples.length,
+        stores: page.stores?.stores.length,
+        hasMore: page.hasMore,
+      })),
+    ).toEqual([
+      { staples: 500, stores: 1, hasMore: true },
+      { staples: 1, stores: 0, hasMore: false },
+    ]);
+  });
 });
 
 describe('push', () => {
@@ -1142,6 +1415,11 @@ describe('push', () => {
       change: MOVE_EGGS_AS_ADDED,
       item: { ...EGGS, category: MOVE_EGGS_AS_ADDED.category },
     },
+    {
+      what: 'a store',
+      change: SET_EGGS_STORE_AS_ADDED,
+      item: { ...EGGS, storeId: SET_EGGS_STORE_AS_ADDED.storeId },
+    },
   ])(
     "stores $what made at the very instant of the item's last change",
     async ({ change, item }) => {
@@ -1254,6 +1532,7 @@ describe('push', () => {
       db,
       repo,
       catalogRepo: createCatalogRepo(db),
+      storesRepo: createStoresRepo(db),
       clock,
       newId: countIds(),
       onChanged: () => undefined,
@@ -1378,6 +1657,11 @@ describe('push, counting what we buy', () => {
       batch: [MARK_EGGS],
     },
     { what: 'an added item', earlier: [ADD_MILK], batch: [ADD_EGGS] },
+    {
+      what: "a bought item's store",
+      earlier: [ADD_EGGS, MARK_EGGS],
+      batch: [BUY_EGGS_AT_MARKET],
+    },
   ])('leaves the catalog as it was for $what', async ({ earlier, batch }) => {
     const { catalogRepo, service } = await openService();
     service.push(earlier, ACTOR);
@@ -1519,6 +1803,274 @@ describe('push, for a staple', () => {
         },
       ],
       staples: [{ syncVersion: 2, staple: { ...staple, placement: 'pinned' } }],
+    });
+  });
+});
+
+// What an intent makes of its store is stores.test.ts's to test. Here: that
+// the push stores what comes of it, and records, counts and tells it as it
+// does an item's.
+describe('push, for a store', () => {
+  it('adds a store, renames it and puts its aisles in order in one batch, each on what the one before it left, and tells the devices once', async () => {
+    const { db, repo, storesRepo, service, notices } = await openService();
+    service.push([ADD_EGGS], ACTOR);
+
+    const outcome = service.push(
+      [ADD_MARKET, RENAME_MARKET, PUT_MARKET_IN_ORDER],
+      ACTOR,
+    );
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      stores: storesRepo.listChangedSince(0),
+      records: records(db),
+      notices,
+    }).toEqual({
+      outcome: {
+        syncVersion: 2,
+        results: [APPLIED, APPLIED, APPLIED],
+        changes: 3,
+      },
+      items: [{ syncVersion: 1, item: EGGS }],
+      stores: [
+        {
+          syncVersion: 2,
+          store: {
+            id: ADD_MARKET.itemId,
+            name: 'Farm Stand',
+            aisleOrder: ['dairy', 'produce', 'bakery'],
+            isDeleted: false,
+          },
+        },
+      ],
+      records: [ADD_EGGS, ADD_MARKET, RENAME_MARKET, PUT_MARKET_IN_ORDER].map(
+        ({ mutationId: id }) => appliedRecord(id),
+      ),
+      notices: [
+        { syncVersion: 1, inTransaction: false },
+        { syncVersion: 2, inTransaction: false },
+      ],
+    });
+  });
+
+  it('applies the name that a store has as no change: recorded as applied, with the store at its version and nobody told', async () => {
+    const { db, storesRepo, service, notices } = await openService();
+    service.push([ADD_MARKET, RENAME_MARKET], ACTOR);
+
+    const outcome = service.push([RENAME_MARKET_AGAIN], ACTOR);
+
+    expect({
+      outcome,
+      stores: storesRepo.listChangedSince(0),
+      lastRecord: records(db).at(-1),
+      notices,
+    }).toEqual({
+      outcome: { syncVersion: 2, results: [APPLIED], changes: 0 },
+      stores: [{ syncVersion: 1, store: { ...MARKET, name: 'Farm Stand' } }],
+      lastRecord: appliedRecord(RENAME_MARKET_AGAIN.mutationId),
+      notices: [{ syncVersion: 1, inTransaction: false }],
+    });
+  });
+
+  it("keeps a removed store as a tombstone at the push's version, with its name and its order", async () => {
+    const { storesRepo, service } = await openService();
+    service.push([ADD_MARKET], ACTOR);
+
+    service.push([DELETE_MARKET], ACTOR);
+
+    expect(storesRepo.listChangedSince(0)).toEqual([
+      { syncVersion: 2, store: { ...MARKET, isDeleted: true } },
+    ]);
+  });
+
+  it.each([
+    { reason: 'store-not-found', earlier: [], refused: RENAME_MARKET_AGAIN },
+    {
+      reason: 'store-deleted',
+      earlier: [ADD_MARKET, DELETE_MARKET],
+      refused: RENAME_MARKET_AGAIN,
+    },
+    {
+      reason: 'store-exists',
+      earlier: [ADD_MARKET],
+      refused: ADD_MARKET_AGAIN,
+    },
+  ])(
+    'answers and records $reason, changes no store and tells nobody',
+    async ({ reason, earlier, refused }) => {
+      const { db, storesRepo, service, notices } = await openService();
+      service.push([ADD_MILK, ...earlier], ACTOR);
+      const stores = storesRepo.listChangedSince(0);
+
+      const outcome = service.push([refused], ACTOR);
+
+      expect({
+        outcome,
+        stores: storesRepo.listChangedSince(0),
+        records: records(db),
+        notices: notices.length,
+      }).toEqual({
+        outcome: {
+          syncVersion: 2,
+          results: [{ status: 'rejected', reason }],
+          changes: 0,
+        },
+        stores,
+        records: [
+          ...[ADD_MILK, ...earlier].map(({ mutationId: id }) =>
+            appliedRecord(id),
+          ),
+          rejectedRecord(refused.mutationId, reason),
+        ],
+        notices: 1,
+      });
+    },
+  );
+
+  // A push whose answer was lost goes out again with the same mutation IDs
+  // (SYNC-4). Looked at afresh, the rename would go through now that the store
+  // is there, and the AddStore would be store-exists.
+  it('answers a retry of its changes as before, the refused one with its reason, and changes no store', async () => {
+    const { db, storesRepo, service, notices } = await openService();
+    const batch = [RENAME_MARKET, ADD_MARKET, PUT_MARKET_IN_ORDER];
+    service.push(batch, ACTOR);
+    const before = {
+      stores: storesRepo.listChangedSince(0),
+      records: records(db),
+    };
+
+    const retry = service.push(batch, ACTOR);
+
+    expect({
+      retry,
+      stores: storesRepo.listChangedSince(0),
+      records: records(db),
+      notices: notices.length,
+    }).toEqual({
+      retry: {
+        syncVersion: 2,
+        results: [
+          { status: 'rejected', reason: 'store-not-found' },
+          DUPLICATE,
+          DUPLICATE,
+        ],
+        changes: 0,
+      },
+      ...before,
+      notices: 1,
+    });
+  });
+
+  // Its AddStore may have been refused, or still wait on another phone, and
+  // someone may have removed the store meanwhile. A refusal here would hide the
+  // item from the list for that.
+  it.each([
+    { what: "that the server doesn't have", earlier: [] },
+    { what: 'that was removed', earlier: [ADD_MARKET, DELETE_MARKET] },
+  ])('takes an item for a store $what', async ({ earlier }) => {
+    const { repo, storesRepo, service } = await openService();
+    service.push([ADD_EGGS, ...earlier], ACTOR);
+    const stores = storesRepo.listChangedSince(0);
+
+    const outcome = service.push(
+      [ADD_BREAD_AT_MARKET, BUY_EGGS_AT_MARKET],
+      ACTOR,
+    );
+
+    expect({
+      outcome,
+      items: storedItems(repo),
+      stores: storesRepo.listChangedSince(0),
+    }).toEqual({
+      outcome: { syncVersion: 2, results: [APPLIED, APPLIED], changes: 2 },
+      items: [
+        {
+          syncVersion: 2,
+          item: {
+            ...EGGS,
+            storeId: storeId(1),
+            updatedAt: BUY_EGGS_AT_MARKET.occurredAt,
+          },
+        },
+        { syncVersion: 2, item: { ...BREAD, storeId: storeId(1) } },
+      ],
+      stores,
+    });
+  });
+
+  it("leaves a removed store's items as they are", async () => {
+    const { repo, service } = await openService();
+    service.push([ADD_MARKET, ADD_BREAD_AT_MARKET], ACTOR);
+
+    service.push([DELETE_MARKET], ACTOR);
+
+    expect(storedItems(repo)).toEqual([
+      { syncVersion: 1, item: { ...BREAD, storeId: storeId(1) } },
+    ]);
+  });
+
+  it("finds no item for an item's intent with a store's ID, and leaves the store alone", async () => {
+    const { storesRepo, service } = await openService();
+    service.push([ADD_MARKET], ACTOR);
+
+    const outcome = service.push([MARK_BY_THE_STORES_ID], ACTOR);
+
+    expect({
+      results: outcome.results,
+      stores: storesRepo.listChangedSince(0),
+    }).toEqual({
+      results: [{ status: 'rejected', reason: 'item-not-found' }],
+      stores: [{ syncVersion: 1, store: MARKET }],
+    });
+  });
+
+  // No check of a store's ID against the items' stands in the way, so the
+  // intent's name alone says which of the two it's for.
+  it("changes the store alone for a store's intent, and the item alone for an item's, when the two share an ID", async () => {
+    const { repo, storesRepo, service } = await openService();
+    service.push([ADD_EGGS, ADD_STORE_UNDER_THE_ITEMS_ID], ACTOR);
+
+    service.push([RENAME_BY_THE_ITEMS_ID], ACTOR);
+    service.push([SET_EGGS_QUANTITY], ACTOR);
+
+    expect({
+      items: storedItems(repo),
+      stores: storesRepo.listChangedSince(0),
+    }).toEqual({
+      items: [
+        {
+          syncVersion: 3,
+          item: {
+            ...EGGS,
+            quantity: SET_EGGS_QUANTITY.quantity,
+            updatedAt: SET_EGGS_QUANTITY.occurredAt,
+          },
+        },
+      ],
+      stores: [
+        {
+          syncVersion: 2,
+          store: { ...MARKET, id: ADD_EGGS.itemId, name: 'Farm Stand' },
+        },
+      ],
+    });
+  });
+
+  it('rolls the whole push back when SQLite refuses the store', async () => {
+    const { db, service, notices } = await openService();
+    service.push([ADD_MILK], ACTOR);
+    db.exec(`
+      CREATE TEMP TRIGGER refuse_store BEFORE INSERT ON stores
+      BEGIN
+        SELECT RAISE(ABORT, '${REFUSAL}');
+      END;`);
+    const before = groceryTables(db);
+
+    expect(() => service.push([ADD_EGGS, ADD_MARKET], ACTOR)).toThrow(REFUSAL);
+    expect({ tables: groceryTables(db), notices: notices.length }).toEqual({
+      tables: before,
+      notices: 1,
     });
   });
 });

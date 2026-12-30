@@ -25,6 +25,8 @@ export const localItemSchema = z.looseObject({
   updatedAt: z.string(),
   purchasedAt: z.string().nullable(),
   isDeleted: z.boolean(),
+  // Missing for any store, as in every item from before the stores.
+  storeId: z.string().optional(),
 });
 
 export type LocalItem = z.infer<typeof localItemSchema>;

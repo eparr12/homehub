@@ -4,7 +4,7 @@ import { groceryIntentSchema } from './intents.ts';
 /**
  * The most mutations one push carries. The server caps an /api body at
  * 100 KiB, and 25 of the largest mutation the intent schema returns take
- * 93,690 bytes as JSON, so no batch is too big to send, and a client can
+ * 94,915 bytes as JSON, so no batch is too big to send, and a client can
  * always send its oldest 25 entries. It can grow, once the batch is worked
  * out again, but never shrink, because a client may already send 25.
  */
@@ -60,12 +60,16 @@ const versionSchema = z
 
 /**
  * What a pull sends: since, the version the client has every change of an
- * item up to, and catalogSince, the same for the staples, from a client that
- * asks for them too. A missing since is refused. A missing catalogSince stays
- * missing, and never reads as 0, because a client that sends none is an app
- * from before the staples, which can't read one. A field it doesn't know is
- * dropped.
+ * item up to, and catalogSince and storesSince, the same for the staples and
+ * for the stores, from a client that asks for them too. A missing since is
+ * refused. A missing one of the others stays missing, and never reads as 0,
+ * because a client that sends none is an app from before them, which can't
+ * read one. A field it doesn't know is dropped.
  */
 export const pullQuerySchema = z
-  .object({ since: versionSchema, catalogSince: versionSchema.optional() })
+  .object({
+    since: versionSchema,
+    catalogSince: versionSchema.optional(),
+    storesSince: versionSchema.optional(),
+  })
   .readonly();

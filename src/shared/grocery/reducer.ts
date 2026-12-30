@@ -2,16 +2,19 @@ import type { ItemIntent } from './intents.ts';
 import type { GroceryItem } from './item.ts';
 
 /**
- * Why applyIntent, or staples.ts's applyStapleIntent, refuses an intent. The
- * server records a reason with its mutation and a client keeps it with the
- * change it shows as refused, so a reason is added and never renamed or
- * removed (SYNC-10).
+ * Why applyIntent, staples.ts's applyStapleIntent or stores.ts's
+ * applyStoreIntent refuses an intent. The server records a reason with its
+ * mutation and a client keeps it with the change it shows as refused, so a
+ * reason is added and never renamed or removed (SYNC-10).
  */
 export const REJECTION_REASONS = [
   'item-not-found',
   'item-deleted',
   'item-exists',
   'staple-not-found',
+  'store-not-found',
+  'store-deleted',
+  'store-exists',
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
@@ -28,7 +31,8 @@ type ItemChange = Exclude<ItemIntent, { intent: 'AddItem' }>;
 /**
  * Applies an intent to the item it names: the one definition of what each
  * intent for an item does, which the client and the server both call
- * (SYNC-3). staples.ts has the one for a staple's.
+ * (SYNC-3). staples.ts has the one for a staple's, and stores.ts the one for a
+ * store's.
  *
  * The item is the one whose id is the intent's itemId, or undefined when there
  * is none. The actor is the short name of whoever made the change, which the
@@ -82,6 +86,7 @@ function addedItem(intent: AddItem, actor: string): GroceryItem {
     updatedAt: intent.occurredAt,
     purchasedAt: null,
     isDeleted: false,
+    storeId: intent.storeId,
   };
 }
 
@@ -130,5 +135,12 @@ function changedItem(item: GroceryItem, intent: ItemChange): GroceryItem {
       return item.category === intent.category
         ? item
         : { ...item, category: intent.category, updatedAt: intent.occurredAt };
+    case 'SetStore': {
+      // An intent says any store with null, and an item by having none.
+      const storeId = intent.storeId ?? undefined;
+      return item.storeId === storeId
+        ? item
+        : { ...item, storeId, updatedAt: intent.occurredAt };
+    }
   }
 }

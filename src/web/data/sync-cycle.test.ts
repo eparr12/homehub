@@ -18,7 +18,9 @@ import {
 } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import type { Now } from './now.ts';
+import { refreshItems } from './replay.ts';
 import type { SyncApi } from './sync-api.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import type { SyncOutcome } from './sync-manager.ts';
@@ -227,7 +229,7 @@ const EGGS_SET_TO_6: LocalItem = {
 const MILK_FROM_A_NEWER_SERVER: LocalItem = {
   ...MILK,
   category: 'baby',
-  storeId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
+  fromNewerServer: true,
 };
 
 // The server's staples.
@@ -262,6 +264,37 @@ const WIPES_STAPLE_FROM_A_NEWER_SERVER: LocalStaple = {
   lastPurchasedAt: null,
   placement: 'seasonal',
   everyDays: 9,
+};
+
+// The server's stores.
+const CORNER_MARKET: LocalStore = {
+  id: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+  isDeleted: false,
+};
+const CORNER_MARKET_RENAMED: LocalStore = {
+  ...CORNER_MARKET,
+  name: 'Corner Shop',
+};
+const CORNER_MARKET_REMOVED: LocalStore = {
+  ...CORNER_MARKET,
+  isDeleted: true,
+};
+const OLD_MARKET_REMOVED: LocalStore = {
+  id: '01a21c04-13f7-7a62-b8c5-9e2d4f6071a3',
+  name: 'Old Market',
+  aisleOrder: [],
+  isDeleted: true,
+};
+// A newer server's store: an aisle off this version's list and a field it has
+// never heard of.
+const FARM_STAND_FROM_A_NEWER_SERVER: LocalStore = {
+  id: '01a21c05-2a9e-7b43-8f60-d5e1c7b2a948',
+  name: 'Farm Stand',
+  aisleOrder: ['garden', 'produce'],
+  isDeleted: false,
+  opensAt: '07:00',
 };
 
 const BREAD: NewItem = {
@@ -311,6 +344,32 @@ function stapleNumbered(n: number): LocalStaple {
     purchaseCount: n,
   };
 }
+
+// A store that this device adds, and an item to buy there. No action makes
+// either yet, so a test puts them in the outbox itself.
+const NEW_STORE_ID = '01a222eb-9f38-7c14-a6d0-3b5e8f7c2091';
+const ADD_CORNER_MARKET = {
+  intent: 'AddStore',
+  mutationId: '01a222eb-a001-7e4b-8d2c-6f9a0b1c3d57',
+  itemId: NEW_STORE_ID,
+  occurredAt: CLOCK_START,
+  device: TEST_DEVICE_NAME,
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+} as const satisfies GroceryIntent;
+const ADD_BREAD_FOR_CORNER_MARKET = {
+  ...ADD_BREAD,
+  storeId: NEW_STORE_ID,
+} as const satisfies GroceryIntent;
+// A change to the server's store.
+const RENAME_CORNER_MARKET = {
+  intent: 'RenameStore',
+  mutationId: '01a222eb-a002-7b96-9c3f-1d8e5a4b7f60',
+  itemId: CORNER_MARKET.id,
+  occurredAt: CLOCK_START,
+  device: TEST_DEVICE_NAME,
+  name: 'Corner Shop',
+} as const satisfies GroceryIntent;
 
 /** What a device's change to the eggs carries as its nth new ID, at the clock's start. */
 function changeToEggs(n: number) {
@@ -426,7 +485,7 @@ function storeMetaWithoutWaiting(db: GroceryDb, row: MetaRow): void {
 // so a slip in one of these, such as a mutation ID one character too long,
 // would fail the tests below for the wrong reason (sync.md, A skipped entry
 // is silent). This comes first.
-describe('the intents these tests push as other users', () => {
+describe('the intents these tests push as other users, or put in the outbox', () => {
   it.each(
     Object.entries({
       ADD_EGGS,
@@ -435,6 +494,9 @@ describe('the intents these tests push as other users', () => {
       DELETE_EGGS_ON_THE_WALL,
       EDIT_EGGS_NOTES_ON_THE_WALL,
       SET_EGGS_QUANTITY_ON_THE_WALL,
+      ADD_CORNER_MARKET,
+      ADD_BREAD_FOR_CORNER_MARKET,
+      RENAME_CORNER_MARKET,
       ...Object.fromEntries(
         [1, 2, 3, 4, 5].map((n) => [`addedBySam(${String(n)})`, addedBySam(n)]),
       ),
@@ -445,7 +507,7 @@ describe('the intents these tests push as other users', () => {
 });
 
 describe('runSyncCycle, a first sync', () => {
-  it("learns the short name, pulls from 0 and 0, and keeps cursor 0, the short name and lastSyncedAt at the test clock's time", async () => {
+  it("learns the short name, pulls from 0, 0 and 0, and keeps cursor 0, the short name and lastSyncedAt at the test clock's time", async () => {
     const server = createFakeServer();
     const db = createTestDb();
 
@@ -458,7 +520,7 @@ describe('runSyncCycle, a first sync', () => {
     expect(outcome).toEqual(SYNCED);
     expect(server.requests).toEqual([
       { kind: 'me' },
-      { kind: 'pull', since: 0, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
     ]);
     expect(await db.meta.toArray()).toEqual([
       { key: 'cursor', value: 0 },
@@ -477,8 +539,8 @@ describe('runSyncCycle, a first sync', () => {
 
     expect(server.requests).toEqual([
       { kind: 'me' },
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 0, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
     ]);
   });
 
@@ -551,7 +613,7 @@ describe('runSyncCycle, the push', () => {
       { kind: 'push', mutations: sent.slice(0, 25) },
       { kind: 'push', mutations: sent.slice(25, 50) },
       { kind: 'push', mutations: sent.slice(50) },
-      { kind: 'pull', since: 0, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
     ]);
     expect(await device.db.outbox.count()).toBe(0);
   });
@@ -597,7 +659,7 @@ describe('runSyncCycle, the push', () => {
     expect(server.requests.slice(requestsBefore)).toEqual([
       { kind: 'push', mutations: [ADD_BREAD] },
       { kind: 'push', mutations: [ADD_BREAD] },
-      { kind: 'pull', since: 0, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
     ]);
     expect(server.rows()).toEqual([{ item: BREAD_ADDED, syncVersion: 1 }]);
     expect(await readDevice(device.db)).toEqual({
@@ -654,7 +716,7 @@ describe('runSyncCycle, the push', () => {
     expect(outcome).toEqual(RETRY);
     expect(server.requests).toEqual([
       { kind: 'push', mutations: [ADD_BREAD] },
-      { kind: 'pull', since: 0, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
     ]);
     expect(await readDevice(device.db)).toEqual({
       serverItems: [EGGS],
@@ -998,9 +1060,9 @@ describe('runSyncCycle, the pull', () => {
 
     expect(outcome).toEqual(SYNCED);
     expect(server.requests).toEqual([
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 2, catalogSince: 0 },
-      { kind: 'pull', since: 4, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 2, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 4, catalogSince: 0, storesSince: 0 },
     ]);
     expect(atEachPull).toEqual([
       { cursor: undefined, ids: [] },
@@ -1132,9 +1194,9 @@ describe('runSyncCycle, the pull', () => {
 
     expect(outcome).toEqual(SYNCED);
     expect(server.requests).toEqual([
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 3, catalogSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 3, catalogSince: 0, storesSince: 0 },
     ]);
     expect(await device.db.serverItems.toArray()).toEqual([
       EGGS_CHECKED_OFF,
@@ -1158,11 +1220,19 @@ describe('runSyncCycle, the pull', () => {
         value: { cursor: 7, staples: [MILK_STAPLE] },
       },
     },
+    {
+      whose: "the stores'",
+      stored: {
+        key: 'stores',
+        value: { cursor: 7, stores: [OLD_MARKET_REMOVED] },
+      },
+    },
   ])(
     "checks $whose cursor in the page's own transaction, so another tab's write after the check lands after the page",
     async ({ stored }) => {
       const server = createFakeServer();
       server.putStaple(EGGS_STAPLE);
+      server.putStore(CORNER_MARKET);
       server.pushAs(SAM, [ADD_EGGS]);
       const device = await createDevice(server);
       const readRow = device.db.meta.get.bind(device.db.meta);
@@ -1249,15 +1319,23 @@ describe('runSyncCycle, the staples', () => {
     });
   });
 
-  // The staples are written after the page's rows and before the screens', so
-  // the one refusal shows them written later on their own, and the other
-  // sooner.
+  // The staples and then the stores are written after the page's rows and
+  // before the screens', so a refusal of their own shows either written later
+  // on its own, and one of the screens' rows shows them written sooner.
   it.each([
     {
       what: 'its staples',
       refuse: (db: GroceryDb) => {
         db.meta.hook('creating', (key) => {
           if (key === 'catalog') throw new Error('The disk is full');
+        });
+      },
+    },
+    {
+      what: 'its stores',
+      refuse: (db: GroceryDb) => {
+        db.meta.hook('creating', (key) => {
+          if (key === 'stores') throw new Error('The disk is full');
         });
       },
     },
@@ -1270,10 +1348,11 @@ describe('runSyncCycle, the staples', () => {
       },
     },
   ])(
-    "stores nothing of a page, its rows and its staples alike, when $what can't be written",
+    "stores nothing of a page, its rows, its staples and its stores alike, when $what can't be written",
     async ({ refuse }) => {
       const server = createFakeServer();
       server.putStaple(EGGS_STAPLE);
+      server.putStore(CORNER_MARKET);
       server.pushAs(SAM, [ADD_EGGS]);
       const device = await createDevice(server);
       const before = await readDevice(device.db);
@@ -1314,10 +1393,10 @@ describe('runSyncCycle, the staples', () => {
 
     expect(outcome).toEqual(SYNCED);
     expect(server.requests).toEqual([
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 2, catalogSince: 5 },
-      { kind: 'pull', since: 3, catalogSince: 7 },
-      { kind: 'pull', since: 3, catalogSince: 9 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 2, catalogSince: 5, storesSince: 0 },
+      { kind: 'pull', since: 3, catalogSince: 7, storesSince: 0 },
+      { kind: 'pull', since: 3, catalogSince: 9, storesSince: 0 },
     ]);
     expect(await device.db.serverItems.count()).toBe(3);
     expect(await readMeta(device.db, 'catalog')).toEqual({
@@ -1364,7 +1443,7 @@ describe('runSyncCycle, the staples', () => {
       then: await readMeta(device.db, 'catalog'),
     }).toEqual({
       meanwhile: { cursor: 1, staples: [EGGS_STAPLE] },
-      asked: { kind: 'pull', since: 3, catalogSince: 1 },
+      asked: { kind: 'pull', since: 3, catalogSince: 1, storesSince: 0 },
       then: { cursor: 2, staples: [EGGS_STAPLE_BOUGHT_AGAIN] },
     });
   });
@@ -1387,9 +1466,9 @@ describe('runSyncCycle, the staples', () => {
 
     expect(outcome).toEqual(SYNCED);
     expect(server.requests).toEqual([
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 0, catalogSince: 0 },
-      { kind: 'pull', since: 0, catalogSince: 2 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 2, storesSince: 0 },
     ]);
     expect(await readMeta(device.db, 'catalog')).toEqual({
       cursor: 2,
@@ -1419,7 +1498,7 @@ describe('runSyncCycle, the staples', () => {
           },
         ],
       },
-      { kind: 'pull', since: 0, catalogSince: 1 },
+      { kind: 'pull', since: 0, catalogSince: 1, storesSince: 0 },
     ]);
     expect(await readDevice(device.db)).toEqual({
       ...EMPTY_DEVICE,
@@ -1477,6 +1556,237 @@ describe('runSyncCycle, the staples', () => {
   });
 });
 
+describe('runSyncCycle, the stores', () => {
+  it("keeps a first sync's stores whole, a removed one and a newer server's too, at a cursor of their own", async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    server.putStore(OLD_MARKET_REMOVED);
+    server.putStore(FARM_STAND_FROM_A_NEWER_SERVER);
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createDevice(server);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [EGGS],
+      items: [EGGS],
+      outbox: [],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 4 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'lastSyncedAt', value: CLOCK_START },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+        {
+          key: 'stores',
+          value: {
+            cursor: 3,
+            stores: [
+              CORNER_MARKET,
+              OLD_MARKET_REMOVED,
+              FARM_STAND_FROM_A_NEWER_SERVER,
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("puts a later store in its earlier one's place, asked for from the stores' own cursor, and keeps the others", async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    server.putStore(FARM_STAND_FROM_A_NEWER_SERVER);
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createSyncedDevice(server);
+    server.putStore(CORNER_MARKET_RENAMED);
+
+    await device.sync();
+
+    expect({
+      asked: server.requests.at(-1),
+      stores: await readMeta(device.db, 'stores'),
+    }).toEqual({
+      asked: { kind: 'pull', since: 3, catalogSince: 0, storesSince: 2 },
+      stores: {
+        cursor: 4,
+        stores: [CORNER_MARKET_RENAMED, FARM_STAND_FROM_A_NEWER_SERVER],
+      },
+    });
+  });
+
+  // They all come with the first page. A device that kept only the last page's
+  // would be sent them again with each page, and have none after a pull that
+  // failed part-way.
+  it('keeps the stores that come with the first page of two, and asks for the second from their cursor', async () => {
+    const server = createFakeServer({ pageSize: 1 });
+    server.putStore(CORNER_MARKET);
+    server.pushAs(SAM, [ADD_EGGS]);
+    server.pushAs(SAM, [ADD_MILK]);
+    const device = await createDevice(server);
+
+    await device.sync();
+
+    expect({
+      asked: server.requests,
+      stores: await readMeta(device.db, 'stores'),
+    }).toEqual({
+      asked: [
+        { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+        { kind: 'pull', since: 2, catalogSince: 0, storesSince: 1 },
+      ],
+      stores: { cursor: 1, stores: [CORNER_MARKET] },
+    });
+  });
+
+  // For the catalog's reason: a live query runs again for every write to the
+  // row it reads.
+  it("doesn't write the stores for a pull that brings none", async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    const device = await createSyncedDevice(server);
+    server.pushAs(SAM, [ADD_EGGS]);
+    device.clock.advance(A_MINUTE_MS);
+    const written = watchMetaWrites(device.db);
+
+    await device.sync();
+
+    expect(written).toEqual(['cursor', 'lastSyncedAt']);
+  });
+
+  // As a server from before the stores answers, which a rollback brings back.
+  // The items' cursor goes on past the store's change.
+  it('keeps its stores and their cursor through an answer with none, so that the next one brings what changed meanwhile', async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    const device = await createSyncedDevice(server);
+    server.putStore(CORNER_MARKET_RENAMED);
+    server.pushAs(SAM, [ADD_MILK]);
+    server.answerNext('pull', {
+      kind: 'ok',
+      body: {
+        items: [MILK],
+        cursor: 3,
+        hasMore: false,
+        catalog: { staples: [], cursor: 0 },
+      },
+    });
+    await device.sync();
+    const meanwhile = await readMeta(device.db, 'stores');
+
+    await device.sync();
+
+    expect({
+      meanwhile,
+      asked: server.requests.at(-1),
+      then: await readMeta(device.db, 'stores'),
+    }).toEqual({
+      meanwhile: { cursor: 1, stores: [CORNER_MARKET] },
+      asked: { kind: 'pull', since: 3, catalogSince: 0, storesSince: 1 },
+      then: { cursor: 2, stores: [CORNER_MARKET_RENAMED] },
+    });
+  });
+
+  // As the staples' test of another tab.
+  it("drops a page when another tab has moved the stores' cursor alone meanwhile", async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    const factory = new IDBFactory();
+    const device = await createDevice(server, { db: createTestDb(factory) });
+    const otherTab = await createDevice(server, {
+      db: createTestDb(factory),
+    });
+    server.onNextPageRead(async () => {
+      server.putStore(CORNER_MARKET_RENAMED);
+      await otherTab.sync();
+    });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 2 },
+    ]);
+    expect(await readMeta(device.db, 'stores')).toEqual({
+      cursor: 2,
+      stores: [CORNER_MARKET_RENAMED],
+    });
+  });
+
+  it('sends a new store and an item to buy there, and both come back as they leave the outbox', async () => {
+    const server = createFakeServer();
+    const device = await createSyncedDevice(server);
+    await device.db.outbox.bulkAdd([
+      { intent: ADD_CORNER_MARKET },
+      { intent: ADD_BREAD_FOR_CORNER_MARKET },
+    ]);
+    await refreshItems(device.db, [ADD_BREAD.itemId]);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests.slice(-2)).toEqual([
+      {
+        kind: 'push',
+        mutations: [ADD_CORNER_MARKET, ADD_BREAD_FOR_CORNER_MARKET],
+      },
+      { kind: 'pull', since: 0, catalogSince: 0, storesSince: 0 },
+    ]);
+    const breadForTheStore = { ...BREAD_ADDED, storeId: NEW_STORE_ID };
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [breadForTheStore],
+      items: [breadForTheStore],
+      outbox: [],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'lastSyncedAt', value: CLOCK_START },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+        {
+          key: 'stores',
+          value: {
+            cursor: 1,
+            stores: [{ ...CORNER_MARKET, id: NEW_STORE_ID }],
+          },
+        },
+      ],
+    });
+  });
+
+  // As for a pin. Someone else removed the store before this device's new name
+  // for it went out.
+  it("keeps the server's own store once a change is refused, never the change's guess, and the change among the rejected ones", async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    const device = await createSyncedDevice(server);
+    await device.db.outbox.add({ intent: RENAME_CORNER_MARKET });
+    server.putStore(CORNER_MARKET_REMOVED);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect({
+      stores: await readMeta(device.db, 'stores'),
+      outbox: await device.db.outbox.toArray(),
+      rejected: await device.db.rejected.toArray(),
+    }).toEqual({
+      stores: { cursor: 2, stores: [CORNER_MARKET_REMOVED] },
+      outbox: [],
+      rejected: [
+        {
+          seq: 1,
+          intent: RENAME_CORNER_MARKET,
+          reason: 'store-deleted',
+          rejectedAt: CLOCK_START,
+        },
+      ],
+    });
+  });
+});
+
 // Each test catches the guard's throw itself, as part 5's manager catches
 // what a cycle throws, so only the check after the test, on the problems the
 // stand-in records, can fail it. Each is expected to fail, and a guard that
@@ -1500,7 +1810,7 @@ describe("the stand-in server's guards", () => {
     const server = createFakeServer();
 
     for (let n = 1; n <= 201; n += 1) {
-      await server.api.pull(0, 0).catch(() => undefined);
+      await server.api.pull(0, 0, 0).catch(() => undefined);
     }
   });
 });
@@ -1515,7 +1825,7 @@ describe("the stand-in server's pages", () => {
       server.pushAs(SAM, [ADD_MILK]);
     });
 
-    const answer = await server.api.pull(0, 0);
+    const answer = await server.api.pull(0, 0, 0);
 
     expect(answer).toEqual({
       kind: 'ok',
@@ -1524,6 +1834,49 @@ describe("the stand-in server's pages", () => {
         cursor: 1,
         hasMore: false,
         catalog: { staples: [], cursor: 0 },
+        stores: { stores: [], cursor: 0 },
+      },
+    });
+  });
+
+  it('answers with every changed store at once, past the size of its pages, and says that none is waiting', async () => {
+    const server = createFakeServer({ pageSize: 2 });
+    const stores = [
+      CORNER_MARKET,
+      OLD_MARKET_REMOVED,
+      FARM_STAND_FROM_A_NEWER_SERVER,
+    ];
+    for (const store of stores) server.putStore(store);
+
+    const answer = await server.api.pull(0, 0, 0);
+
+    expect(answer).toEqual({
+      kind: 'ok',
+      body: {
+        items: [],
+        cursor: 0,
+        hasMore: false,
+        catalog: { staples: [], cursor: 0 },
+        stores: { stores, cursor: 3 },
+      },
+    });
+  });
+
+  it('sends no store again for an intent that changed nothing', async () => {
+    const server = createFakeServer();
+    server.putStore(CORNER_MARKET);
+    server.pushAs(SAM, [{ ...RENAME_CORNER_MARKET, name: CORNER_MARKET.name }]);
+
+    const answer = await server.api.pull(0, 0, 1);
+
+    expect(answer).toEqual({
+      kind: 'ok',
+      body: {
+        items: [],
+        cursor: 0,
+        hasMore: false,
+        catalog: { staples: [], cursor: 0 },
+        stores: { stores: [], cursor: 1 },
       },
     });
   });
@@ -1535,7 +1888,7 @@ describe("the stand-in server's pages", () => {
     server.pushAs(SAM, [addedBySam(1), addedBySam(2), addedBySam(3)]);
     server.pushAs(SAM, [addedBySam(4)]);
 
-    const answer = await server.api.pull(0, 0);
+    const answer = await server.api.pull(0, 0, 0);
 
     expect(answer).toEqual({
       kind: 'ok',
@@ -1544,6 +1897,7 @@ describe("the stand-in server's pages", () => {
         cursor: 1,
         hasMore: true,
         catalog: { staples: [], cursor: 0 },
+        stores: { stores: [], cursor: 0 },
       },
     });
   });

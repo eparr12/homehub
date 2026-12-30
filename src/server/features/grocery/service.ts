@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type {
   GroceryIntent,
   ItemIntent,
+  StoreIntent,
 } from '../../../shared/grocery/intents.ts';
 import type { GroceryItem } from '../../../shared/grocery/item.ts';
 import { applyIntent } from '../../../shared/grocery/reducer.ts';
@@ -10,12 +11,18 @@ import {
   type Staple,
 } from '../../../shared/grocery/staples.ts';
 import {
+  applyStoreIntent,
+  isStoreIntent,
+  type Store,
+} from '../../../shared/grocery/stores.ts';
+import {
   INVALID_MUTATION_REASON,
   type PushRequest,
 } from '../../../shared/grocery/sync.ts';
 import { type Catalog, type ChangeOutcome, createCatalog } from './catalog.ts';
 import type { CatalogRepo } from './catalog-repo.ts';
 import type { GroceryRepo, MutationResult } from './repo.ts';
+import type { StoresRepo } from './stores-repo.ts';
 
 /**
  * How many items a pull asks the repo for, and how many staples. A page holds
@@ -34,6 +41,20 @@ export interface CatalogPage {
   /**
    * Where the next pull of them starts: the version of the page's last staple,
    * or `catalogSince` when the page is empty.
+   */
+  readonly cursor: number;
+}
+
+/** A pull's stores, for an app that asks for them. */
+export interface StoresPage {
+  /**
+   * Every store changed after `storesSince`, oldest change first and then by
+   * ID, tombstones included (SYNC-6), each as the repo stored it.
+   */
+  readonly stores: readonly Store[];
+  /**
+   * Where the next pull of them starts: the version of the last of them, or
+   * `storesSince` when there are none.
    */
   readonly cursor: number;
 }
@@ -61,6 +82,12 @@ export interface PullPage {
    * past them, and nothing would ask for them again.
    */
   readonly catalog?: CatalogPage;
+  /**
+   * Only in the answer to a pull that asked, with a cursor of their own for
+   * the same reason. They never make hasMore true, because they all come at
+   * once.
+   */
+  readonly stores?: StoresPage;
 }
 
 /**
@@ -81,8 +108,8 @@ export interface PushOutcome {
   /** One result for each mutation, in the batch's order. */
   readonly results: readonly PushResult[];
   /**
-   * How many of the mutations changed an item or a staple: for the server's
-   * log and its "pull now" notice, not for the client.
+   * How many of the mutations changed an item, a staple or a store: for the
+   * server's log and its "pull now" notice, not for the client.
    */
   readonly changes: number;
 }
@@ -92,12 +119,13 @@ export interface GroceryServiceDependencies {
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
   readonly catalogRepo: CatalogRepo;
+  readonly storesRepo: StoresRepo;
   readonly clock: () => Temporal.Instant;
   /** Gives a UUIDv7 that no staple has (TS-9). */
   readonly newId: () => string;
   /**
-   * Told the version of each push that changed an item or a staple, once the
-   * push has committed, so that every device pulls (SYNC-7).
+   * Told the version of each push that changed an item, a staple or a store,
+   * once the push has committed, so that every device pulls (SYNC-7).
    */
   readonly onChanged: (syncVersion: number) => void;
 }
@@ -106,15 +134,20 @@ export interface GroceryServiceDependencies {
 export interface GroceryService {
   /**
    * A page of the items changed after version `since`, with the next cursor
-   * and whether more is waiting, and a page of the staples changed after
-   * version `catalogSince` when it's given.
+   * and whether more is waiting, a page of the staples changed after version
+   * `catalogSince` when it's given, and every store changed after version
+   * `storesSince` when that is.
    */
-  readonly pull: (since: number, catalogSince?: number) => PullPage;
+  readonly pull: (
+    since: number,
+    catalogSince?: number,
+    storesSince?: number,
+  ) => PullPage;
   /**
    * Applies a batch in order, in one transaction at one new version, counts
    * what it bought, and answers each mutation, then tells onChanged the
-   * version if any item or staple changed. The actor is the short name of
-   * whoever sent the batch, and null is an entry the intent schema couldn't
+   * version if any item, staple or store changed. The actor is the short name
+   * of whoever sent the batch, and null is an entry the intent schema couldn't
    * read.
    */
   readonly push: (
@@ -127,12 +160,13 @@ export interface GroceryService {
 interface PushContext {
   readonly repo: GroceryRepo;
   readonly catalog: Catalog;
+  readonly storesRepo: StoresRepo;
   readonly actor: string;
   readonly syncVersion: number;
   readonly processedAt: Temporal.Instant;
 }
 
-// A mutation's answer, and whether it changed an item or a staple.
+// A mutation's answer, and whether it changed an item, a staple or a store.
 interface ProcessedMutation {
   readonly result: PushResult;
   readonly isChange: boolean;
@@ -150,24 +184,24 @@ export function createGroceryService({
   db,
   repo,
   catalogRepo,
+  storesRepo,
   clock,
   newId,
   onChanged,
 }: GroceryServiceDependencies): GroceryService {
   const catalog = createCatalog({ repo: catalogRepo, newId });
   return {
-    pull: (since, catalogSince) => {
+    pull: (since, catalogSince, storesSince) => {
       // No transaction: better-sqlite3 is synchronous and the server has one
       // connection, so no write can land between these queries.
       const itemsPage = pullItems(since, repo);
-      if (catalogSince === undefined) return itemsPage;
-      const catalogPage = pullStaples(catalogSince, catalogRepo);
-      return {
-        ...itemsPage,
-        hasMore:
-          itemsPage.hasMore || catalogRepo.hasChangedSince(catalogPage.cursor),
-        catalog: catalogPage,
-      };
+      const page =
+        catalogSince === undefined
+          ? itemsPage
+          : addStaples(itemsPage, catalogSince, catalogRepo);
+      return storesSince === undefined
+        ? page
+        : { ...page, stores: pullStores(storesSince, storesRepo) };
     },
     push: (mutations, actor) => {
       // Once for the push, before its transaction, so every mutation it
@@ -182,7 +216,14 @@ export function createGroceryService({
         // row the batch stores carries the version that commits with it
         // (SYNC-5).
         const syncVersion = repo.bumpSyncVersion();
-        const context = { repo, catalog, actor, syncVersion, processedAt };
+        const context = {
+          repo,
+          catalog,
+          storesRepo,
+          actor,
+          syncVersion,
+          processedAt,
+        };
         // In order, so each mutation applies on what the one before left.
         const processed = mutations.map((mutation) =>
           processMutation(mutation, context),
@@ -203,7 +244,7 @@ export function createGroceryService({
   };
 }
 
-/** The items' half of a pull, which is the whole of one that asks for no staples. */
+/** The items' part of a pull, which is the whole of one that asks for no more. */
 function pullItems(since: number, repo: GroceryRepo): PullPage {
   const page = repo.listItemsChangedSince(since, PULL_PAGE_SIZE);
   // A row's version, never sync_state's: a push takes a version even when it
@@ -221,12 +262,27 @@ function pullItems(since: number, repo: GroceryRepo): PullPage {
   };
 }
 
-/** The staples' half, with a cursor made as the items' is. */
-function pullStaples(catalogSince: number, repo: CatalogRepo): CatalogPage {
+/** Adds the staples' part, with a cursor made as the items' is. */
+function addStaples(
+  itemsPage: PullPage,
+  catalogSince: number,
+  repo: CatalogRepo,
+): PullPage {
   const page = repo.listChangedSince(catalogSince, PULL_PAGE_SIZE);
+  const cursor = page.at(-1)?.syncVersion ?? catalogSince;
   return {
-    staples: page.map(({ staple }) => staple),
-    cursor: page.at(-1)?.syncVersion ?? catalogSince,
+    ...itemsPage,
+    hasMore: itemsPage.hasMore || repo.hasChangedSince(cursor),
+    catalog: { staples: page.map(({ staple }) => staple), cursor },
+  };
+}
+
+/** The stores' part, with a cursor made as the staples' is. */
+function pullStores(storesSince: number, repo: StoresRepo): StoresPage {
+  const changes = repo.listChangedSince(storesSince);
+  return {
+    stores: changes.map(({ store }) => store),
+    cursor: changes.at(-1)?.syncVersion ?? storesSince,
   };
 }
 
@@ -262,19 +318,15 @@ function processMutation(
 }
 
 /**
- * Applies a mutation the server hasn't seen to the item or the staple that it
- * names, and records the result.
+ * Applies a mutation the server hasn't seen to the item, the staple or the
+ * store that it names, and records the result.
  */
 function applyMutation(
   mutation: GroceryIntent,
   context: PushContext,
 ): ProcessedMutation {
-  const { repo, catalog, syncVersion, processedAt } = context;
-  // The intent says which of the two its itemId names: one ID can be both an
-  // item's and a staple's, because migration 0006 gave staples items' IDs.
-  const outcome = isStapleIntent(mutation)
-    ? catalog.place(mutation, syncVersion)
-    : changeItem(mutation, context);
+  const { repo, processedAt } = context;
+  const outcome = changeWhatItNames(mutation, context);
   if (!outcome.ok) {
     const rejected = { status: 'rejected', reason: outcome.reason } as const;
     repo.recordMutation(mutation.mutationId, rejected, processedAt);
@@ -282,6 +334,39 @@ function applyMutation(
   }
   repo.recordMutation(mutation.mutationId, APPLIED, processedAt);
   return { result: APPLIED, isChange: outcome.isChange };
+}
+
+/**
+ * Hands an intent on by its name, which alone says what its itemId names: one
+ * ID can be both an item's and a staple's, because migration 0006 gave staples
+ * items' IDs, and nothing checks a new store's against either.
+ */
+function changeWhatItNames(
+  intent: GroceryIntent,
+  context: PushContext,
+): ChangeOutcome {
+  if (isStapleIntent(intent)) {
+    return context.catalog.place(intent, context.syncVersion);
+  }
+  if (isStoreIntent(intent)) return changeStore(intent, context);
+  return changeItem(intent, context);
+}
+
+/**
+ * Applies an intent to its store through the shared applyStoreIntent (SYNC-3),
+ * and stores the store when it changed.
+ */
+function changeStore(
+  intent: StoreIntent,
+  { storesRepo, syncVersion }: PushContext,
+): ChangeOutcome {
+  const store = storesRepo.get(intent.itemId);
+  const outcome = applyStoreIntent(store, intent);
+  if (!outcome.ok) return outcome;
+  // By identity, as changeItem tells an item's change.
+  const isChange = outcome.store !== store;
+  if (isChange) storesRepo.upsert(outcome.store, syncVersion);
+  return { ok: true, isChange };
 }
 
 /**

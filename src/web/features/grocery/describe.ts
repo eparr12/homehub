@@ -86,7 +86,8 @@ export function describeStop(stop: SyncStopReason): string {
  * itemName is the item's name on the server's row, a deleted item's too, or
  * undefined while the device has no such row; an AddItem carries its own. A
  * change to a staple names neither: its ID can be an item's too, whose name
- * the staple may not have.
+ * the staple may not have. A change to a store names it only by a name that the
+ * change carries.
  */
 export function describeRejected(
   change: Pick<RejectedChange, 'intent' | 'reason'>,
@@ -122,6 +123,16 @@ function describeAttempt(intent: GroceryIntent, itemName: string): string {
       return 'Hiding a staple';
     case 'RankStaple':
       return 'Putting a staple back in the ranking';
+    case 'SetStore':
+      return `Changing the store of ${itemName}`;
+    case 'AddStore':
+      return `Adding the store ${intent.name}`;
+    case 'RenameStore':
+      return `Renaming a store to ${intent.name}`;
+    case 'SetAisleOrder':
+      return "Changing a store's aisles";
+    case 'DeleteStore':
+      return 'Removing a store';
     default:
       // A newer app's intent, which a rollback can leave in the outbox: the
       // outbox's type can't tell.
@@ -141,6 +152,12 @@ function describeReason(reason: string): string {
       return "it's already on the list";
     case 'staple-not-found':
       return 'the server has no such staple';
+    case 'store-not-found':
+      return 'the server has no such store';
+    case 'store-deleted':
+      return 'the store had been removed on another device';
+    case 'store-exists':
+      return 'the store is there already';
     case INVALID_MUTATION_REASON:
       return "the server couldn't read the change";
     default:
@@ -184,6 +201,11 @@ export function describeRefusal(reason: GroceryActionReason): string {
       return 'That item is already on the list.';
     case 'staple-not-found':
       return 'That staple is no longer in the catalog.';
+    case 'store-not-found':
+    case 'store-deleted':
+      return 'That store has been removed.';
+    case 'store-exists':
+      return 'That store is there already.';
     case 'not-set-up':
       return "This device can't change the list until it has a name and has synced once.";
     case 'invalid-input':

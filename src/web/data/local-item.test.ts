@@ -23,6 +23,10 @@ const NEEDED = {
   updatedAt: '2026-11-28T09:15:30.250Z',
   purchasedAt: null,
 } as const;
+const FOR_A_STORE = {
+  ...NEEDED,
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const;
 
 // The same instant as PURCHASED's updatedAt, with an offset in place of the Z.
 const INSTANT_SPELLED_ANOTHER_WAY = '2026-11-28T11:10:00.000-05:00';
@@ -68,17 +72,18 @@ const FROM_A_NEWER_SERVER = [
     item: { ...PURCHASED, addedBy: 'Zoë' },
   },
   { case: 'an ID in another shape', item: { ...PURCHASED, id: 'item-42' } },
+  {
+    case: "a store's ID in another shape",
+    item: { ...PURCHASED, storeId: 'store-42' },
+  },
+  { case: "an empty store's ID", item: { ...PURCHASED, storeId: '' } },
   ...(['addedAt', 'updatedAt', 'purchasedAt'] as const).map((field) => ({
     case: `${field} spelled another way`,
     item: { ...PURCHASED, [field]: INSTANT_SPELLED_ANOTHER_WAY },
   })),
   {
     case: 'two fields it has never heard of',
-    item: {
-      ...PURCHASED,
-      storeId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
-      aisle: 7,
-    },
+    item: { ...PURCHASED, fromNewerServer: true, aisle: 7 },
   },
 ];
 
@@ -105,6 +110,9 @@ const REFUSED = [
   })),
   { case: "isDeleted as 'false'", item: { ...PURCHASED, isDeleted: 'false' } },
   { case: 'isDeleted as 0', item: { ...PURCHASED, isDeleted: 0 } },
+  // An item says any store by having none, and only an intent says it as null.
+  { case: 'a storeId as null', item: { ...PURCHASED, storeId: null } },
+  { case: 'a storeId as a number', item: { ...PURCHASED, storeId: 42 } },
 ];
 
 const NOT_AN_ITEM = [
@@ -118,6 +126,7 @@ describe('localItemSchema', () => {
   it.each([
     { state: 'checked off', item: PURCHASED },
     { state: 'needed', item: NEEDED },
+    { state: 'for a store', item: FOR_A_STORE },
   ])(
     'reads an item of this version, $state, as it came, as the shared item schema does',
     ({ item }) => {
@@ -155,6 +164,7 @@ describe('localItemSchema without compiled parsers', () => {
   it.each([
     { case: 'a checked-off item', item: PURCHASED },
     { case: 'a needed item', item: NEEDED },
+    { case: 'an item for a store', item: FOR_A_STORE },
     ...FROM_A_NEWER_SERVER,
     ...REFUSED,
     ...NOT_AN_ITEM.map(({ case: name, value }) => ({

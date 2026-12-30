@@ -33,6 +33,7 @@ interface IndexInfo {
 // A row as the table holds it, with instants as epoch milliseconds (DATA-3).
 // STRICT converts a value of the wrong type, or refuses it, before any CHECK
 // runs, so a row meant to break one rule keeps every value's type right.
+// Without store_id, as an image from before the stores writes a row.
 interface ItemRow {
   readonly id: string;
   readonly name: string;
@@ -103,6 +104,16 @@ interface StapleRow {
   readonly sync_version: number;
 }
 
+// A store as the table holds it, with the order of its aisles as its JSON
+// text (DATA-3).
+interface StoreRow {
+  readonly id: string;
+  readonly name: string;
+  readonly aisle_order: string;
+  readonly is_deleted: number;
+  readonly sync_version: number;
+}
+
 // GLOB, not LIKE: in LIKE, the underscore in sqlite_ is a wildcard.
 const USER_TABLES_SQL = `
   SELECT name, strict FROM pragma_table_list
@@ -158,6 +169,9 @@ const INSERT_STAPLE_SQL = `
     :id, :name, :category, :purchase_count, :last_purchased_at, :placement,
     :sync_version
   )`;
+const INSERT_STORE_SQL = `
+  INSERT INTO stores (id, name, aisle_order, is_deleted, sync_version)
+  VALUES (:id, :name, :aisle_order, :is_deleted, :sync_version)`;
 // By rowid, which is the order that the migrations insert the rules in.
 const SEEDED_RULES_SQL = `
   SELECT key, name, kind, yearly_date, lead_days, trail_days, priority, enabled
@@ -167,6 +181,8 @@ const SEEDED_ARTWORK_SQL =
 
 // The migration that makes the staples catalog and fills it from the list.
 const CATALOG_MIGRATION = 6;
+// The migration that makes the stores and gives each item a store_id.
+const STORES_MIGRATION = 7;
 
 const UPGRADED_AT = Temporal.Instant.from('2026-12-01T09:30:00Z');
 const SYNC_VERSION_BEFORE_UPGRADE = 7;
@@ -620,6 +636,41 @@ const STAPLE_PAST_THE_LIMITS: StapleRow = {
   placement: 'pinned',
 };
 
+// Made up, and added in the first push of all, so its version is the lowest
+// that a store can have.
+const CORNER_MARKET: StoreRow = {
+  id: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  name: 'Corner Market',
+  aisle_order: '["produce","bakery","frozen"]',
+  is_deleted: 0,
+  sync_version: 1,
+};
+
+// It keeps the categories' own order, as a removed store keeps the order that
+// it had.
+const REMOVED_STORE: StoreRow = {
+  ...CORNER_MARKET,
+  aisle_order: '[]',
+  is_deleted: 1,
+};
+
+// Each value set here is past one of today's limits, which the shared schemas
+// hold: an aisle off the list, twice.
+const STORE_PAST_THE_LIMITS: StoreRow = {
+  ...CORNER_MARKET,
+  id: 'NOT A UUIDV7',
+  name: 'n'.repeat(41),
+  aisle_order: '["garden","garden"]',
+};
+
+// Past the limits that the store above doesn't reach. The JSON's shape is for
+// its reader to check: the table asks only whether it's JSON (DATA-3).
+const STORE_PAST_THE_OTHER_LIMITS: StoreRow = {
+  ...CORNER_MARKET,
+  name: '',
+  aisle_order: '{"first":"produce"}',
+};
+
 /** An instant as the tables hold it: epoch milliseconds in UTC (DATA-3). */
 function epochMs(instant: string): number {
   return Temporal.Instant.from(instant).epochMilliseconds;
@@ -706,6 +757,14 @@ function stapleRows(db: Database.Database): unknown[] {
   return db.prepare('SELECT * FROM catalog_items ORDER BY id').all();
 }
 
+function insertStore(db: Database.Database, store: StoreRow): void {
+  db.prepare<StoreRow>(INSERT_STORE_SQL).run(store);
+}
+
+function storeRows(db: Database.Database): unknown[] {
+  return db.prepare('SELECT * FROM stores ORDER BY id').all();
+}
+
 /** Copies the migrations numbered from `first` to `last` into `dir`. */
 function copyMigrations(dir: string, first: number, last: number): void {
   const files = readdirSync(MIGRATIONS_DIR).toSorted();
@@ -725,11 +784,14 @@ function copyEarlierMigrations(dir: string): number {
 }
 
 /**
- * The database that the catalog's migration leaves of a list with these items,
- * inserted in their order. The migrations before it run first and those after
- * it never do, so that this goes on testing the one that ran on the host.
+ * The database that one migration leaves of a list with these items, inserted
+ * in their order. The migrations before it run first and those after it never
+ * do, so that this goes on testing the one that ran on the host.
  */
-async function fillFrom(items: readonly ItemRow[]): Promise<Database.Database> {
+async function migrateList(
+  migration: number,
+  items: readonly ItemRow[],
+): Promise<Database.Database> {
   const root = makeTempDir();
   const options = {
     migrationsDir: join(root, 'migrations'),
@@ -740,10 +802,10 @@ async function fillFrom(items: readonly ItemRow[]): Promise<Database.Database> {
   mkdirSync(options.migrationsDir);
   mkdirSync(options.backupsDir);
   const db = openTestDatabase(':memory:');
-  copyMigrations(options.migrationsDir, 1, CATALOG_MIGRATION - 1);
+  copyMigrations(options.migrationsDir, 1, migration - 1);
   await migrate(db, options);
   for (const item of items) insertItem(db, item);
-  copyMigrations(options.migrationsDir, CATALOG_MIGRATION, CATALOG_MIGRATION);
+  copyMigrations(options.migrationsDir, migration, migration);
   await migrate(db, options);
   return db;
 }
@@ -759,6 +821,7 @@ describe('the migrations', () => {
       { name: 'grocery_items', strict: 1 },
       { name: 'photos', strict: 1 },
       { name: 'processed_mutations', strict: 1 },
+      { name: 'stores', strict: 1 },
       { name: 'sync_state', strict: 1 },
       { name: 'theme_rules', strict: 1 },
     ]);
@@ -816,7 +879,7 @@ describe('the migrations', () => {
 });
 
 describe('grocery_items', () => {
-  it('has exactly its columns, each with its type, NOT NULL but purchased_at, and none with a default', async () => {
+  it('has exactly its columns, each with its type, NOT NULL but purchased_at and store_id, and none with a default', async () => {
     const db = await openMigratedDatabase();
 
     const columns = columnDefinitions(db, 'grocery_items');
@@ -835,6 +898,7 @@ describe('grocery_items', () => {
       'purchased_at INTEGER',
       'is_deleted INTEGER NOT NULL',
       'sync_version INTEGER NOT NULL',
+      'store_id TEXT',
     ]);
   });
 
@@ -855,12 +919,14 @@ describe('grocery_items', () => {
     ]);
   });
 
-  it('takes a needed item', async () => {
+  // As the image from before the stores adds one after a rollback, so this
+  // fails when store_id can't be NULL, or has a default.
+  it('takes a needed item without a store_id, which is then NULL', async () => {
     const db = await openMigratedDatabase();
 
     insertItem(db, NEEDED_ITEM);
 
-    expect(itemRows(db)).toEqual([NEEDED_ITEM]);
+    expect(itemRows(db)).toEqual([{ ...NEEDED_ITEM, store_id: null }]);
   });
 
   it('takes a purchased, deleted item', async () => {
@@ -868,8 +934,25 @@ describe('grocery_items', () => {
 
     insertItem(db, PURCHASED_DELETED_ITEM);
 
-    expect(itemRows(db)).toEqual([PURCHASED_DELETED_ITEM]);
+    expect(itemRows(db)).toEqual([
+      { ...PURCHASED_DELETED_ITEM, store_id: null },
+    ]);
   });
+
+  // An item can name a store whose own AddStore was refused, so no foreign
+  // key holds it to the stores there are, and the ID's shape is for the
+  // shared schemas.
+  it.each([CORNER_MARKET.id, 'NOT A UUIDV7'])(
+    'takes an item for the store %s, which no row has',
+    async (storeId) => {
+      const db = await openMigratedDatabase();
+      insertItem(db, NEEDED_ITEM);
+
+      db.prepare('UPDATE grocery_items SET store_id = ?').run(storeId);
+
+      expect(itemRows(db)).toEqual([{ ...NEEDED_ITEM, store_id: storeId }]);
+    },
+  );
 
   // A limit that may grow lives in the shared schemas alone (DATA-12), so
   // this fails when a CHECK holds one.
@@ -878,7 +961,7 @@ describe('grocery_items', () => {
 
     insertItem(db, PAST_THE_LIMITS);
 
-    expect(itemRows(db)).toEqual([PAST_THE_LIMITS]);
+    expect(itemRows(db)).toEqual([{ ...PAST_THE_LIMITS, store_id: null }]);
   });
 
   // Changes apply in the order the server receives them, not by their
@@ -896,7 +979,7 @@ describe('grocery_items', () => {
 
     insertItem(db, item);
 
-    expect(itemRows(db)).toEqual([item]);
+    expect(itemRows(db)).toEqual([{ ...item, store_id: null }]);
   });
 
   it.each<{ what: string; item: ItemRow; check: string }>([
@@ -1578,11 +1661,130 @@ describe('catalog_items', () => {
   });
 });
 
+describe('stores', () => {
+  it('has exactly its columns, each with its type and NOT NULL, and none with a default', async () => {
+    const db = await openMigratedDatabase();
+
+    const columns = columnDefinitions(db, 'stores');
+
+    expect(columns).toEqual([
+      'id TEXT NOT NULL PRIMARY KEY',
+      'name TEXT NOT NULL',
+      'aisle_order TEXT NOT NULL',
+      'is_deleted INTEGER NOT NULL',
+      'sync_version INTEGER NOT NULL',
+    ]);
+  });
+
+  it('has one index of its own, on sync_version and then id', async () => {
+    const db = await openMigratedDatabase();
+
+    const tableIndexes = indexes(db, 'stores');
+
+    expect(tableIndexes).toEqual([
+      {
+        name: 'stores_by_sync_version',
+        unique: 0,
+        partial: 0,
+        columns: ['sync_version', 'id'],
+      },
+    ]);
+  });
+
+  // A limit that may grow lives in the shared schemas alone (DATA-12), so the
+  // last two of these fail when a CHECK holds one.
+  it.each([
+    { what: 'a store', store: CORNER_MARKET },
+    { what: 'a removed store with no order', store: REMOVED_STORE },
+    {
+      what: "a store past each of today's limits",
+      store: STORE_PAST_THE_LIMITS,
+    },
+    {
+      what: "a store with no name and an order that isn't a list",
+      store: STORE_PAST_THE_OTHER_LIMITS,
+    },
+  ])('takes $what', async ({ store }) => {
+    const db = await openMigratedDatabase();
+
+    insertStore(db, store);
+
+    expect(storeRows(db)).toEqual([store]);
+  });
+
+  // Two of us can each add one with no signal, and a push that failed on the
+  // second would fail as a whole.
+  it('takes a second store of the same name', async () => {
+    const db = await openMigratedDatabase();
+    const second = { ...CORNER_MARKET, id: 'store-2' };
+    insertStore(db, CORNER_MARKET);
+
+    insertStore(db, second);
+
+    expect(storeRows(db)).toEqual([CORNER_MARKET, second]);
+  });
+
+  it.each<{ what: string; store: StoreRow; check: string }>([
+    {
+      // Single quotes are JSON5's, which json_valid takes only with a flag.
+      what: "an order that isn't JSON",
+      store: { ...CORNER_MARKET, aisle_order: "['produce','bakery']" },
+      check: 'aisle_order_is_json',
+    },
+    {
+      what: 'an empty order',
+      store: { ...CORNER_MARKET, aisle_order: '' },
+      check: 'aisle_order_is_json',
+    },
+    {
+      what: 'a deleted flag of 2',
+      store: { ...CORNER_MARKET, is_deleted: 2 },
+      check: 'is_deleted_0_or_1',
+    },
+    {
+      what: 'a deleted flag of -1',
+      store: { ...CORNER_MARKET, is_deleted: -1 },
+      check: 'is_deleted_0_or_1',
+    },
+    {
+      what: 'a sync version of 0',
+      store: { ...CORNER_MARKET, sync_version: 0 },
+      check: 'sync_version_at_least_1',
+    },
+  ])('refuses $what, by $check', async ({ store, check }) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertStore(db, store);
+    }).toThrow(`CHECK constraint failed: ${check}`);
+  });
+
+  it.each(['id', 'name', 'aisle_order', 'is_deleted', 'sync_version'])(
+    'refuses a store without its %s',
+    async (column) => {
+      const db = await openMigratedDatabase();
+
+      expect(() => {
+        insertStore(db, { ...CORNER_MARKET, [column]: null });
+      }).toThrow(`NOT NULL constraint failed: stores.${column}`);
+    },
+  );
+
+  it('refuses a second store under one ID', async () => {
+    const db = await openMigratedDatabase();
+    insertStore(db, CORNER_MARKET);
+
+    expect(() => {
+      insertStore(db, { ...CORNER_MARKET, name: 'Farm Stand' });
+    }).toThrow('UNIQUE constraint failed: stores.id');
+  });
+});
+
 // What the catalog starts with: what we'd bought by then, counted from the
 // list's rows.
 describe("the catalog's migration", () => {
   it('makes no staple of a list on which nothing was bought', async () => {
-    const db = await fillFrom([
+    const db = await migrateList(CATALOG_MIGRATION, [
       NEEDED_ITEM,
       { ...NEEDED_ITEM, id: 'item-2', name: 'Milk', is_deleted: 1 },
     ]);
@@ -1601,7 +1803,7 @@ describe("the catalog's migration", () => {
       sync_version: 8,
     };
 
-    const db = await fillFrom([eggs, milk]);
+    const db = await migrateList(CATALOG_MIGRATION, [eggs, milk]);
 
     expect({ staples: stapleRows(db), items: itemRows(db) }).toEqual({
       staples: [
@@ -1662,7 +1864,13 @@ describe("the catalog's migration", () => {
     };
     const needed: ItemRow = { ...NEEDED_ITEM, id: 'item-4', sync_version: 7 };
 
-    const db = await fillFrom([second, latest, needed, third, first]);
+    const db = await migrateList(CATALOG_MIGRATION, [
+      second,
+      latest,
+      needed,
+      third,
+      first,
+    ]);
 
     expect(stapleRows(db)).toEqual([
       {
@@ -1675,5 +1883,27 @@ describe("the catalog's migration", () => {
         sync_version: 6,
       },
     ]);
+  });
+});
+
+describe("the stores' migration", () => {
+  it('leaves the items as they were, each for any store, and makes no store', async () => {
+    const eggs: ItemRow = { ...PURCHASED_DELETED_ITEM, id: 'item-1' };
+    const milk: ItemRow = {
+      ...NEEDED_ITEM,
+      id: 'item-2',
+      name: 'Milk',
+      sync_version: 8,
+    };
+
+    const db = await migrateList(STORES_MIGRATION, [eggs, milk]);
+
+    expect({ items: itemRows(db), stores: storeRows(db) }).toEqual({
+      items: [
+        { ...eggs, store_id: null },
+        { ...milk, store_id: null },
+      ],
+      stores: [],
+    });
   });
 });
