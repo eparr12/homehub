@@ -416,7 +416,8 @@ describe("a store's sheet", () => {
   });
 
   it('adds the store, its name trimmed and its aisles as they were tapped, and shows it in Go shopping, with the heading focused', async () => {
-    const app = await openView([]);
+    // There's a store already, whose sheet isn't the one that opens.
+    const app = await openView([FARM_STAND]);
     const sheet = await openStoreSheet(ADD_A_STORE);
     typeName(sheet, '  Corner Market ');
     tapAisles(sheet, 'Dairy', 'Bakery', 'Produce');
@@ -545,6 +546,14 @@ describe("a store's sheet", () => {
         intent: 'SetAisleOrder',
         aisleOrder: ['dairy', 'produce', 'bakery'],
       },
+    },
+    {
+      change: 'order of the same aisles',
+      edit: (sheet: HTMLElement) => {
+        // Takes both out, and puts them back the other way round.
+        tapAisles(sheet, 'Dairy', 'Produce', 'Dairy');
+      },
+      entry: { intent: 'SetAisleOrder', aisleOrder: ['produce', 'dairy'] },
     },
   ] as const)(
     "sends the new $change alone, for a newer server's store with a name of 41 characters and an aisle that this version doesn't know",
@@ -898,6 +907,31 @@ describe('a trip', () => {
         'Nothing left to get here.',
         { heading: 'In the cart', rows: [spinach, yogurt] },
       ],
+    });
+  });
+
+  it('keeps a row that is put back on the list under In the cart, unchecked, until a second after the tap', async () => {
+    const app = await createSyncedTestApp([ADD_YOGURT], STORES);
+    await app.actions.startTrip(CORNER_MARKET.id);
+    await app.actions.markPurchased(ADD_YOGURT.itemId);
+    fakeTimersForDexie();
+    renderInApp(<GroceryView layout="phone" />, app);
+    await settleUntil(isOnATrip);
+
+    tapRow(YOGURT_ROW);
+
+    await settleUntil(() => !isChecked(YOGURT_ROW));
+    passTime(JUST_UNDER_1_S);
+    const before = readTrip();
+    passTime(THE_LAST_MS);
+    const buttons = [AT_CORNER_MARKET, 'Done shoppingAdd an item'];
+    expect({ before, after: readTrip() }).toEqual({
+      before: [
+        ...buttons,
+        'Nothing left to get here.',
+        { heading: 'In the cart', rows: [`[ ] ${YOGURT_ROW}`] },
+      ],
+      after: [...buttons, DAIRY],
     });
   });
 
