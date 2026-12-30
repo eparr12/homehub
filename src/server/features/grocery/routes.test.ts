@@ -7,6 +7,7 @@ import {
   groceryItemSchema,
 } from '../../../shared/grocery/item.ts';
 import type { Staple } from '../../../shared/grocery/staples.ts';
+import type { Store } from '../../../shared/grocery/stores.ts';
 import { API_BODY_LIMIT_BYTES, type AppType } from '../../app.ts';
 import {
   ALEX_HEADERS,
@@ -21,6 +22,7 @@ import {
 import { createChangeNotifier } from '../events/notifier.ts';
 import { createCatalogRepo } from './catalog-repo.ts';
 import { createGroceryRepo } from './repo.ts';
+import { createStoresRepo } from './stores-repo.ts';
 
 const PUSH_PATH = '/api/grocery/sync/push';
 const PULL_PATH = '/api/grocery/sync/pull';
@@ -30,7 +32,7 @@ const EVENTS_PATH = '/api/events';
 const NOT_A_BATCH =
   "The request's body isn't a JSON batch of 1 to 25 mutations.";
 const NOT_A_VERSION =
-  "The request's query doesn't give since, or a catalogSince, once and as a version in digits.";
+  "The request's query doesn't give since, or a catalogSince or a storesSince, once and as a version in digits.";
 
 // Zoë's identity headers, as Serve sends a login and a name that aren't
 // ASCII. Her display name, Zoë Example, isn't her short name, zoe.
@@ -47,6 +49,11 @@ const REFUSAL = 'refused by the test';
 /** A UUIDv7 that sorts by `n`, for item `n`. */
 function itemId(n: number): string {
   return `019ad3c2-5e10-7a3b-8c4d-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** A UUIDv7 for store `n`, unlike any item's ID or any staple's. */
+function storeId(n: number): string {
+  return `019ad3c2-8c00-7e2f-9a3b-${n.toString(16).padStart(12, '0')}`;
 }
 
 /** A UUIDv7 for mutation `n`, unlike any item's ID. */
@@ -174,6 +181,39 @@ const DELETE_MILK = {
   device: 'zoe-phone',
 } as const satisfies GroceryIntent;
 
+// Made up, as every store in a test is: ours are in no file (GIT-7).
+const ADD_MARKET = {
+  intent: 'AddStore',
+  mutationId: mutationId(14),
+  itemId: storeId(1),
+  occurredAt: '2026-11-28T16:09:44.110Z',
+  device: 'alex-phone',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+} as const satisfies GroceryIntent;
+
+const RENAME_MARKET = {
+  intent: 'RenameStore',
+  mutationId: mutationId(15),
+  itemId: ADD_MARKET.itemId,
+  occurredAt: '2026-11-28T16:09:51.462Z',
+  device: 'sam-phone',
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+
+const ADD_APPLES_AT_MARKET = {
+  intent: 'AddItem',
+  mutationId: mutationId(16),
+  itemId: itemId(4),
+  occurredAt: '2026-11-28T16:09:55.019Z',
+  device: 'alex-phone',
+  name: 'Apples',
+  category: 'produce',
+  quantity: 6,
+  notes: '',
+  storeId: ADD_MARKET.itemId,
+} as const satisfies GroceryIntent;
+
 // The item ADD_MILK builds when Alex pushes it.
 const MILK: GroceryItem = {
   id: itemId(1),
@@ -205,6 +245,30 @@ const MILK_STAPLE: Staple = {
   purchaseCount: 1,
   lastPurchasedAt: MARK_MILK.occurredAt,
   placement: 'ranked',
+};
+
+// The store ADD_MARKET adds, and the item ADD_APPLES_AT_MARKET builds when
+// Alex pushes it.
+const MARKET: Store = {
+  id: storeId(1),
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+  isDeleted: false,
+};
+const APPLES_AT_MARKET: GroceryItem = {
+  id: itemId(4),
+  name: 'Apples',
+  category: 'produce',
+  quantity: 6,
+  notes: '',
+  status: 'needed',
+  addedBy: 'alex',
+  device: 'alex-phone',
+  addedAt: '2026-11-28T16:09:55.019Z',
+  updatedAt: '2026-11-28T16:09:55.019Z',
+  purchasedAt: null,
+  isDeleted: false,
+  storeId: storeId(1),
 };
 
 // A tombstone keeps every field but the two a delete sets (SYNC-6).
@@ -326,9 +390,9 @@ function refusal(
 
 /**
  * The largest mutation the schemas take, as sync.test.ts works it out: an
- * AddItem at every limit, with a name and notes of a control character,
- * which JSON writes in six bytes. Each `n` has IDs of its own, so that a
- * batch of them all applies.
+ * AddItem for a store, at every limit, with a name and notes of a control
+ * character, which JSON writes in six bytes. Each `n` has IDs of its own, so
+ * that a batch of them all applies.
  */
 function largestMutation(n: number): GroceryIntent {
   return {
@@ -341,6 +405,7 @@ function largestMutation(n: number): GroceryIntent {
     category: 'personal-care',
     quantity: 99,
     notes: '\u0001'.repeat(500),
+    storeId: storeId(n),
   };
 }
 
@@ -388,6 +453,14 @@ function storeStaples(db: Database.Database, count: number): void {
       { ...MILK_STAPLE, id: testId(n), name: `Milk ${String(n)}` },
       n,
     );
+  }
+}
+
+/** Stores stores 1 to `count` through the repo, store n at version n. */
+function storeStores(db: Database.Database, count: number): void {
+  const repo = createStoresRepo(db);
+  for (let n = 1; n <= count; n += 1) {
+    repo.upsert({ ...MARKET, id: storeId(n) }, n);
   }
 }
 
@@ -685,6 +758,24 @@ describe('POST /api/grocery/sync/push, in the log', () => {
       ),
     }).toEqual({ lines: 4, logged: [] });
   });
+
+  // A store's name says where we shop.
+  it('logs nothing of a store, for a push or a pull: no name, aisle, ID or device', async () => {
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ log });
+    const batch = [ADD_MARKET, RENAME_MARKET, ADD_APPLES_AT_MARKET];
+    await push(app, { mutations: batch });
+    await push(app, { mutations: batch });
+    await pull(app, '?since=0&catalogSince=0&storesSince=0');
+
+    const batchText = stringsIn(batch);
+    expect({
+      lines: lines.length,
+      logged: lines.flatMap((line) =>
+        batchText.filter((text) => JSON.stringify(line).includes(text)),
+      ),
+    }).toEqual({ lines: 3, logged: [] });
+  });
 });
 
 // The stream ends when the test closes the notifier, so its text is
@@ -893,6 +984,63 @@ describe('GET /api/grocery/sync/pull', () => {
     );
   });
 
+  // The milk is checked off at version 1, the store and the apples come at
+  // version 2, and the milk is deleted at version 3, so each cursor is its own
+  // kind's.
+  it('answers the stores changed after storesSince beside the rest, with a cursor of their own', async () => {
+    const app = await createTestApp();
+    await push(app, { mutations: [ADD_MILK, MARK_MILK] });
+    await push(app, { mutations: [ADD_MARKET, ADD_APPLES_AT_MARKET] });
+    await push(app, { mutations: [DELETE_MILK] }, ZOE_HEADERS);
+
+    const response = await pull(app, '?since=0&catalogSince=0&storesSince=0');
+
+    expect(await readAnswer(response)).toEqual({
+      status: 200,
+      body: {
+        items: [
+          APPLES_AT_MARKET,
+          {
+            ...MILK_CHECKED_OFF,
+            updatedAt: DELETE_MILK.occurredAt,
+            isDeleted: true,
+          },
+        ],
+        cursor: 3,
+        hasMore: false,
+        catalog: { staples: [MILK_STAPLE], cursor: 1 },
+        stores: { stores: [MARKET], cursor: 2 },
+      },
+    });
+  });
+
+  // The raw text, because an app from before the stores reads this answer.
+  it.each([
+    { what: 'the items alone', query: '?since=0', rest: {} },
+    {
+      what: 'the items and the staples',
+      query: '?since=0&catalogSince=0',
+      rest: { catalog: { staples: [MILK_STAPLE], cursor: 1 } },
+    },
+  ])(
+    'answers a pull of $what as it did before there were stores, to the byte',
+    async ({ query, rest }) => {
+      const app = await createTestApp();
+      await push(app, { mutations: [ADD_MILK, MARK_MILK, ADD_MARKET] });
+
+      const response = await pull(app, query);
+
+      expect(await response.text()).toBe(
+        JSON.stringify({
+          items: [MILK_CHECKED_OFF],
+          cursor: 1,
+          hasMore: false,
+          ...rest,
+        }),
+      );
+    },
+  );
+
   // A client's bug, which SYNC-9 never retries.
   it.each([
     { what: 'no since', query: '' },
@@ -908,6 +1056,13 @@ describe('GET /api/grocery/sync/pull', () => {
       query: '?since=0&catalogSince=1&catalogSince=2',
     },
     { what: 'a catalogSince with no since', query: '?catalogSince=0' },
+    { what: 'an empty storesSince', query: '?since=0&storesSince=' },
+    { what: 'a negative storesSince', query: '?since=0&storesSince=-1' },
+    {
+      what: 'storesSince given twice',
+      query: '?since=0&storesSince=1&storesSince=2',
+    },
+    { what: 'a storesSince with no since', query: '?storesSince=0' },
   ])('answers $what with the 400 problem', async ({ query }) => {
     const app = await createTestApp();
 
@@ -998,5 +1153,46 @@ describe('GET /api/grocery/sync/pull', () => {
     await pull(app, '?since=0&catalogSince=0');
 
     expect(lines[0]).toMatchObject({ staples: 0 });
+  });
+
+  // Four of seven items, two staples and one of five stores, so that no two
+  // numbers are alike.
+  it('puts the count of stores there too for a pull that asks for them', async () => {
+    const db = await openMigratedDatabase();
+    storeItems(db, 7);
+    storeStaples(db, 2);
+    storeStores(db, 5);
+    const { log, lines } = captureLogs('debug');
+    const app = await createTestApp({ db, log });
+
+    const response = await pull(app, '?since=3&catalogSince=0&storesSince=4');
+
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        requestId: response.headers.get('X-Request-Id'),
+        user: 'alex',
+        since: 3,
+        items: 4,
+        staples: 2,
+        stores: 1,
+        cursor: 7,
+        hasMore: false,
+        method: 'GET',
+        path: PULL_PATH,
+        status: 200,
+        durationMs: ANY_NUMBER,
+        msg: 'request completed',
+      },
+    ]);
+  });
+
+  it('puts a count of 0 stores there for a pull that asks for them and gets none', async () => {
+    const { log, lines } = captureLogs();
+    const app = await createTestApp({ log });
+
+    await pull(app, '?since=0&catalogSince=0&storesSince=0');
+
+    expect(lines[0]).toMatchObject({ stores: 0 });
   });
 });

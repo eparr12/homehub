@@ -5,11 +5,16 @@ import type {
   GroceryIntent,
   ItemIntent,
   StapleIntent,
+  StoreIntent,
 } from '../../shared/grocery/intents.ts';
 import {
   applyStapleIntent,
   isStapleIntent,
 } from '../../shared/grocery/staples.ts';
+import {
+  applyStoreIntent,
+  isStoreIntent,
+} from '../../shared/grocery/stores.ts';
 import {
   INVALID_MUTATION_REASON,
   pullQuerySchema,
@@ -18,6 +23,7 @@ import {
 import { type MeResponse, meResponseSchema } from '../../shared/me.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import { applyToLocalItem } from './replay.ts';
 import {
   type PullAnswer,
@@ -50,6 +56,7 @@ export type SentRequest =
       readonly kind: 'pull';
       readonly since: number;
       readonly catalogSince: number;
+      readonly storesSince: number;
     };
 
 /** A row as the stand-in keeps it, with the version of the push that last changed it (SYNC-5). */
@@ -61,6 +68,12 @@ export interface ServerRow {
 // A staple as the stand-in keeps it, as ServerRow is an item.
 interface ServerStaple {
   readonly staple: LocalStaple;
+  readonly syncVersion: number;
+}
+
+// A store as the stand-in keeps it.
+interface ServerStore {
+  readonly store: LocalStore;
   readonly syncVersion: number;
 }
 
@@ -98,6 +111,8 @@ export interface FakeServer {
   readonly putRow: (row: LocalItem) => void;
   /** Stores the staple whole, at a version of its own, as a push that counted a purchase would, or a newer server. */
   readonly putStaple: (staple: LocalStaple) => void;
+  /** Stores the store whole, at a version of its own, as another device's push would leave it, or a newer server. */
+  readonly putStore: (store: LocalStore) => void;
   /** Answers the next request of this kind with answer, a problem or a body of the test's own, and changes nothing. */
   readonly answerNext: <K extends RequestKind>(
     kind: K,
@@ -146,6 +161,7 @@ export function createFakeServer({
 }: FakeServerOptions = {}): FakeServer {
   const rows = new Map<string, ServerRow>();
   const staples = new Map<string, ServerStaple>();
+  const stores = new Map<string, ServerStore>();
   const recordedResults = new Map<string, RecordedResult>();
   const refusals = new Map<string, string>();
   const requests: SentRequest[] = [];
@@ -195,6 +211,13 @@ export function createFakeServer({
     );
   }
 
+  function sortedStores(): ServerStore[] {
+    return [...stores.values()].toSorted(
+      (a, b) =>
+        a.syncVersion - b.syncVersion || a.store.id.localeCompare(b.store.id),
+    );
+  }
+
   // As the service's push: one version for the batch, and each mutation in
   // order, applied once by its ID (SYNC-4, SYNC-5).
   function applyPush(
@@ -232,9 +255,9 @@ export function createFakeServer({
   ): RecordedResult {
     const reason = refusals.get(mutation.mutationId);
     if (reason !== undefined) return { status: 'rejected', reason };
-    return isStapleIntent(mutation)
-      ? placeStaple(mutation, syncVersion)
-      : changeItem(mutation, actor, syncVersion);
+    if (isStapleIntent(mutation)) return placeStaple(mutation, syncVersion);
+    if (isStoreIntent(mutation)) return changeStore(mutation, syncVersion);
+    return changeItem(mutation, actor, syncVersion);
   }
 
   function changeItem(
@@ -265,11 +288,28 @@ export function createFakeServer({
     return APPLIED;
   }
 
+  function changeStore(
+    intent: StoreIntent,
+    syncVersion: number,
+  ): RecordedResult {
+    const store = stores.get(intent.itemId)?.store;
+    const outcome = applyStoreIntent(store, intent);
+    if (!outcome.ok) return { status: 'rejected', reason: outcome.reason };
+    if (outcome.store !== store) {
+      stores.set(intent.itemId, { store: outcome.store, syncVersion });
+    }
+    return APPLIED;
+  }
+
   // As the service's pull: a page of the items and one of the staples, each
-  // from its own version, and one hasMore for the two.
-  function readPage(since: number, catalogSince: number) {
+  // from its own version, and one hasMore for the two. The stores have no
+  // pages: every one that changed after its own version comes at once.
+  function readPage(since: number, catalogSince: number, storesSince: number) {
     const items = pageOf(sortedRows(), since);
     const catalog = pageOf(sortedStaples(), catalogSince);
+    const changedStores = sortedStores().filter(
+      ({ syncVersion }) => syncVersion > storesSince,
+    );
     return {
       items: items.page.map(({ item }) => item),
       cursor: items.cursor,
@@ -277,6 +317,10 @@ export function createFakeServer({
       catalog: {
         staples: catalog.page.map(({ staple }) => staple),
         cursor: catalog.cursor,
+      },
+      stores: {
+        stores: changedStores.map(({ store }) => store),
+        cursor: changedStores.at(-1)?.syncVersion ?? storesSince,
       },
     };
   }
@@ -312,6 +356,7 @@ export function createFakeServer({
   async function answerPull(
     since: number,
     catalogSince: number,
+    storesSince: number,
   ): Promise<Answers['pull']> {
     const atStart = pullStartCallback;
     pullStartCallback = undefined;
@@ -321,10 +366,11 @@ export function createFakeServer({
     const query = pullQuerySchema.safeParse({
       since: String(since),
       catalogSince: String(catalogSince),
+      storesSince: String(storesSince),
     });
     if (!query.success) return BAD_REQUEST;
     // As JSON at once, so that what the callback changes isn't in the page.
-    const page = throughJson(readPage(since, catalogSince));
+    const page = throughJson(readPage(since, catalogSince, storesSince));
     const atPageRead = pageReadCallback;
     pageReadCallback = undefined;
     await atPageRead?.();
@@ -359,9 +405,9 @@ export function createFakeServer({
         { kind: 'push', mutations: [...mutations] },
         () => takeAnswer('push') ?? answerPush(mutations),
       ),
-    pull: (since, catalogSince) =>
-      handle({ kind: 'pull', since, catalogSince }, () =>
-        answerPull(since, catalogSince),
+    pull: (since, catalogSince, storesSince) =>
+      handle({ kind: 'pull', since, catalogSince, storesSince }, () =>
+        answerPull(since, catalogSince, storesSince),
       ),
   };
 
@@ -379,6 +425,10 @@ export function createFakeServer({
     putStaple: (staple) => {
       version += 1;
       staples.set(staple.id, { staple, syncVersion: version });
+    },
+    putStore: (store) => {
+      version += 1;
+      stores.set(store.id, { store, syncVersion: version });
     },
     answerNext: (kind, answer) => {
       nextAnswers[kind] = answer;

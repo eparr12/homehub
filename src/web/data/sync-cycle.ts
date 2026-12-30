@@ -2,6 +2,7 @@ import { MAX_PUSH_MUTATIONS } from '../../shared/grocery/sync.ts';
 import {
   type GroceryDb,
   type KeptCatalog,
+  type KeptStores,
   type OutboxEntry,
   readMeta,
 } from './grocery-db.ts';
@@ -48,15 +49,21 @@ interface Settlement {
 
 /** What the device has of the server's, which says where its next pull starts. */
 interface Pulled {
-  /** The items' cursor. The staples have one of their own (ADR-0013). */
+  /**
+   * The items' cursor. The staples have one of their own (ADR-0013), and so do
+   * the stores (ADR-0016).
+   */
   readonly cursor: number;
   readonly catalog: KeptCatalog;
+  readonly stores: KeptStores;
 }
 
 // A device with no cursor has no server row yet, and pulls them all.
 const FIRST_CURSOR = 0;
 // The same for the staples, which an app from before them never pulled.
 const NO_CATALOG: KeptCatalog = { cursor: FIRST_CURSOR, staples: [] };
+// And for the stores.
+const NO_STORES: KeptStores = { cursor: FIRST_CURSOR, stores: [] };
 // Below every seq: the outbox numbers its entries from 1.
 const BEFORE_FIRST_SEQ = 0;
 const SYNCED: SyncOutcome = { kind: 'synced' };
@@ -168,7 +175,11 @@ async function pullAndSettle(
 ): Promise<SyncProblem | undefined> {
   for (;;) {
     const from = await readPulled(db);
-    const answer = await api.pull(from.cursor, from.catalog.cursor);
+    const answer = await api.pull(
+      from.cursor,
+      from.catalog.cursor,
+      from.stores.cursor,
+    );
     if (answer.kind !== 'ok') return answer;
     if (await storePage(db, from, answer.body, settlement)) return undefined;
   }
@@ -177,17 +188,26 @@ async function pullAndSettle(
 async function readPulled(db: GroceryDb): Promise<Pulled> {
   const cursor = (await readMeta(db, 'cursor')) ?? FIRST_CURSOR;
   const catalog = (await readMeta(db, 'catalog')) ?? NO_CATALOG;
-  return { cursor, catalog };
+  const stores = (await readMeta(db, 'stores')) ?? NO_STORES;
+  return { cursor, catalog, stores };
+}
+
+function isAtSameCursors(a: Pulled, b: Pulled): boolean {
+  return (
+    a.cursor === b.cursor &&
+    a.catalog.cursor === b.catalog.cursor &&
+    a.stores.cursor === b.stores.cursor
+  );
 }
 
 /**
  * Stores the page in one transaction: its rows as they came, its cursor and
  * the screens' rows for its items, rebuilt with the unsent changes on top
- * (SYNC-8), its staples, and with the last page, the push's answers. A page
- * is dropped once either cursor that it was asked from has moved: another
- * tab of the app shares the database, and a slower tab's older page would
- * put its rows over newer ones and move the cursor back. Answers whether the
- * pull is done.
+ * (SYNC-8), its staples, its stores, and with the last page, the push's
+ * answers. A page is dropped once any of the three cursors that it was asked
+ * from has moved: another tab of the app shares the database, and a slower
+ * tab's older page would put its rows over newer ones and move the cursor
+ * back. Answers whether the pull is done.
  */
 function storePage(
   db: GroceryDb,
@@ -199,13 +219,12 @@ function storePage(
     'rw',
     [db.meta, db.serverItems, db.outbox, db.rejected, db.items],
     async () => {
-      const { cursor, catalog } = await readPulled(db);
-      if (cursor !== from.cursor || catalog.cursor !== from.catalog.cursor) {
-        return false;
-      }
+      const kept = await readPulled(db);
+      if (!isAtSameCursors(kept, from)) return false;
       await db.serverItems.bulkPut(page.items);
       await db.meta.put({ key: 'cursor', value: page.cursor });
-      await storeStaples(db, catalog, page.catalog);
+      await storeStaples(db, kept.catalog, page.catalog);
+      await storeStores(db, kept.stores, page.stores);
       await refreshItems(
         db,
         page.items.map(({ id }) => id),
@@ -236,6 +255,26 @@ async function storeStaples(
   await db.meta.put({
     key: 'catalog',
     value: { cursor: page.cursor, staples: [...staples.values()] },
+  });
+}
+
+/**
+ * Inside the page's transaction: joins its stores to the kept ones, as
+ * storeStaples does the staples, and leaves the row unwritten for a page with
+ * none and for an answer from a server from before the stores.
+ */
+async function storeStores(
+  db: GroceryDb,
+  kept: KeptStores,
+  page: PullAnswer['stores'],
+): Promise<void> {
+  if (page === undefined || page.stores.length === 0) return;
+  const stores = new Map(
+    [...kept.stores, ...page.stores].map((store) => [store.id, store]),
+  );
+  await db.meta.put({
+    key: 'stores',
+    value: { cursor: page.cursor, stores: [...stores.values()] },
   });
 }
 

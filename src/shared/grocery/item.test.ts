@@ -45,6 +45,10 @@ const DELETED = {
   isDeleted: true,
 } as const;
 
+const STORE_ID = '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816';
+// What uuid's v4() and crypto.randomUUID() make (TS-9).
+const UUID_V4 = '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e';
+
 const TAKEN = [
   { case: 'a needed item', item: NEEDED },
   { case: 'a purchased item', item: PURCHASED },
@@ -64,6 +68,7 @@ const TAKEN = [
     case: 'a device name of 32 characters',
     item: { ...NEEDED, device: 'd'.repeat(32) },
   },
+  { case: 'an item for one store', item: { ...NEEDED, storeId: STORE_ID } },
 ];
 
 const ADJUSTED = [
@@ -114,7 +119,13 @@ const REFUSED = [
     item: { ...PURCHASED, purchasedAt: '2026-11-28T16:10:00Z' },
   },
   { case: 'isDeleted as a number', item: { ...DELETED, isDeleted: 1 } },
-  // Every field is required, purchasedAt too, though it may be null.
+  // An item for any store has none, never null and never an empty one.
+  ...[null, '', UUID_V4, STORE_ID.toUpperCase()].map((storeId) => ({
+    case: `a storeId of ${JSON.stringify(storeId)}`,
+    item: { ...NEEDED, storeId },
+  })),
+  // Every field but storeId is required, purchasedAt too, though it may be
+  // null.
   ...Object.keys(NEEDED).map((field) => ({
     case: `an item without ${field}`,
     item: Object.fromEntries(

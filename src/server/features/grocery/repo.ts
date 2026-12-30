@@ -76,6 +76,7 @@ interface ItemRow {
   readonly updated_at: number;
   readonly purchased_at: number | null;
   readonly is_deleted: 0 | 1;
+  readonly store_id: string | null;
 }
 
 // The row with the version of the push that last changed it (SYNC-5), as the
@@ -112,7 +113,7 @@ interface ProcessedMutationRow {
 
 const SELECT_ITEM_SQL = `
   SELECT id, name, category, quantity, notes, status, added_by, device,
-    added_at, updated_at, purchased_at, is_deleted
+    added_at, updated_at, purchased_at, is_deleted, store_id
   FROM grocery_items
   WHERE id = ?`;
 
@@ -127,10 +128,10 @@ const SELECT_ITEM_SQL = `
 const UPSERT_ITEM_SQL = `
   INSERT INTO grocery_items (
     id, name, category, quantity, notes, status, added_by, device,
-    added_at, updated_at, purchased_at, is_deleted, sync_version
+    added_at, updated_at, purchased_at, is_deleted, sync_version, store_id
   ) VALUES (
     :id, :name, :category, :quantity, :notes, :status, :added_by, :device,
-    :added_at, :updated_at, :purchased_at, :is_deleted, :sync_version
+    :added_at, :updated_at, :purchased_at, :is_deleted, :sync_version, :store_id
   )
   ON CONFLICT (id) DO UPDATE SET
     name = excluded.name,
@@ -144,7 +145,8 @@ const UPSERT_ITEM_SQL = `
     updated_at = excluded.updated_at,
     purchased_at = excluded.purchased_at,
     is_deleted = excluded.is_deleted,
-    sync_version = excluded.sync_version`;
+    sync_version = excluded.sync_version,
+    store_id = excluded.store_id`;
 
 /**
  * The pull's query, exported so that a test can read its plan.
@@ -163,7 +165,7 @@ const UPSERT_ITEM_SQL = `
  */
 export const ITEMS_CHANGED_SINCE_SQL = `
   SELECT id, name, category, quantity, notes, status, added_by, device,
-    added_at, updated_at, purchased_at, is_deleted, sync_version
+    added_at, updated_at, purchased_at, is_deleted, sync_version, store_id
   FROM grocery_items
   WHERE sync_version > :since
     AND sync_version <= coalesce(
@@ -273,6 +275,7 @@ function toRow(item: GroceryItem, syncVersion: number): VersionedItemRow {
       item.purchasedAt === null ? null : toEpochMilliseconds(item.purchasedAt),
     is_deleted: item.isDeleted ? 1 : 0,
     sync_version: syncVersion,
+    store_id: item.storeId ?? null,
   };
 }
 
@@ -290,6 +293,9 @@ function toItem(row: ItemRow): GroceryItem {
     updatedAt: toInstant(row.updated_at),
     purchasedAt: row.purchased_at === null ? null : toInstant(row.purchased_at),
     isDeleted: row.is_deleted === 1,
+    // Undefined and not null, so that JSON leaves it out of an item for any
+    // store, as in an answer from before the stores.
+    storeId: row.store_id ?? undefined,
   };
 }
 

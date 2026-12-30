@@ -19,6 +19,7 @@ import {
 const PAGE_SIZE = 500;
 
 const ITEM_ID = '019ad3c2-5e10-7a3b-8c4d-9e0f1a2b3c4d';
+const STORE_ID = '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61';
 
 // No two fields share a value where their types allow it, so a field read
 // from another column shows, and the instants' fractions end in zeros and in
@@ -53,6 +54,10 @@ const DELETED: GroceryItem = {
   updatedAt: '2026-11-28T19:02:07.500Z',
   isDeleted: true,
 };
+
+// Every other item here is for any store, and so has no storeId, but the
+// replacement below.
+const FOR_A_STORE: GroceryItem = { ...NEEDED, storeId: STORE_ID };
 
 // At the upper edges of what the shared schemas take (fields.ts).
 const AT_THE_UPPER_LIMITS: GroceryItem = {
@@ -101,6 +106,7 @@ const REPLACEMENT: GroceryItem = {
   updatedAt: '2026-11-26T08:20:41.877Z',
   purchasedAt: '2026-11-26T08:15:00.000Z',
   isDeleted: true,
+  storeId: STORE_ID,
 };
 
 // Temporal's default toString() writes the first three short, as .5 for .500
@@ -268,6 +274,7 @@ describe('the items these tests store', () => {
       NEEDED,
       PURCHASED,
       DELETED,
+      FOR_A_STORE,
       AT_THE_UPPER_LIMITS,
       AT_THE_LOWER_LIMITS,
       REPLACEMENT,
@@ -289,6 +296,7 @@ describe('upsertItem and getItem', () => {
     { what: 'a needed item', item: NEEDED },
     { what: 'a purchased item', item: PURCHASED },
     { what: 'a deleted item, a tombstone,', item: DELETED },
+    { what: 'an item for a store', item: FOR_A_STORE },
     {
       what: "an item at the shared schema's upper limits",
       item: AT_THE_UPPER_LIMITS,
@@ -353,6 +361,7 @@ describe('upsertItem', () => {
         purchased_at: 1795882200000,
         is_deleted: 1,
         sync_version: 7,
+        store_id: null,
       },
     ]);
   });
@@ -364,6 +373,15 @@ describe('upsertItem', () => {
     repo.upsertItem(REPLACEMENT, 2);
 
     expect(repo.getItem(ITEM_ID)).toEqual(REPLACEMENT);
+  });
+
+  it('takes the store away from an item stored again without one', async () => {
+    const { repo } = await openRepo();
+    repo.upsertItem(FOR_A_STORE, 1);
+
+    repo.upsertItem(NEEDED, 2);
+
+    expect(repo.getItem(ITEM_ID)).toEqual(NEEDED);
   });
 
   // INSERT OR REPLACE would delete the row and insert another, under a new
@@ -428,9 +446,11 @@ describe('listItemsChangedSince', () => {
     const needed: GroceryItem = { ...NEEDED, id: itemId(1) };
     const purchased: GroceryItem = { ...PURCHASED, id: itemId(2) };
     const deleted: GroceryItem = { ...DELETED, id: itemId(3) };
+    const forAStore: GroceryItem = { ...FOR_A_STORE, id: itemId(4) };
     repo.upsertItem(needed, 1);
     repo.upsertItem(purchased, 2);
     repo.upsertItem(deleted, 3);
+    repo.upsertItem(forAStore, 4);
 
     const changes = repo.listItemsChangedSince(0, PAGE_SIZE);
 
@@ -438,6 +458,7 @@ describe('listItemsChangedSince', () => {
       { syncVersion: 1, item: needed },
       { syncVersion: 2, item: purchased },
       { syncVersion: 3, item: deleted },
+      { syncVersion: 4, item: forAStore },
     ]);
   });
 

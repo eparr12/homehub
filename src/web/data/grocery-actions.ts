@@ -8,6 +8,10 @@ import {
   applyStapleIntent,
   isStapleIntent,
 } from '../../shared/grocery/staples.ts';
+import {
+  applyStoreIntent,
+  isStoreIntent,
+} from '../../shared/grocery/stores.ts';
 import { type GroceryDb, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { Now } from './now.ts';
@@ -16,6 +20,7 @@ import {
   applyToLocalItem,
   currentItem,
   currentStaples,
+  currentStores,
   refreshItems,
 } from './replay.ts';
 
@@ -264,8 +269,8 @@ function readTap(
 
 /**
  * Inside the action's transaction: reads the intent, previews it, and when it
- * changes its item or its staple, queues it and writes the screens' row of an
- * item with it.
+ * changes its item, its staple or its store, queues it and writes the screens'
+ * row of an item with it.
  */
 async function queueChange(
   fields: IntentFields,
@@ -285,14 +290,16 @@ async function queueChange(
   // the server.
   if (!preview.isChange) return { queued: false, result: OK };
   await db.outbox.add({ intent });
-  if (!isStapleIntent(intent)) await refreshItems(db, [intent.itemId]);
+  if (!isStapleIntent(intent) && !isStoreIntent(intent)) {
+    await refreshItems(db, [intent.itemId]);
+  }
   return { queued: true };
 }
 
 /**
- * Applies the intent to its staple, or as the device's short name to its item,
- * as the device shows it. No change is the very one back, never told by
- * updatedAt, which two changes made in one millisecond share.
+ * Applies the intent to its staple or its store, or as the device's short name
+ * to its item, as the device shows it. No change is the very one back, never
+ * told by updatedAt, which two changes made in one millisecond share.
  */
 async function previewChange(
   db: GroceryDb,
@@ -305,6 +312,14 @@ async function previewChange(
     const outcome = applyStapleIntent(staple, intent);
     return outcome.ok
       ? { ok: true, isChange: outcome.staple !== staple }
+      : outcome;
+  }
+  if (isStoreIntent(intent)) {
+    const stores = await currentStores(db);
+    const store = stores.find(({ id }) => id === intent.itemId);
+    const outcome = applyStoreIntent(store, intent);
+    return outcome.ok
+      ? { ok: true, isChange: outcome.store !== store }
       : outcome;
   }
   // The outbox replayed over the server's row, a deleted item too, so that a

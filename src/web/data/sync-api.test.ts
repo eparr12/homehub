@@ -9,6 +9,7 @@ import type { Problem } from '../../shared/problem.ts';
 import { createApiClient } from './api-client.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import {
   createSyncApi,
   pullAnswerSchema,
@@ -131,11 +132,28 @@ const WIPES_STAPLE_FROM_A_NEWER_SERVER = {
   placement: 'seasonal',
   everyDays: 9,
 };
+// A store as this version's server sends it, and one that only a newer server
+// sends: an aisle off this version's list, and a field this version has never
+// heard of.
+const CORNER_MARKET: LocalStore = {
+  id: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+  isDeleted: false,
+};
+const FARM_STAND_FROM_A_NEWER_SERVER = {
+  ...CORNER_MARKET,
+  id: '01a21c05-2a9e-7b43-8f60-d5e1c7b2a948',
+  name: 'Farm Stand',
+  aisleOrder: ['garden', 'produce'],
+  opensAt: '07:00',
+};
 const PAGE = {
   items: [EGGS],
   cursor: 1043,
   hasMore: false,
   catalog: { staples: [EGGS_STAPLE], cursor: 988 },
+  stores: { stores: [CORNER_MARKET], cursor: 656 },
 };
 
 /** A copy of value with one field left out. */
@@ -266,7 +284,7 @@ const REQUESTS: readonly RequestCase[] = [
   },
   {
     request: 'a pull',
-    send: (api) => api.pull(1042, 987),
+    send: (api) => api.pull(1042, 987, 655),
     sent: PAGE,
     read: PAGE,
   },
@@ -300,10 +318,10 @@ describe('createSyncApi, what each request sends', () => {
     });
   });
 
-  it('sends a pull as a GET of /api/grocery/sync/pull?since=1042&catalogSince=987, whose query the shared schema reads back', async () => {
+  it('sends a pull as a GET of /api/grocery/sync/pull?since=1042&catalogSince=987&storesSince=655, whose query the shared schema reads back', async () => {
     const { api, requests } = recordingApi(() => Response.json(PAGE));
 
-    await api.pull(1042, 987);
+    await api.pull(1042, 987, 655);
 
     const request = onlyRequest(requests);
     const query = new URL(request.url).searchParams;
@@ -313,22 +331,22 @@ describe('createSyncApi, what each request sends', () => {
       query: pullQuerySchema.parse(Object.fromEntries(query)),
     }).toEqual({
       method: 'GET',
-      url: 'http://homehub.test/api/grocery/sync/pull?since=1042&catalogSince=987',
-      query: { since: 1042, catalogSince: 987 },
+      url: 'http://homehub.test/api/grocery/sync/pull?since=1042&catalogSince=987&storesSince=655',
+      query: { since: 1042, catalogSince: 987, storesSince: 655 },
     });
   });
 
   // A new device's cursors are 0, which a check for a falsy value would send
   // as since= or leave out. The server answers either for since with a 400,
-  // which stops the sync at the device's first pull, and a missing
-  // catalogSince with no staples.
-  it("sends a pull from 0 and 0, a new device's first, as /api/grocery/sync/pull?since=0&catalogSince=0", async () => {
+  // which stops the sync at the device's first pull, a missing catalogSince
+  // with no staples and a missing storesSince with no stores.
+  it("sends a pull from 0, 0 and 0, a new device's first, as /api/grocery/sync/pull?since=0&catalogSince=0&storesSince=0", async () => {
     const { api, requests } = recordingApi(() => Response.json(PAGE));
 
-    await api.pull(0, 0);
+    await api.pull(0, 0, 0);
 
     expect(onlyRequest(requests).url).toBe(
-      'http://homehub.test/api/grocery/sync/pull?since=0&catalogSince=0',
+      'http://homehub.test/api/grocery/sync/pull?since=0&catalogSince=0&storesSince=0',
     );
   });
 
@@ -402,12 +420,13 @@ describe("createSyncApi, a pull's 200", () => {
       cursor: 1043,
       hasMore: true,
       catalog: PAGE.catalog,
+      stores: PAGE.stores,
     };
     const api = apiAnswering(() =>
-      Response.json({ ...page, shoppingSession: { store: 'aldi' } }),
+      Response.json({ ...page, fromNewerServer: { holds: 'anything' } }),
     );
 
-    expect(await api.pull(1042, 987)).toEqual({ kind: 'ok', body: page });
+    expect(await api.pull(1042, 987, 655)).toEqual({ kind: 'ok', body: page });
   });
 
   it("keeps a newer server's staple whole and drops a field of the catalog it doesn't know", async () => {
@@ -419,30 +438,55 @@ describe("createSyncApi, a pull's 200", () => {
       Response.json({ ...PAGE, catalog: { ...catalog, total: 212 } }),
     );
 
-    expect(await api.pull(1042, 987)).toEqual({
+    expect(await api.pull(1042, 987, 655)).toEqual({
       kind: 'ok',
       body: { ...PAGE, catalog },
     });
   });
 
-  // What a rollback brings back: refused, it would stop every device's sync.
-  it('reads a page with no catalog, as a server from before the staples answers', async () => {
-    const page = without(PAGE, 'catalog');
-    const api = apiAnswering(() => Response.json(page));
+  it("keeps a newer server's store whole and drops a field of the stores it doesn't know", async () => {
+    const stores = {
+      stores: [CORNER_MARKET, FARM_STAND_FROM_A_NEWER_SERVER],
+      cursor: 656,
+    };
+    const api = apiAnswering(() =>
+      Response.json({ ...PAGE, stores: { ...stores, total: 2 } }),
+    );
 
-    expect(await api.pull(1042, 987)).toEqual({ kind: 'ok', body: page });
+    expect(await api.pull(1042, 987, 655)).toEqual({
+      kind: 'ok',
+      body: { ...PAGE, stores },
+    });
   });
 
-  it('reads the empty page of a server with no rows, at cursors 0 and 0', async () => {
+  // What a rollback brings back: refused, it would stop every device's sync.
+  it.each([
+    { field: 'catalog', before: 'the staples' },
+    { field: 'stores', before: 'the stores' },
+  ])(
+    'reads a page with no $field, as a server from before $before answers',
+    async ({ field }) => {
+      const page = without(PAGE, field);
+      const api = apiAnswering(() => Response.json(page));
+
+      expect(await api.pull(1042, 987, 655)).toEqual({
+        kind: 'ok',
+        body: page,
+      });
+    },
+  );
+
+  it('reads the empty page of a server with no rows, at cursors 0, 0 and 0', async () => {
     const empty = {
       items: [],
       cursor: 0,
       hasMore: false,
       catalog: { staples: [], cursor: 0 },
+      stores: { stores: [], cursor: 0 },
     };
     const api = apiAnswering(() => Response.json(empty));
 
-    expect(await api.pull(0, 0)).toEqual({ kind: 'ok', body: empty });
+    expect(await api.pull(0, 0, 0)).toEqual({ kind: 'ok', body: empty });
   });
 
   it.each([
@@ -486,10 +530,52 @@ describe("createSyncApi, a pull's 200", () => {
         catalog: { ...PAGE.catalog, staples: [without(EGGS_STAPLE, 'name')] },
       },
     },
+    { case: 'stores of null', body: { ...PAGE, stores: null } },
+    {
+      case: 'the stores as a bare list',
+      body: { ...PAGE, stores: [CORNER_MARKET] },
+    },
+    {
+      case: 'stores without a list of them',
+      body: { ...PAGE, stores: without(PAGE.stores, 'stores') },
+    },
+    {
+      case: 'stores without a cursor',
+      body: { ...PAGE, stores: without(PAGE.stores, 'cursor') },
+    },
+    {
+      case: "the stores' cursor below 0",
+      body: { ...PAGE, stores: { ...PAGE.stores, cursor: -1 } },
+    },
+    {
+      case: "the stores' cursor with a fraction",
+      body: { ...PAGE, stores: { ...PAGE.stores, cursor: 655.5 } },
+    },
+    {
+      case: "the stores' cursor as text",
+      body: { ...PAGE, stores: { ...PAGE.stores, cursor: '656' } },
+    },
+    {
+      case: 'a store with no name',
+      body: {
+        ...PAGE,
+        stores: { ...PAGE.stores, stores: [without(CORNER_MARKET, 'name')] },
+      },
+    },
+    {
+      case: 'a store whose aisles are text',
+      body: {
+        ...PAGE,
+        stores: {
+          ...PAGE.stores,
+          stores: [{ ...CORNER_MARKET, aisleOrder: 'produce' }],
+        },
+      },
+    },
   ])('is unreadable with $case', async ({ body }) => {
     const api = apiAnswering(() => Response.json(body));
 
-    expect(await api.pull(1042, 987)).toEqual(UNREADABLE);
+    expect(await api.pull(1042, 987, 655)).toEqual(UNREADABLE);
   });
 });
 
@@ -731,6 +817,24 @@ describe('pushAnswerSchema and pullAnswerSchema without compiled parsers', () =>
       case: "a pull's page with a catalog of null",
       schema: pullAnswerSchema,
       body: { ...PAGE, catalog: null },
+    },
+    {
+      case: "a pull's page with a newer server's store",
+      schema: pullAnswerSchema,
+      body: {
+        ...PAGE,
+        stores: { ...PAGE.stores, stores: [FARM_STAND_FROM_A_NEWER_SERVER] },
+      },
+    },
+    {
+      case: "a pull's page with no stores",
+      schema: pullAnswerSchema,
+      body: without(PAGE, 'stores'),
+    },
+    {
+      case: "a pull's page with stores of null",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, stores: null },
     },
     {
       case: "a pull's page with a cursor as text",

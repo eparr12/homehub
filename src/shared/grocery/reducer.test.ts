@@ -8,6 +8,8 @@ import { applyIntent } from './reducer.ts';
 const ACTOR = 'alex';
 const ITEM_ID = '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26';
 const OTHER_ID = '01a21eea-76cd-7a64-b0d2-5e8c47f19a3b';
+const STORE_ID = '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816';
+const OTHER_STORE_ID = '01a1f3c8-0b5e-7a17-8d62-e4c9b1f7a035';
 
 // The item the intents name, in each state the table has. Its quantity isn't
 // the lowest and its notes aren't empty, so a change that resets either shows
@@ -31,6 +33,12 @@ const CHECKED_OFF: GroceryItem = {
   status: 'purchased',
   updatedAt: '2026-11-28T16:10:00.000Z',
   purchasedAt: '2026-11-28T16:10:00.000Z',
+};
+// The same two for one store. The two above are for any.
+const NEEDED_FROM_A_STORE: GroceryItem = { ...NEEDED, storeId: STORE_ID };
+const CHECKED_OFF_FROM_A_STORE: GroceryItem = {
+  ...CHECKED_OFF,
+  storeId: STORE_ID,
 };
 // Tombstones keep the status they had when they were deleted (SYNC-6).
 const DELETED_NEEDED: GroceryItem = {
@@ -111,6 +119,18 @@ const SET_CATEGORY = {
   device: 'alex-phone',
   category: 'pantry',
 } as const satisfies GroceryIntent;
+const SET_STORE = {
+  intent: 'SetStore',
+  mutationId: '01a222b7-3c84-7b2d-8e90-7a5f1c4d6b23',
+  itemId: ITEM_ID,
+  occurredAt: CHANGED_AT,
+  device: 'alex-phone',
+  storeId: STORE_ID,
+} as const satisfies GroceryIntent;
+const SET_ANY_STORE = {
+  ...SET_STORE,
+  storeId: null,
+} as const satisfies GroceryIntent;
 
 const INTENTS = [
   ADD_ITEM,
@@ -121,6 +141,7 @@ const INTENTS = [
   DELETE_ITEM,
   RENAME_ITEM,
   SET_CATEGORY,
+  SET_STORE,
 ];
 
 // What AddItem builds when there's no item: everything from the intent but
@@ -172,6 +193,7 @@ const REFUSED_WHEN_DELETED = [
   EDIT_NOTES,
   RENAME_ITEM,
   SET_CATEGORY,
+  SET_STORE,
 ];
 
 // The table's refusals. Its deleted column is here twice, for a deleted item
@@ -210,6 +232,12 @@ const APPLIED = [
     item: undefined,
     intent: ADD_ITEM,
     returns: ADDED,
+  },
+  {
+    does: 'adds an item for the store it names',
+    item: undefined,
+    intent: { ...ADD_ITEM, storeId: STORE_ID },
+    returns: { ...ADDED, storeId: STORE_ID },
   },
   {
     does: 'checks off a needed item',
@@ -334,6 +362,77 @@ const APPLIED = [
     item: NEEDED,
     intent: { ...SET_CATEGORY, category: NEEDED.category },
     returns: NEEDED,
+  },
+  {
+    does: "sets a needed item's store, which was any",
+    item: NEEDED,
+    intent: SET_STORE,
+    returns: { ...NEEDED, storeId: STORE_ID, updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'moves a needed item from one store to another',
+    item: NEEDED_FROM_A_STORE,
+    intent: { ...SET_STORE, storeId: OTHER_STORE_ID },
+    returns: { ...NEEDED, storeId: OTHER_STORE_ID, updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'makes a needed item one for any store again',
+    item: NEEDED_FROM_A_STORE,
+    intent: SET_ANY_STORE,
+    returns: { ...NEEDED, updatedAt: CHANGED_AT },
+  },
+  {
+    does: "sets a checked-off item's store, which was any, and it stays checked off",
+    item: CHECKED_OFF,
+    intent: SET_STORE,
+    returns: { ...CHECKED_OFF, storeId: STORE_ID, updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'moves a checked-off item from one store to another, and it stays checked off',
+    item: CHECKED_OFF_FROM_A_STORE,
+    intent: { ...SET_STORE, storeId: OTHER_STORE_ID },
+    returns: { ...CHECKED_OFF, storeId: OTHER_STORE_ID, updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'makes a checked-off item one for any store again, and it stays checked off',
+    item: CHECKED_OFF_FROM_A_STORE,
+    intent: SET_ANY_STORE,
+    returns: { ...CHECKED_OFF, updatedAt: CHANGED_AT },
+  },
+  {
+    does: 'keeps an item for that store as it was',
+    item: NEEDED_FROM_A_STORE,
+    intent: SET_STORE,
+    returns: NEEDED_FROM_A_STORE,
+  },
+  {
+    does: 'keeps an item that was for any store as it was',
+    item: NEEDED,
+    intent: SET_ANY_STORE,
+    returns: NEEDED,
+  },
+  // Nothing else says anything of the store.
+  {
+    does: 'checks off a needed item, which keeps its store',
+    item: NEEDED_FROM_A_STORE,
+    intent: MARK_PURCHASED,
+    returns: {
+      ...NEEDED_FROM_A_STORE,
+      status: 'purchased',
+      updatedAt: CHANGED_AT,
+      purchasedAt: CHANGED_AT,
+    },
+  },
+  {
+    does: 'puts a checked-off item back on the list, for the store it had',
+    item: CHECKED_OFF_FROM_A_STORE,
+    intent: NEED_AGAIN,
+    returns: {
+      ...CHECKED_OFF_FROM_A_STORE,
+      status: 'needed',
+      updatedAt: CHANGED_AT,
+      purchasedAt: null,
+    },
   },
   {
     does: 'makes a needed item a tombstone',

@@ -20,6 +20,7 @@ import { createCatalogRepo } from './features/grocery/catalog-repo.ts';
 import { createGroceryRepo } from './features/grocery/repo.ts';
 import { createGroceryRoutes } from './features/grocery/routes.ts';
 import { createGroceryService } from './features/grocery/service.ts';
+import { createStoresRepo } from './features/grocery/stores-repo.ts';
 import { createPhotosRepo } from './features/photos/repo.ts';
 import {
   createPhotoImagesRoutes,
@@ -129,6 +130,7 @@ export function createApp({
     db,
     repo: createGroceryRepo(db),
     catalogRepo: createCatalogRepo(db),
+    storesRepo: createStoresRepo(db),
     clock,
     newId,
     onChanged: notifier.notifyChanged,

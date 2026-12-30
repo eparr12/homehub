@@ -98,6 +98,37 @@ const RANK_STAPLE = {
   ...ON_THE_PHONE,
   itemId: MILK_ID,
 } as const satisfies GroceryIntent;
+const SET_MILK_STORE = {
+  intent: 'SetStore',
+  ...ON_THE_PHONE,
+  itemId: MILK_ID,
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const satisfies GroceryIntent;
+// What a phone's changes to a store carry beside their intent.
+const A_STORE = {
+  ...ON_THE_PHONE,
+  itemId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const;
+const ADD_STORE = {
+  intent: 'AddStore',
+  ...A_STORE,
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery'],
+} as const satisfies GroceryIntent;
+const RENAME_STORE = {
+  intent: 'RenameStore',
+  ...A_STORE,
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+const SET_AISLE_ORDER = {
+  intent: 'SetAisleOrder',
+  ...A_STORE,
+  aisleOrder: ['dairy', 'produce'],
+} as const satisfies GroceryIntent;
+const REMOVE_STORE = {
+  intent: 'DeleteStore',
+  ...A_STORE,
+} as const satisfies GroceryIntent;
 // A newer app's move to a category this version doesn't know, which a
 // rollback can leave in the outbox. The type can't describe it either.
 const MOVE_MILK_TO_A_NEWER_CATEGORY = {
@@ -363,6 +394,11 @@ describe('describeRejected', () => {
       itemName: 'Milk',
       says: "Moving Milk to Dairy didn't go through: the server couldn't read the change.",
     },
+    {
+      intent: SET_MILK_STORE,
+      itemName: 'Milk',
+      says: "Changing the store of Milk didn't go through: the server couldn't read the change.",
+    },
   ])('says what $intent.intent tried', ({ intent, itemName, says }) => {
     expect(
       describeRejected({ intent, reason: 'invalid-mutation' }, itemName),
@@ -391,6 +427,39 @@ describe('describeRejected', () => {
       expect([
         describeRejected(change, 'Milk'),
         describeRejected(change, undefined),
+      ]).toEqual([says, says]);
+    },
+  );
+
+  // Each with a reason that a store's change gets, so that each of those has
+  // its sentence too.
+  it.each([
+    {
+      intent: ADD_STORE,
+      reason: 'store-exists',
+      says: "Adding the store Corner Market didn't go through: the store is there already.",
+    },
+    {
+      intent: RENAME_STORE,
+      reason: 'store-deleted',
+      says: "Renaming a store to Farm Stand didn't go through: the store had been removed on another device.",
+    },
+    {
+      intent: SET_AISLE_ORDER,
+      reason: 'store-deleted',
+      says: "Changing a store's aisles didn't go through: the store had been removed on another device.",
+    },
+    {
+      intent: REMOVE_STORE,
+      reason: 'store-not-found',
+      says: "Removing a store didn't go through: the server has no such store.",
+    },
+  ])(
+    "says what $intent.intent tried and why $reason stopped it, with an item's name at hand and without",
+    ({ intent, reason, says }) => {
+      expect([
+        describeRejected({ intent, reason }, 'Milk'),
+        describeRejected({ intent, reason }, undefined),
       ]).toEqual([says, says]);
     },
   );
@@ -505,6 +574,9 @@ describe('describeRefusal', () => {
       reason: 'staple-not-found',
       says: 'That staple is no longer in the catalog.',
     },
+    { reason: 'store-not-found', says: 'That store has been removed.' },
+    { reason: 'store-deleted', says: 'That store has been removed.' },
+    { reason: 'store-exists', says: 'That store is there already.' },
     {
       reason: 'not-set-up',
       says: "This device can't change the list until it has a name and has synced once.",

@@ -5,6 +5,7 @@ import { z } from 'zod';
 const MIN_NAME_LENGTH = 1;
 const MAX_NAME_LENGTH = 80;
 const MAX_NOTES_LENGTH = 500;
+const MAX_STORE_NAME_LENGTH = 40;
 const MIN_QUANTITY = 1;
 const MAX_QUANTITY = 99;
 const MAX_DEVICE_LENGTH = 32;
@@ -79,3 +80,20 @@ export const quantitySchema = z.int().min(MIN_QUANTITY).max(MAX_QUANTITY);
 
 /** One of GROCERY_CATEGORIES. */
 export const categorySchema = z.enum(GROCERY_CATEGORIES);
+
+/** A store's name, trimmed. */
+export const storeNameSchema = z
+  .string()
+  .trim()
+  .min(MIN_NAME_LENGTH)
+  .max(MAX_STORE_NAME_LENGTH);
+
+/**
+ * The order of a store's aisles: the keys of the categories as we pass them
+ * there, each once at most. It may leave some out, and with none at all the
+ * store keeps the categories' own order.
+ */
+export const aisleOrderSchema = z
+  .array(categorySchema)
+  .refine((aisles) => new Set(aisles).size === aisles.length)
+  .readonly();

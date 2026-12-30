@@ -72,9 +72,10 @@ const APPLIED = { status: 'applied' } as const;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
 const HTTP_SERVICE_UNAVAILABLE = 503;
-// What a device's first sync asks: who its user is, then every row and every
-// staple from 0.
-const PULL_FROM_0 = 'GET /api/grocery/sync/pull?since=0&catalogSince=0';
+// What a device's first sync asks: who its user is, then every row, every
+// staple and every store from 0.
+const PULL_FROM_0 =
+  'GET /api/grocery/sync/pull?since=0&catalogSince=0&storesSince=0';
 const FIRST_SYNC = ['GET /api/me', PULL_FROM_0];
 const OK = { ok: true } as const;
 // A photo on the device, and the request for a change of it.
@@ -147,11 +148,13 @@ function createTestServer() {
         // An empty page's cursors are the versions it was asked from.
         const cursor = Number(url.searchParams.get('since'));
         const catalogCursor = Number(url.searchParams.get('catalogSince'));
+        const storesCursor = Number(url.searchParams.get('storesSince'));
         return Response.json({
           items: [],
           cursor,
           hasMore: false,
           catalog: { staples: [], cursor: catalogCursor },
+          stores: { stores: [], cursor: storesCursor },
         });
       }
       case CHANGE_THE_PHOTO:

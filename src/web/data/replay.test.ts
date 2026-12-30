@@ -6,9 +6,11 @@ import {
 import type { GroceryDb, MetaKey, OutboxEntry } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import {
   currentItem,
   currentStaples,
+  currentStores,
   refreshItems,
   replayOutbox,
 } from './replay.ts';
@@ -76,7 +78,7 @@ const NEWER_SERVER_ITEM: LocalItem = {
   category: 'baby',
   name: 'n'.repeat(81),
   quantity: 150,
-  storeId: '01a1f3c8-0b5e-7d93-a4f1-6b2c8e7d05f9',
+  fromNewerServer: true,
 };
 const NEWER_PURCHASED_ITEM: LocalItem = {
   ...NEWER_SERVER_ITEM,
@@ -224,6 +226,91 @@ const PIN_NO_STAPLE = {
   ...madeNow(OTHER_ITEM_ID),
 } as const satisfies GroceryIntent;
 
+// The server's stores. The first has the ID of the item and of the staple
+// above, which no real store gets, so that a change to one of the three shows
+// if it's taken for a change to another. It has a field that only a newer
+// server sends too, which a change has to keep.
+const CORNER_MARKET: LocalStore = {
+  id: ITEM_ID,
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+  isDeleted: false,
+  opensAt: '07:00',
+};
+const REMOVED_STORE: LocalStore = {
+  id: ids(),
+  name: 'Old Market',
+  aisleOrder: [],
+  isDeleted: true,
+};
+// CORNER_MARKET once the server has applied the first name below, and someone
+// else has set the order.
+const PULLED_STORE: LocalStore = {
+  ...CORNER_MARKET,
+  name: 'Farm Stand',
+  aisleOrder: ['meat'],
+};
+const NEW_STORE_ID = ids();
+
+const SET_STORE = {
+  intent: 'SetStore',
+  ...madeNow(ITEM_ID),
+  storeId: NEW_STORE_ID,
+} as const satisfies GroceryIntent;
+const RENAME_STORE = {
+  intent: 'RenameStore',
+  ...madeNow(CORNER_MARKET.id),
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+const RENAME_STORE_AGAIN = {
+  intent: 'RenameStore',
+  ...madeNow(CORNER_MARKET.id),
+  name: 'Corner Farm Stand',
+} as const satisfies GroceryIntent;
+const SET_AISLE_ORDER = {
+  intent: 'SetAisleOrder',
+  ...madeNow(CORNER_MARKET.id),
+  aisleOrder: ['dairy', 'produce'],
+} as const satisfies GroceryIntent;
+const DELETE_STORE = {
+  intent: 'DeleteStore',
+  ...madeNow(CORNER_MARKET.id),
+} as const satisfies GroceryIntent;
+const ADD_STORE = {
+  intent: 'AddStore',
+  ...madeNow(NEW_STORE_ID),
+  name: 'Farm Stand',
+  aisleOrder: ['produce', 'dairy'],
+} as const satisfies GroceryIntent;
+const RENAME_ADDED_STORE = {
+  intent: 'RenameStore',
+  ...madeNow(NEW_STORE_ID),
+  name: 'Big Farm Stand',
+} as const satisfies GroceryIntent;
+// Each refused on a device that has CORNER_MARKET and REMOVED_STORE.
+const ADD_EXISTING_STORE = {
+  intent: 'AddStore',
+  ...madeNow(CORNER_MARKET.id),
+  name: 'Farm Stand',
+  aisleOrder: [],
+} as const satisfies GroceryIntent;
+const RENAME_REMOVED_STORE = {
+  intent: 'RenameStore',
+  ...madeNow(REMOVED_STORE.id),
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+const RENAME_NO_STORE = {
+  intent: 'RenameStore',
+  ...madeNow(OTHER_ITEM_ID),
+  name: 'Farm Stand',
+} as const satisfies GroceryIntent;
+// As UNKNOWN_INTENT: an aisle that only a newer app knows.
+const AISLE_OFF_THE_LIST = {
+  intent: 'SetAisleOrder',
+  ...madeNow(CORNER_MARKET.id),
+  aisleOrder: ['garden'],
+} as unknown as GroceryIntent;
+
 const READABLE = {
   SET_QUANTITY,
   SET_QUANTITY_AGAIN,
@@ -241,10 +328,21 @@ const READABLE = {
   RANK_EGGS,
   RANK_MILK,
   PIN_NO_STAPLE,
+  SET_STORE,
+  RENAME_STORE,
+  RENAME_STORE_AGAIN,
+  SET_AISLE_ORDER,
+  DELETE_STORE,
+  ADD_STORE,
+  RENAME_ADDED_STORE,
+  ADD_EXISTING_STORE,
+  RENAME_REMOVED_STORE,
+  RENAME_NO_STORE,
 };
 const UNREADABLE = [
   { case: "an intent this version doesn't know", intent: UNKNOWN_INTENT },
   { case: "notes past this version's limit", intent: NOTES_PAST_THE_LIMIT },
+  { case: "an aisle off this version's list", intent: AISLE_OFF_THE_LIST },
 ];
 
 // What ADD_ITEM builds, as the device's short name.
@@ -304,6 +402,24 @@ function pullStapleWithoutWaiting(db: GroceryDb): void {
   pull.objectStore('meta').put({
     key: 'catalog',
     value: { cursor: 8, staples: [PULLED_STAPLE] },
+  });
+  pull.objectStore('outbox').clear();
+}
+
+/** Keeps the stores as a pull does, at a cursor that no test's rows give. */
+async function keepStores(
+  db: GroceryDb,
+  ...stores: LocalStore[]
+): Promise<void> {
+  await db.meta.put({ key: 'stores', value: { cursor: 7, stores } });
+}
+
+/** As pullWithoutWaiting, for the stores: PULLED_STORE and an empty outbox. */
+function pullStoreWithoutWaiting(db: GroceryDb): void {
+  const pull = db.backendDB().transaction(['meta', 'outbox'], 'readwrite');
+  pull.objectStore('meta').put({
+    key: 'stores',
+    value: { cursor: 8, stores: [PULLED_STORE] },
   });
   pull.objectStore('outbox').clear();
 }
@@ -394,6 +510,22 @@ describe('replayOutbox', () => {
       case: "a ranking of the staple with the item's ID",
       intents: [RANK_EGGS],
     },
+    {
+      case: "an adding of a store with the item's ID",
+      intents: [ADD_EXISTING_STORE],
+    },
+    {
+      case: "a new name for the store with the item's ID",
+      intents: [RENAME_STORE],
+    },
+    {
+      case: "an order for the store with the item's ID",
+      intents: [SET_AISLE_ORDER],
+    },
+    {
+      case: "a removal of the store with the item's ID",
+      intents: [DELETE_STORE],
+    },
   ])('returns the very row it was given for $case', ({ intents }) => {
     const item = replayOutbox(
       SERVER_ITEM,
@@ -421,6 +553,10 @@ describe('replayOutbox', () => {
   it.each([
     ...UNREADABLE,
     { case: "a pin of the staple with the item's ID", intent: PIN_EGGS },
+    {
+      case: "a new name for the store with the item's ID",
+      intent: RENAME_STORE,
+    },
   ])('skips $case and still applies the next', ({ intent }) => {
     const item = replayOutbox(
       SERVER_ITEM,
@@ -478,6 +614,11 @@ describe('replayOutbox', () => {
       row: NEWER_SERVER_ITEM,
       intent: SET_CATEGORY,
       changes: { category: 'pantry', updatedAt: SET_CATEGORY.occurredAt },
+    },
+    {
+      row: NEWER_SERVER_ITEM,
+      intent: SET_STORE,
+      changes: { storeId: NEW_STORE_ID, updatedAt: SET_STORE.occurredAt },
     },
   ])(
     "keeps the rest of a newer server's row through $intent.intent",
@@ -696,10 +837,17 @@ describe('currentItem', () => {
 });
 
 describe('currentStaples', () => {
-  it("applies the unsent intents for the kept staples oldest first, past an item's, and leaves the rest of each staple as it was", async () => {
+  it("applies the unsent intents for the kept staples oldest first, past an item's and a store's, and leaves the rest of each staple as it was", async () => {
     const db = createTestDb();
     await keepStaples(db, EGGS_STAPLE, MILK_STAPLE);
-    await addToOutbox(db, PIN_EGGS, RANK_MILK, MARK_OTHER_PURCHASED, HIDE_EGGS);
+    await addToOutbox(
+      db,
+      PIN_EGGS,
+      RANK_MILK,
+      MARK_OTHER_PURCHASED,
+      RENAME_STORE,
+      HIDE_EGGS,
+    );
 
     expect(await currentStaples(db)).toEqual([
       { ...EGGS_STAPLE, placement: 'hidden' },
@@ -742,6 +890,119 @@ describe('currentStaples', () => {
 
     expect(await currentStaples(db)).toEqual([
       { ...EGGS_STAPLE, placement: 'pinned' },
+    ]);
+  });
+});
+
+describe('currentStores', () => {
+  // Two names, because only two changes of one field show which came last.
+  it("applies the unsent intents for the kept stores oldest first, past an item's and a staple's, and leaves the rest of each store as it was", async () => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET, REMOVED_STORE);
+    await addToOutbox(
+      db,
+      RENAME_STORE,
+      SET_QUANTITY,
+      PIN_EGGS,
+      RENAME_STORE_AGAIN,
+    );
+
+    expect(await currentStores(db)).toEqual([
+      { ...CORNER_MARKET, name: 'Corner Farm Stand' },
+      REMOVED_STORE,
+    ]);
+  });
+
+  it.each([
+    { case: 'a change to a removed store', intent: RENAME_REMOVED_STORE },
+    { case: "a change to a store it doesn't have", intent: RENAME_NO_STORE },
+    { case: 'an adding of a store it has', intent: ADD_EXISTING_STORE },
+    { case: "a change it can't read", intent: AISLE_OFF_THE_LIST },
+  ])('passes over $case, and still applies the next', async ({ intent }) => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET, REMOVED_STORE);
+    await addToOutbox(db, intent, SET_AISLE_ORDER);
+
+    expect(await currentStores(db)).toEqual([
+      { ...CORNER_MARKET, aisleOrder: ['dairy', 'produce'] },
+      REMOVED_STORE,
+    ]);
+  });
+
+  it('has a store that this device removed as a tombstone', async () => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET);
+    await addToOutbox(db, DELETE_STORE);
+
+    expect(await currentStores(db)).toEqual([
+      { ...CORNER_MARKET, isDeleted: true },
+    ]);
+  });
+
+  it('has a store that this device added after the kept ones, with the changes made to it since', async () => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET);
+    await addToOutbox(db, ADD_STORE, RENAME_ADDED_STORE);
+
+    expect(await currentStores(db)).toEqual([
+      CORNER_MARKET,
+      {
+        id: NEW_STORE_ID,
+        name: 'Big Farm Stand',
+        aisleOrder: ['produce', 'dairy'],
+        isDeleted: false,
+      },
+    ]);
+  });
+
+  it('has the store it added on a device that never pulled one, and nothing without it', async () => {
+    const db = createTestDb();
+    const before = await currentStores(db);
+    await addToOutbox(db, ADD_STORE);
+
+    expect([before, await currentStores(db)]).toEqual([
+      [],
+      [
+        {
+          id: NEW_STORE_ID,
+          name: 'Farm Stand',
+          aisleOrder: ['produce', 'dairy'],
+          isDeleted: false,
+        },
+      ],
+    ]);
+  });
+
+  // A guess that it kept would stay for good once the server has refused it.
+  it('writes none of the changes it applies into the kept stores', async () => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET);
+    await addToOutbox(db, RENAME_STORE, ADD_STORE);
+    const kept = await db.meta.toArray();
+
+    await currentStores(db);
+
+    expect(await db.meta.toArray()).toEqual(kept);
+  });
+
+  // As the staples' test of the same: the pull takes the entry out of the
+  // outbox.
+  it('reads the stores and the entries at one moment, before a write made between the two reads', async () => {
+    const db = createTestDb();
+    await keepStores(db, CORNER_MARKET);
+    await addToOutbox(db, RENAME_STORE);
+    const readRow = db.meta.get.bind(db.meta);
+    vi.spyOn(db.meta, 'get').mockImplementationOnce(
+      // Cast for the reason that currentItem's test gives.
+      ((key: MetaKey) =>
+        readRow(key).then((row) => {
+          pullStoreWithoutWaiting(db);
+          return row;
+        })) as typeof db.meta.get,
+    );
+
+    expect(await currentStores(db)).toEqual([
+      { ...CORNER_MARKET, name: 'Farm Stand' },
     ]);
   });
 });

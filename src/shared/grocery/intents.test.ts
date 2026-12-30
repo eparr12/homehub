@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { groceryIntentSchema } from './intents.ts';
 
-// The eleven intents as an outbox holds them. Add an entry when an intent gains
+// The sixteen intents as an outbox holds them. Add an entry when an intent gains
 // a field, and never edit one: a phone may hold an entry like it, unsent, from
 // an older version of the app, and the server must still take it (SYNC-10).
 const ADD_ITEM = {
@@ -14,6 +14,19 @@ const ADD_ITEM = {
   category: 'dairy',
   quantity: 1,
   notes: '',
+} as const;
+// One from once an item could be for a store.
+const ADD_ITEM_FOR_A_STORE = {
+  mutationId: '01a222a5-8b3d-7f4e-9a61-2c7d5e0f8b14',
+  itemId: '01a222a5-8b3d-7c09-b2f7-4e1a6d3c9058',
+  intent: 'AddItem',
+  occurredAt: '2026-11-28T14:53:24.157Z',
+  device: 'wall',
+  name: 'Cider',
+  category: 'beverages',
+  quantity: 2,
+  notes: 'The unfiltered one',
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
 } as const;
 const MARK_PURCHASED = {
   mutationId: '01a222eb-abc0-7d58-a2e7-4f19c6b03d8e',
@@ -91,6 +104,47 @@ const RANK_STAPLE = {
   occurredAt: '2026-11-28T15:10:49.103Z',
   device: 'sam-phone',
 } as const;
+const SET_STORE = {
+  mutationId: '01a222b7-3c84-7b2d-8e90-7a5f1c4d6b23',
+  itemId: '01a222a4-4f0c-7e2a-9c41-b8f05d3e7a26',
+  intent: 'SetStore',
+  occurredAt: '2026-11-28T15:12:43.652Z',
+  device: 'sam-phone',
+  storeId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+} as const;
+// A store's ID is in itemId too, for the reason that a staple's is.
+const ADD_STORE = {
+  mutationId: '01a222b8-51e6-7d0f-a4b3-9c8e2f6a1d75',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  intent: 'AddStore',
+  occurredAt: '2026-11-28T15:13:54.662Z',
+  device: 'alex-phone',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen', 'dairy'],
+} as const;
+const RENAME_STORE = {
+  mutationId: '01a222b9-7a2c-7e58-b1d6-0f4c8a3e5b97',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  intent: 'RenameStore',
+  occurredAt: '2026-11-28T15:15:10.508Z',
+  device: 'alex-phone',
+  name: 'Farm Stand',
+} as const;
+const SET_AISLE_ORDER = {
+  mutationId: '01a222ba-0d93-7c41-9f2a-6e7b5d1c8f30',
+  itemId: '01a222b8-51e6-7a92-8c5d-3f0b7e9d4a61',
+  intent: 'SetAisleOrder',
+  occurredAt: '2026-11-28T15:15:48.243Z',
+  device: 'alex-phone',
+  aisleOrder: ['bakery', 'produce', 'household'],
+} as const;
+const DELETE_STORE = {
+  mutationId: '01a222ba-e6f8-7391-8d47-a1c5e9b2f064',
+  itemId: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  intent: 'DeleteStore',
+  occurredAt: '2026-11-28T15:16:43.896Z',
+  device: 'sam-phone',
+} as const;
 
 const OUTBOX = [
   ADD_ITEM,
@@ -104,6 +158,27 @@ const OUTBOX = [
   PIN_STAPLE,
   HIDE_STAPLE,
   RANK_STAPLE,
+  SET_STORE,
+  ADD_STORE,
+  RENAME_STORE,
+  SET_AISLE_ORDER,
+  DELETE_STORE,
+];
+
+// Every category, in an order that isn't the list's own.
+const ALL_TWELVE_AISLES = [
+  'other',
+  'produce',
+  'personal-care',
+  'bakery',
+  'household',
+  'deli',
+  'beverages',
+  'meat',
+  'snacks',
+  'dairy',
+  'pantry',
+  'frozen',
 ];
 
 // What uuid's v4() and crypto.randomUUID() make (TS-9).
@@ -146,6 +221,16 @@ const ADJUSTED = [
     intent: { ...RENAME_ITEM, name: '\tFree-range eggs ' },
     parsed: RENAME_ITEM,
   },
+  {
+    case: 'an AddStore name, trimmed',
+    intent: { ...ADD_STORE, name: ' Corner Market\n' },
+    parsed: ADD_STORE,
+  },
+  {
+    case: 'a RenameStore name, trimmed',
+    intent: { ...RENAME_STORE, name: '\tFarm Stand ' },
+    parsed: RENAME_STORE,
+  },
   // Trimmed before the limit applies: a phone's keyboard leaves a space behind.
   {
     case: 'a name of 80 characters and a space, trimmed',
@@ -157,6 +242,11 @@ const ADJUSTED = [
     intent: { ...EDIT_NOTES, notes: 'n'.repeat(500) + '\n' },
     parsed: { ...EDIT_NOTES, notes: 'n'.repeat(500) },
   },
+  ...[ADD_STORE, RENAME_STORE].map((entry) => ({
+    case: `${entry.intent} with a name of 40 characters and a space, trimmed`,
+    intent: { ...entry, name: 'n'.repeat(40) + ' ' },
+    parsed: { ...entry, name: 'n'.repeat(40) },
+  })),
 ];
 
 // Numbers, not the constants: a limit can widen but never narrow, because an
@@ -196,10 +286,36 @@ const AT_THE_LIMITS = [
     case: 'a device name of 32 characters',
     intent: { ...MARK_PURCHASED, device: 'd'.repeat(32) },
   },
+  { case: 'an AddItem for one store', intent: ADD_ITEM_FOR_A_STORE },
+  { case: 'a SetStore for any store', intent: { ...SET_STORE, storeId: null } },
+  ...[ADD_STORE, RENAME_STORE].flatMap((entry) => [
+    {
+      case: `${entry.intent} with a name of 1 character`,
+      intent: { ...entry, name: 'n' },
+    },
+    {
+      case: `${entry.intent} with a name of 40 characters`,
+      intent: { ...entry, name: 'n'.repeat(40) },
+    },
+  ]),
+  ...[ADD_STORE, SET_AISLE_ORDER].flatMap((entry) => [
+    {
+      case: `${entry.intent} with no aisle in its order`,
+      intent: { ...entry, aisleOrder: [] },
+    },
+    {
+      case: `${entry.intent} with one aisle in its order`,
+      intent: { ...entry, aisleOrder: ['other'] },
+    },
+    {
+      case: `${entry.intent} with all twelve aisles, in an order of its own`,
+      intent: { ...entry, aisleOrder: ALL_TWELVE_AISLES },
+    },
+  ]),
 ];
 
 // One wrong thing in an otherwise good intent. Every intent's own fields come
-// from one shape, so MarkPurchased stands for all eleven; an intent's extra
+// from one shape, so MarkPurchased stands for all sixteen; an intent's extra
 // fields are checked in each intent that has them.
 const REFUSED = [
   {
@@ -301,6 +417,56 @@ const REFUSED = [
       intent: { ...entry, quantity },
     })),
   ),
+  ...[ADD_ITEM_FOR_A_STORE, SET_STORE].flatMap((entry) =>
+    [UUID_V4, entry.storeId.toUpperCase(), '', 7].map((storeId) => ({
+      case: `${entry.intent} with a storeId of ${JSON.stringify(storeId)}`,
+      intent: { ...entry, storeId },
+    })),
+  ),
+  // An item is for any store without one: null is SetStore's word for it.
+  {
+    case: 'AddItem with a storeId of null',
+    intent: { ...ADD_ITEM_FOR_A_STORE, storeId: null },
+  },
+  // A store that a bug left out must not take an item's away.
+  { case: 'SetStore without a storeId', intent: without(SET_STORE, 'storeId') },
+  ...[ADD_STORE, RENAME_STORE].flatMap((entry) => [
+    {
+      case: `${entry.intent} with a blank name`,
+      intent: { ...entry, name: ' \n ' },
+    },
+    {
+      case: `${entry.intent} with a name of 41 characters`,
+      intent: { ...entry, name: 'n'.repeat(41) },
+    },
+    { case: `${entry.intent} without a name`, intent: without(entry, 'name') },
+  ]),
+  ...[ADD_STORE, SET_AISLE_ORDER].flatMap((entry) => [
+    {
+      case: `${entry.intent} with one aisle twice in a row`,
+      intent: { ...entry, aisleOrder: ['dairy', 'dairy'] },
+    },
+    {
+      case: `${entry.intent} with one aisle twice, and another between`,
+      intent: { ...entry, aisleOrder: ['dairy', 'produce', 'dairy'] },
+    },
+    {
+      case: `${entry.intent} with an aisle off the list`,
+      intent: { ...entry, aisleOrder: ['produce', 'garden'] },
+    },
+    {
+      case: `${entry.intent} with its order as text`,
+      intent: { ...entry, aisleOrder: 'produce' },
+    },
+    {
+      case: `${entry.intent} with an order of null`,
+      intent: { ...entry, aisleOrder: null },
+    },
+    {
+      case: `${entry.intent} without an order`,
+      intent: without(entry, 'aisleOrder'),
+    },
+  ]),
 ];
 
 // In time order. A spelling the schema refuses would sort out of it as a
@@ -358,6 +524,16 @@ describe('groceryIntentSchema', () => {
     expect(() => {
       // @ts-expect-error -- the type is read-only, and the object is frozen.
       intent.device = 'wall';
+    }).toThrow(TypeError);
+  });
+
+  it('returns an order of aisles that nothing can change (TS-12)', () => {
+    const intent = groceryIntentSchema.parse(SET_AISLE_ORDER);
+    assert(intent.intent === 'SetAisleOrder');
+
+    expect(() => {
+      // @ts-expect-error -- the type is read-only, and the array is frozen.
+      intent.aisleOrder[0] = 'other';
     }).toThrow(TypeError);
   });
 });
