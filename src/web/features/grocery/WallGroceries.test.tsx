@@ -9,6 +9,7 @@ import {
   ADD_GROCERIES,
   ADD_SPINACH,
   ADD_YOGURT,
+  comesBefore,
   createSyncedTestApp,
   renderInApp,
   SAM,
@@ -73,15 +74,6 @@ function readItems(): string[] {
   return within(screen.getByRole('list'))
     .getAllByRole('listitem')
     .map((item) => item.textContent);
-}
-
-/** Whether the first node comes before the second in the page. */
-function comesBefore(first: Node, second: Node): boolean {
-  return (
-    (first.compareDocumentPosition(second) &
-      Node.DOCUMENT_POSITION_FOLLOWING) !==
-    0
-  );
 }
 
 describe('WallGroceryTile', () => {

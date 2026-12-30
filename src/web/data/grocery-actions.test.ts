@@ -16,6 +16,7 @@ import {
 } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import { refreshItems } from './replay.ts';
 import {
   createTestClock,
@@ -85,6 +86,21 @@ const EGGS_STAPLE: LocalStaple = {
   placement: 'ranked',
 };
 
+// The server's stores, one with its aisles in an order of ours.
+const CORNER_MARKET: LocalStore = {
+  id: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  name: 'Corner Market',
+  aisleOrder: ['produce', 'bakery', 'frozen'],
+  isDeleted: false,
+};
+const FARM_STAND: LocalStore = {
+  id: '01a21c04-2b8e-7a13-8f56-1e9c4d7b0a62',
+  name: 'Farm Stand',
+  aisleOrder: [],
+  isDeleted: false,
+};
+const CORNER_MARKET_REMOVED: LocalStore = { ...CORNER_MARKET, isDeleted: true };
+
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
   name: 'Bread',
@@ -138,6 +154,11 @@ function changeToEggsStaple(n: number) {
   return { ...changeToEggs(n), itemId: EGGS_STAPLE.id };
 }
 
+/** What a change to Corner Market carries, as changeToEggs says. */
+function changeToCornerMarket(n: number) {
+  return { ...changeToEggs(n), itemId: CORNER_MARKET.id };
+}
+
 /** A check-off of the eggs that the server refused, kept under its entry's seq. */
 function refusedCheckOff(seq: number): RejectedChange {
   return {
@@ -173,6 +194,15 @@ async function createDeviceWithStaple(staple: LocalStaple): Promise<GroceryDb> {
     key: 'catalog',
     value: { cursor: 7, staples: [staple] },
   });
+  return db;
+}
+
+/** A set-up device with the eggs on its list and these stores, as a pull keeps them. */
+async function createDeviceWithStores(
+  ...stores: LocalStore[]
+): Promise<GroceryDb> {
+  const db = await createDevice(EGGS);
+  await db.meta.put({ key: 'stores', value: { cursor: 9, stores } });
   return db;
 }
 
@@ -227,6 +257,24 @@ describe('addItem', () => {
     ]);
     expect(await db.outbox.toArray()).toEqual([
       { seq: 1, intent: { ...ADD_BREAD, quantity: 1, notes: '' } },
+    ]);
+  });
+
+  it('adds an item for a store, on the screens and in the outbox', async () => {
+    const db = await createDevice();
+    const { actions } = createActions(db);
+
+    const result = await actions.addItem({
+      ...BREAD,
+      storeId: CORNER_MARKET.id,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(await db.items.toArray()).toEqual([
+      { ...BREAD_ADDED, storeId: CORNER_MARKET.id },
+    ]);
+    expect(await db.outbox.toArray()).toEqual([
+      { seq: 1, intent: { ...ADD_BREAD, storeId: CORNER_MARKET.id } },
     ]);
   });
 
@@ -293,6 +341,8 @@ describe('addItem', () => {
       case: 'notes of 501 characters',
       item: { ...BREAD, notes: 'n'.repeat(501) },
     },
+    // What a list to pick from has for any store, which is undefined here.
+    { case: 'an empty store ID', item: { ...BREAD, storeId: '' } },
   ])(
     'answers invalid-input for $case, writes nothing and never calls onQueued',
     async ({ item }) => {
@@ -482,6 +532,17 @@ describe('a change to an item', () => {
       case: 'the category it has',
       serverItem: EGGS,
       act: (actions: GroceryActions) => actions.setCategory(EGGS_ID, 'dairy'),
+    },
+    {
+      case: 'the store it is for',
+      serverItem: { ...EGGS, storeId: CORNER_MARKET.id },
+      act: (actions: GroceryActions) =>
+        actions.setStore(EGGS_ID, CORNER_MARKET.id),
+    },
+    {
+      case: 'any store, for an item that is for any',
+      serverItem: EGGS,
+      act: (actions: GroceryActions) => actions.setStore(EGGS_ID, undefined),
     },
     {
       case: 'a delete of a deleted item',
@@ -744,6 +805,395 @@ describe('a rename and a move', () => {
       const result = await act(actions);
 
       expect(result).toEqual({ ok: false, reason: 'item-deleted' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('a move to a store', () => {
+  it.each([
+    {
+      case: 'moves an item for any store to one',
+      serverItem: EGGS,
+      storeId: CORNER_MARKET.id,
+      sent: CORNER_MARKET.id,
+    },
+    {
+      case: "moves a store's item to another store",
+      serverItem: { ...EGGS, storeId: CORNER_MARKET.id },
+      storeId: FARM_STAND.id,
+      sent: FARM_STAND.id,
+    },
+    {
+      case: "moves a store's item to any store",
+      serverItem: { ...EGGS, storeId: CORNER_MARKET.id },
+      storeId: undefined,
+      sent: null,
+    },
+  ])(
+    '$case on top of its server row, on the screens and in the outbox, and tells the sync',
+    async ({ serverItem, storeId, sent }) => {
+      const db = await createDevice(serverItem);
+      const { actions, onQueued } = createActions(db);
+
+      const result = await actions.setStore(EGGS_ID, storeId);
+
+      expect(result).toEqual({ ok: true });
+      expect(await db.items.toArray()).toEqual([
+        { ...EGGS, storeId, updatedAt: CLOCK_START },
+      ]);
+      expect(await db.outbox.toArray()).toEqual([
+        {
+          seq: 1,
+          intent: { intent: 'SetStore', ...changeToEggs(1), storeId: sent },
+        },
+      ]);
+      expect(await db.serverItems.toArray()).toEqual([serverItem]);
+      expect(onQueued).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // The clock stands still, so every move after the first sets updatedAt to
+  // the time the item already has.
+  it('queues three moves in a row in order, each on top of the one before it, and tells the sync of each', async () => {
+    const db = await createDevice(EGGS);
+    const { actions, onQueued } = createActions(db);
+
+    const results = [
+      await actions.setStore(EGGS_ID, CORNER_MARKET.id),
+      await actions.setStore(EGGS_ID, undefined),
+      await actions.setStore(EGGS_ID, FARM_STAND.id),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(await db.items.toArray()).toEqual([
+      { ...EGGS, storeId: FARM_STAND.id, updatedAt: CLOCK_START },
+    ]);
+    const queued = await db.outbox.toArray();
+    expect(queued.map(({ intent }) => intent)).toEqual([
+      {
+        intent: 'SetStore',
+        ...changeToEggs(1),
+        storeId: CORNER_MARKET.id,
+      },
+      { intent: 'SetStore', ...changeToEggs(2), storeId: null },
+      { intent: 'SetStore', ...changeToEggs(3), storeId: FARM_STAND.id },
+    ]);
+    expect(onQueued).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers invalid-input for an empty store ID, and writes nothing', async () => {
+    const db = await createDevice({ ...EGGS, storeId: CORNER_MARKET.id });
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const result = await actions.setStore(EGGS_ID, '');
+
+    expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+    expect(await readTables(db)).toEqual(before);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+});
+
+describe('an addition, a rename, an order and a removal of a store', () => {
+  // The three changes are to the kept store, and leave it with another name,
+  // in another order and removed, so that a write to it would show.
+  it('queues each in order, tells the sync of each, and leaves every other table as it was', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const results = [
+      await actions.addStore({
+        name: 'Farm Stand',
+        aisleOrder: ['dairy', 'produce'],
+      }),
+      await actions.renameStore(CORNER_MARKET.id, 'Old Market'),
+      await actions.setAisleOrder(CORNER_MARKET.id, ['frozen', 'produce']),
+      await actions.deleteStore(CORNER_MARKET.id),
+    ];
+
+    expect(results).toEqual(Array.from({ length: 4 }, () => ({ ok: true })));
+    expect(await readTables(db)).toEqual({
+      ...before,
+      outbox: [
+        {
+          seq: 1,
+          intent: {
+            intent: 'AddStore',
+            // The action makes the store's ID first, then the mutation's.
+            mutationId: testId(2),
+            itemId: testId(1),
+            occurredAt: CLOCK_START,
+            device: TEST_DEVICE_NAME,
+            name: 'Farm Stand',
+            aisleOrder: ['dairy', 'produce'],
+          },
+        },
+        {
+          seq: 2,
+          intent: {
+            intent: 'RenameStore',
+            ...changeToCornerMarket(3),
+            name: 'Old Market',
+          },
+        },
+        {
+          seq: 3,
+          intent: {
+            intent: 'SetAisleOrder',
+            ...changeToCornerMarket(4),
+            aisleOrder: ['frozen', 'produce'],
+          },
+        },
+        {
+          seq: 4,
+          intent: { intent: 'DeleteStore', ...changeToCornerMarket(5) },
+        },
+      ],
+    });
+    expect(onQueued).toHaveBeenCalledTimes(4);
+  });
+
+  // Nothing checks that no store has an item's ID, so this one has the eggs'.
+  // The row would read the same once it's written again, but every live query
+  // that reads it would run again, so the test counts the writes.
+  it("writes no row of the screens', not even an item's with the store's ID", async () => {
+    const db = await createDeviceWithStores({ ...CORNER_MARKET, id: EGGS.id });
+    const { actions } = createActions(db);
+    const onWrite = vi.fn<() => void>();
+    db.items.hook('creating', onWrite);
+    db.items.hook('updating', onWrite);
+    db.items.hook('deleting', onWrite);
+
+    const results = [
+      await actions.renameStore(EGGS.id, 'Old Market'),
+      await actions.setAisleOrder(EGGS.id, ['frozen', 'produce']),
+      await actions.deleteStore(EGGS.id),
+    ];
+
+    expect(results).toEqual(Array.from({ length: 3 }, () => ({ ok: true })));
+    expect(onWrite).not.toHaveBeenCalled();
+  });
+
+  // The lowest values that the schema takes.
+  it('sends a new store with a name of one character and no aisles, and an order with none', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions } = createActions(db);
+
+    const results = [
+      await actions.addStore({ name: 'F', aisleOrder: [] }),
+      await actions.setAisleOrder(CORNER_MARKET.id, []),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    const queued = await db.outbox.toArray();
+    expect(queued.map(({ intent }) => intent)).toMatchObject([
+      { intent: 'AddStore', name: 'F', aisleOrder: [] },
+      { intent: 'SetAisleOrder', itemId: CORNER_MARKET.id, aisleOrder: [] },
+    ]);
+  });
+
+  it('keeps the name as the schema trims it, for a new store and for a rename', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions } = createActions(db);
+
+    await actions.addStore({ name: '  Farm Stand\t', aisleOrder: [] });
+    await actions.renameStore(CORNER_MARKET.id, '\nOld Market ');
+
+    const queued = await db.outbox.toArray();
+    expect(queued.map(({ intent }) => intent)).toMatchObject([
+      { intent: 'AddStore', name: 'Farm Stand' },
+      { intent: 'RenameStore', name: 'Old Market' },
+    ]);
+  });
+
+  // Only the outbox has the store, and only the outbox says that it has the
+  // second one's name already.
+  it("changes a store that this device has added and hasn't sent, and queues one rename for two to one name", async () => {
+    const db = await createDevice();
+    const { actions, onQueued } = createActions(db);
+    await actions.addStore({ name: 'Farm Stand', aisleOrder: [] });
+
+    const results = [
+      await actions.renameStore(testId(1), 'Old Market'),
+      await actions.renameStore(testId(1), 'Old Market'),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    const queued = await db.outbox.toArray();
+    expect(queued.map(({ intent }) => intent.intent)).toEqual([
+      'AddStore',
+      'RenameStore',
+    ]);
+    expect(onQueued).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      case: 'the name it has',
+      store: CORNER_MARKET,
+      act: (actions: GroceryActions) =>
+        actions.renameStore(CORNER_MARKET.id, 'Corner Market'),
+    },
+    {
+      case: 'the name it has, with space around it',
+      store: CORNER_MARKET,
+      act: (actions: GroceryActions) =>
+        actions.renameStore(CORNER_MARKET.id, ' Corner Market\n'),
+    },
+    {
+      case: 'the order it has',
+      store: CORNER_MARKET,
+      act: (actions: GroceryActions) =>
+        actions.setAisleOrder(CORNER_MARKET.id, [
+          'produce',
+          'bakery',
+          'frozen',
+        ]),
+    },
+    {
+      case: 'a removal of a removed one',
+      store: CORNER_MARKET_REMOVED,
+      act: (actions: GroceryActions) => actions.deleteStore(CORNER_MARKET.id),
+    },
+  ])(
+    'answers ok for $case, and writes nothing and never calls onQueued',
+    async ({ store, act }) => {
+      const db = await createDeviceWithStores(store);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: true });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      case: 'a new store with a name of spaces alone',
+      act: (actions: GroceryActions) =>
+        actions.addStore({ name: '   ', aisleOrder: [] }),
+    },
+    {
+      case: 'a new store with a name of 41 characters',
+      act: (actions: GroceryActions) =>
+        actions.addStore({ name: 'n'.repeat(41), aisleOrder: [] }),
+    },
+    {
+      case: 'a new store with an aisle twice',
+      act: (actions: GroceryActions) =>
+        actions.addStore({
+          name: 'Farm Stand',
+          aisleOrder: ['dairy', 'produce', 'dairy'],
+        }),
+    },
+    {
+      case: 'a rename to spaces alone',
+      act: (actions: GroceryActions) =>
+        actions.renameStore(CORNER_MARKET.id, '   '),
+    },
+    {
+      case: 'an order with an aisle twice',
+      act: (actions: GroceryActions) =>
+        actions.setAisleOrder(CORNER_MARKET.id, ['dairy', 'produce', 'dairy']),
+    },
+    {
+      case: "an order with an aisle that this version doesn't know",
+      act: (actions: GroceryActions) =>
+        actions.setAisleOrder(CORNER_MARKET.id, ['dairy', 'baby']),
+    },
+  ])('answers invalid-input for $case, and writes nothing', async ({ act }) => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const result = await act(actions);
+
+    expect(result).toEqual({ ok: false, reason: 'invalid-input' });
+    expect(await readTables(db)).toEqual(before);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      change: 'a rename',
+      act: (actions: GroceryActions) =>
+        actions.renameStore(NOBODYS_ID, 'Old Market'),
+    },
+    {
+      change: 'an order',
+      act: (actions: GroceryActions) =>
+        actions.setAisleOrder(NOBODYS_ID, ['dairy']),
+    },
+    {
+      change: 'a removal',
+      act: (actions: GroceryActions) => actions.deleteStore(NOBODYS_ID),
+    },
+  ])(
+    'answers store-not-found for $change with an ID that no store has, and writes nothing',
+    async ({ act }) => {
+      const db = await createDeviceWithStores(CORNER_MARKET);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: false, reason: 'store-not-found' });
+      expect(await readTables(db)).toEqual(before);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      change: 'a rename',
+      act: (actions: GroceryActions) =>
+        actions.renameStore(CORNER_MARKET.id, 'Old Market'),
+    },
+    {
+      change: 'an order',
+      act: (actions: GroceryActions) =>
+        actions.setAisleOrder(CORNER_MARKET.id, ['dairy']),
+    },
+  ])(
+    "answers store-deleted for $change of a store that this device has removed and hasn't sent, and writes nothing",
+    async ({ act }) => {
+      const db = await createDeviceWithStores(CORNER_MARKET);
+      const { actions, onQueued } = createActions(db);
+      await actions.deleteStore(CORNER_MARKET.id);
+      const before = await readTables(db);
+
+      const result = await act(actions);
+
+      expect(result).toEqual({ ok: false, reason: 'store-deleted' });
+      expect(await readTables(db)).toEqual(before);
+      // For the removal alone.
+      expect(onQueued).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['shortName', 'deviceName'] as const)(
+    'answers not-set-up for a new store and for a rename on a device with no %s, and writes nothing',
+    async (key) => {
+      const db = await createDeviceWithStores(CORNER_MARKET);
+      await db.meta.delete(key);
+      const { actions, onQueued } = createActions(db);
+      const before = await readTables(db);
+
+      const results = [
+        await actions.addStore({ name: 'Farm Stand', aisleOrder: [] }),
+        await actions.renameStore(CORNER_MARKET.id, 'Old Market'),
+      ];
+
+      expect(results).toEqual([
+        { ok: false, reason: 'not-set-up' },
+        { ok: false, reason: 'not-set-up' },
+      ]);
       expect(await readTables(db)).toEqual(before);
       expect(onQueued).not.toHaveBeenCalled();
     },
@@ -1141,6 +1591,85 @@ describe('setDeviceName', () => {
 
     expect(result).toEqual({ ok: false, reason: 'invalid-input' });
     expect(await readTables(db)).toEqual(before);
+  });
+});
+
+describe('startTrip and endTrip', () => {
+  it('keeps the store and when the trip began, to the millisecond, leaves everything else as it was and never calls onQueued', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const clock = createTestClock();
+    const { actions, onQueued } = createActions(db, clock);
+    const before = await readTables(db);
+    clock.advance(PAST_THE_SECOND);
+
+    const result = await actions.startTrip(CORNER_MARKET.id);
+
+    expect(result).toEqual({ ok: true });
+    expect(await readTables(db)).toEqual({
+      ...before,
+      // In the order of their keys, which puts trip last.
+      meta: [
+        ...before.meta,
+        {
+          key: 'trip',
+          value: {
+            storeId: CORNER_MARKET.id,
+            startedAt: CLOCK_PAST_THE_SECOND,
+          },
+        },
+      ],
+    });
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it("takes the place of a trip that's on, with a time of its own", async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET, FARM_STAND);
+    const clock = createTestClock();
+    const { actions } = createActions(db, clock);
+    await actions.startTrip(CORNER_MARKET.id);
+    const first = await readMeta(db, 'trip');
+    clock.advance(PAST_THE_SECOND);
+
+    await actions.startTrip(FARM_STAND.id);
+
+    expect({ first, second: await readMeta(db, 'trip') }).toEqual({
+      first: { storeId: CORNER_MARKET.id, startedAt: CLOCK_START },
+      second: { storeId: FARM_STAND.id, startedAt: CLOCK_PAST_THE_SECOND },
+    });
+  });
+
+  it('ends the trip, leaves everything else as it was, never calls onQueued, and answers ok with no trip on too', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+    await actions.startTrip(CORNER_MARKET.id);
+
+    const results = [await actions.endTrip(), await actions.endTrip()];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(await readTables(db)).toEqual(before);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it('starts and ends a trip on a device with no short name and no device name', async () => {
+    const db = createTestDb();
+    const { actions } = createActions(db);
+
+    const started = await actions.startTrip(CORNER_MARKET.id);
+    const during = await db.meta.toArray();
+    const ended = await actions.endTrip();
+
+    expect({ started, during, ended, after: await db.meta.toArray() }).toEqual({
+      started: { ok: true },
+      during: [
+        {
+          key: 'trip',
+          value: { storeId: CORNER_MARKET.id, startedAt: CLOCK_START },
+        },
+      ],
+      ended: { ok: true },
+      after: [],
+    });
   });
 });
 

@@ -1,4 +1,11 @@
-import { act, render, type RenderResult } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderResult,
+  screen,
+  within,
+} from '@testing-library/react';
 import type { Table } from 'dexie';
 import type { ReactElement, ReactNode } from 'react';
 import { vi } from 'vitest';
@@ -9,12 +16,13 @@ import {
   ConnectivityContext,
   createConnectivity,
 } from '../../data/connectivity.ts';
-import type { GroceryDb } from '../../data/grocery-db.ts';
+import type { GroceryDb, MetaKey } from '../../data/grocery-db.ts';
+import type { LocalStore } from '../../data/local-store.ts';
 import {
   createTestAppData,
   type TestAppData,
 } from '../../data/test-app-data.ts';
-import { TEST_DEVICE_NAME } from '../../data/test-support.ts';
+import { TEST_DEVICE_NAME, testId } from '../../data/test-support.ts';
 
 /** The other user, whose pushes a test's device pulls. */
 export const SAM = 'sam';
@@ -79,19 +87,79 @@ export const ADD_GROCERIES: readonly GroceryIntent[] = [
   ADD_APPLES,
 ];
 
+/** A store that passes the dairy first and then the produce, which the categories' order has the other way round, and names no other aisle. */
+export const CORNER_MARKET: LocalStore = {
+  id: '01a21c04-2b8e-7a13-8f56-1e9c4d7b0a62',
+  name: 'Corner Market',
+  aisleOrder: ['dairy', 'produce'],
+  isDeleted: false,
+};
+/** Another, which comes before the first by its ID and after it by its name. */
+export const FARM_STAND: LocalStore = {
+  id: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  name: 'Farm Stand',
+  aisleOrder: [],
+  isDeleted: false,
+};
+
+/** Every category's label, in GROCERY_CATEGORIES' order. */
+export const EVERY_CATEGORY = [
+  'Produce',
+  'Bakery',
+  'Deli',
+  'Meat',
+  'Dairy',
+  'Frozen',
+  'Pantry',
+  'Snacks',
+  'Beverages',
+  'Household',
+  'Personal care',
+  'Other',
+];
+
+// createTestClock's start, when a tap that doesn't move the clock is made.
+const CLOCK_START = '2026-11-28T16:10:00.000Z';
+
+/** What an intent asks for, without what every change carries. */
+type Change = GroceryIntent extends infer Intent
+  ? Intent extends GroceryIntent
+    ? Omit<Intent, 'mutationId' | 'occurredAt' | 'device'>
+    : never
+  : never;
+
+/**
+ * The outbox entry of the change that this device queues nth, at the clock's
+ * start: its nth ID names the change, unless the action made one for a new item
+ * or store first.
+ */
+export function queued(seq: number, change: Change, idCount = seq) {
+  return {
+    seq,
+    intent: {
+      ...change,
+      mutationId: testId(idCount),
+      occurredAt: CLOCK_START,
+      device: TEST_DEVICE_NAME,
+    },
+  };
+}
+
 // The most turns that settleUntil runs before it gives up.
 const MAX_TURNS = 1_000;
 
 /**
  * A device named TEST_DEVICE_NAME that has synced once, after sam pushed
  * these intents, 25 to a push, as the server takes them: its short name is
- * TEST_SHORT_NAME, and its list holds what the intents made. Call it inside a
- * test.
+ * TEST_SHORT_NAME, and its list holds what the intents made. The server has
+ * these stores, and so has the device. Call it inside a test.
  */
 export async function createSyncedTestApp(
   pushed: readonly GroceryIntent[],
+  stores: readonly LocalStore[] = [],
 ): Promise<TestAppData> {
   const app = createTestAppData();
+  for (const store of stores) app.server.putStore(store);
   for (let start = 0; start < pushed.length; start += MAX_PUSH_MUTATIONS) {
     app.server.pushAs(SAM, pushed.slice(start, start + MAX_PUSH_MUTATIONS));
   }
@@ -147,6 +215,90 @@ export function holdTable(db: GroceryDb, held: Table): () => Promise<void> {
     isHeld = false;
     await holding;
   };
+}
+
+/**
+ * Holds one of meta's rows, such as the trip, until the function it returns
+ * lets go: a read of it waits until then, and a read of any other row doesn't.
+ */
+export function holdMetaRow(db: GroceryDb, held: MetaKey): () => void {
+  let isHeld = true;
+  const readNow = db.meta.get.bind(db.meta) as (
+    key: unknown,
+  ) => ReturnType<typeof db.meta.get>;
+  vi.spyOn(db.meta, 'get').mockImplementation((key: unknown) =>
+    db.transaction('r', db.meta, async () => {
+      // As holdTable keeps its transaction open.
+      while (isHeld && key === held) await db.meta.count();
+      return readNow(key);
+    }),
+  );
+  return () => {
+    isHeld = false;
+  };
+}
+
+/** Whether the first node comes before the second in the page. */
+export function comesBefore(first: Node, second: Node): boolean {
+  return (
+    (first.compareDocumentPosition(second) &
+      Node.DOCUMENT_POSITION_FOLLOWING) !==
+    0
+  );
+}
+
+/** A section as the tests read it: its heading, and each row as readRow writes it. */
+export interface ShownSection {
+  readonly heading: string;
+  readonly rows: readonly string[];
+}
+
+export function readSection(section: HTMLElement): ShownSection {
+  return {
+    heading: within(section).getByRole('heading').textContent,
+    rows: within(section).getAllByRole('listitem').map(readRow),
+  };
+}
+
+/**
+ * A row as [x] or [ ] for its checkbox, then its label's text with what's
+ * struck through between tildes, such as "[x] ~Yogurt~ × 2 Plain, the big
+ * tub". The label's, because the row holds its Edit beside it.
+ */
+function readRow(row: HTMLElement): string {
+  const box = within(row).getByRole<HTMLInputElement>('checkbox');
+  const label = box.closest('label');
+  if (label === null) throw new Error('The row has no label');
+  const struck = label.querySelector('s')?.textContent;
+  const text =
+    struck === undefined
+      ? label.textContent
+      : label.textContent.replace(struck, `~${struck}~`);
+  return `${box.checked ? '[x]' : '[ ]'} ${text}`;
+}
+
+/** Taps a row on its label, which fills the row, as a finger anywhere on it would. */
+export function tapRow(name: string): void {
+  const row = screen.getByRole('checkbox', { name }).closest('label');
+  if (row === null) throw new Error(`The row ${name} has no label`);
+  fireEvent.click(row);
+}
+
+/** Whether the row shows its item as checked off, wherever the row is. */
+export function isChecked(name: string): boolean {
+  return screen.getByRole<HTMLInputElement>('checkbox', { name }).checked;
+}
+
+/** Whether the element is in a view that takes no tap for now (index.css). */
+export function settles(element: HTMLElement): boolean {
+  return element.closest('.animate-settle') !== null;
+}
+
+/** Moves the fake clock on, and has React draw what that changed. */
+export function passTime(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
 }
 
 /**

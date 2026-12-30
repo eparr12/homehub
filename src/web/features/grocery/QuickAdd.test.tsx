@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { LocalStaple } from '../../data/local-staple.ts';
@@ -12,7 +12,8 @@ import { GroceryView } from './GroceryView.tsx';
 import {
   ADD_YOGURT,
   createSyncedTestApp,
-  holdTable,
+  holdMetaRow,
+  passTime,
   renderInApp,
   SAM,
   settleUntil,
@@ -269,24 +270,17 @@ function isTitleFocused(): boolean {
   );
 }
 
-/** Moves the fake clock on, and has React draw what that changed. */
-function passTime(ms: number): void {
-  act(() => {
-    vi.advanceTimersByTime(ms);
-  });
-}
-
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe('the grid of staples', () => {
-  // The staples are read from meta and the outbox, and the list and the
-  // device's names aren't read from the outbox.
+  // Only the staples read the catalog's row, and the whole view waits for every
+  // other read.
   it('says that the staples are loading until they have been read, and nothing of there being none', async () => {
     const app = await createAppWithStaples(STAPLES);
-    const release = holdTable(app.db, app.db.outbox);
+    const release = holdMetaRow(app.db, 'catalog');
     renderInApp(<GroceryView layout="wall" />, app);
     await screen.findByRole('region', { name: 'Staples' });
     const whileLoading = {
@@ -295,7 +289,7 @@ describe('the grid of staples', () => {
       none: screen.queryByText(NONE),
     };
 
-    await release();
+    release();
 
     await findStaple('Milk');
     expect({ whileLoading, status: getStatus().textContent }).toEqual({

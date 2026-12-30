@@ -12,9 +12,12 @@ import {
   addFromTheForm,
   editButton,
   editSheet,
+  LONGEST_STORE_NAME,
   openGroceries,
   pushItems,
+  pushStore,
   row,
+  storeField,
   SYNCED_JUST_NOW,
   syncLine,
 } from './grocery-list.ts';
@@ -124,19 +127,24 @@ test('checks off one item with two taps at one place on its row, and nothing wit
   ]);
 });
 
-test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list, with the staples on its left, in the upper half of the screen, under the add form's controls on one line", async ({
+test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list, with the staples on its left, in the upper half of the screen, under the add form's controls on one line, with a store name of 40 characters", async ({
   page,
+  request,
 }) => {
   const name = 'Ghee';
+  await pushStore(request, LONGEST_STORE_NAME);
   const viewport = viewportOf(page);
   const dialog = await openGroceries(page);
   const form = addForm(dialog);
+  // Waits for the store, which the first pull brings.
+  await storeField(form).selectOption({ label: LONGEST_STORE_NAME });
   const linesAsOpened = await countLines(formControls(form));
   // An Add with no name asks for one under its field, which moves no control.
   await form.getByRole('button', { name: 'Add', exact: true }).tap();
   await expect(form.getByText(NAME_MISSING)).toBeVisible();
   const linesWithTheQuestion = await countLines(formControls(form));
-  await addItem(dialog, name);
+  await addFromTheForm(dialog, name);
+  await expect(row(dialog, `${name} ${LONGEST_STORE_NAME}`)).toBeVisible();
   const onTheList = {
     page: await readOverflow(page),
     spill: await readSpill(dialog),
@@ -190,8 +198,10 @@ test("never scrolls the page or spills out of the open card, on the list or on a
 
 test("gives the add form's controls, a row and its Edit, and the edit sheet's controls 64 px touch targets", async ({
   page,
+  request,
 }) => {
   const name = 'Leeks';
+  await pushStore(request, 'Corner Market');
   const dialog = await openGroceries(page);
   const onTheForm = await findSmallTargets(
     formControls(addForm(dialog)),
@@ -209,6 +219,7 @@ test("gives the add form's controls, a row and its Edit, and the edit sheet's co
     {
       Name: edit.getByRole('textbox', { name: 'Name' }),
       Category: edit.getByRole('combobox', { name: 'Category' }),
+      Store: storeField(edit),
       Notes: edit.getByRole('textbox', { name: 'Notes' }),
       'One fewer': edit.getByRole('button', { name: 'One fewer' }),
       'One more': edit.getByRole('button', { name: 'One more' }),
@@ -333,11 +344,12 @@ function viewportOf(page: Page): { width: number; height: number } {
   return viewport;
 }
 
-/** The add form's controls, which share a line: Name, Category, the stepper's two buttons, Notes and Add. */
+/** The add form's controls once there's a store, which share a line: Name, Category, Store, the stepper's two buttons, Notes and Add. */
 function formControls(form: Locator): Record<string, Locator> {
   return {
     Name: form.getByRole('textbox', { name: 'Name' }),
     Category: form.getByRole('combobox', { name: 'Category' }),
+    Store: storeField(form),
     'One fewer': form.getByRole('button', { name: 'One fewer' }),
     'One more': form.getByRole('button', { name: 'One more' }),
     Notes: form.getByRole('textbox', { name: 'Notes' }),

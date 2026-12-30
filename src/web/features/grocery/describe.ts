@@ -189,6 +189,13 @@ export function describeNoStaples(typed: string): string {
     : `No staple has “${name}” in its name. Add puts it on the list.`;
 }
 
+/** How many needed items, one or more, a trip leaves out for other stores. */
+export function describeElsewhere(count: number): string {
+  return count === 1
+    ? 'Not shown: 1 item for another store.'
+    : `Not shown: ${String(count)} items for other stores.`;
+}
+
 /** Why an action turned a change down, having written nothing. */
 export function describeRefusal(reason: GroceryActionReason): string {
   // No default: a reason added to the union fails the typecheck until it has

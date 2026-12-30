@@ -1,13 +1,17 @@
 import { useId } from 'react';
 import { FOCUS_RING } from '../../components/focus-ring.ts';
 import type { LocalItem } from '../../data/local-item.ts';
+import type { LocalStore } from '../../data/local-store.ts';
 import { CATEGORY_LABELS } from './categories.ts';
 import { QUIET_BUTTON } from './controls.ts';
 import { TIMES } from './describe.ts';
 import { useLayoutStyles } from './layout.ts';
-import { groupNeeded, listBought } from './list-view.ts';
+import { asTheyAre, groupNeeded, listBought } from './list-view.ts';
+import { findStore } from './trip-view.ts';
 
 const BOUGHT = 'Bought';
+// Between a row's store and its notes.
+const DOT = ' · ';
 
 /** The row whose Edit takes focus, by its item's ID, and the ref callback that focuses it. */
 export interface FocusedEdit {
@@ -25,10 +29,12 @@ interface RowControls {
   readonly focusedEdit?: FocusedEdit | undefined;
 }
 
-interface ItemListProps extends RowControls {
+export interface ItemListProps extends RowControls {
   readonly items: readonly LocalItem[];
   /** The same items as their rows are placed (use-steady-rows.ts). */
   readonly placed: readonly LocalItem[];
+  /** The stores that an item can be for. */
+  readonly stores: readonly LocalStore[];
 }
 
 /**
@@ -37,13 +43,15 @@ interface ItemListProps extends RowControls {
  * another. The sections are made from the items as they're placed, and each row
  * shows its item as it is now, with an Edit beside it.
  */
-export function ItemList({ items, placed, ...controls }: ItemListProps) {
+export function ItemList({
+  items,
+  placed,
+  stores,
+  ...controls
+}: ItemListProps) {
   if (items.length === 0) return <p>The list is empty.</p>;
   const groups = groupNeeded(placed);
   const bought = listBought(placed);
-  const itemsNow = new Map(items.map((item) => [item.id, item]));
-  const asTheyAre = (rows: readonly LocalItem[]) =>
-    rows.map((row) => itemsNow.get(row.id) ?? row);
   return (
     <div className="flex flex-col gap-6">
       {groups.length === 0 && <p>Nothing left to buy.</p>}
@@ -51,14 +59,16 @@ export function ItemList({ items, placed, ...controls }: ItemListProps) {
         <ItemSection
           key={category}
           title={CATEGORY_LABELS[category]}
-          items={asTheyAre(needed)}
+          items={asTheyAre(needed, items)}
+          stores={stores}
           controls={controls}
         />
       ))}
       {bought.length > 0 && (
         <ItemSection
           title={BOUGHT}
-          items={asTheyAre(bought)}
+          items={asTheyAre(bought, items)}
+          stores={stores}
           controls={controls}
         />
       )}
@@ -69,10 +79,18 @@ export function ItemList({ items, placed, ...controls }: ItemListProps) {
 interface ItemSectionProps {
   readonly title: string;
   readonly items: readonly LocalItem[];
+  /** The stores that a row names when its item is for one: none on a trip. */
+  readonly stores: readonly LocalStore[];
   readonly controls: RowControls;
 }
 
-function ItemSection({ title, items, controls }: ItemSectionProps) {
+/** Rows under a heading: a category's, or those of what was bought. */
+export function ItemSection({
+  title,
+  items,
+  stores,
+  controls,
+}: ItemSectionProps) {
   const headingId = useId();
   const styles = useLayoutStyles();
   const { sectionHeading: Heading } = styles;
@@ -88,7 +106,11 @@ function ItemSection({ title, items, controls }: ItemSectionProps) {
             key={item.id}
             className="flex items-center gap-2 border-b border-border last:border-b-0"
           >
-            <ItemRow item={item} onToggle={onToggle} />
+            <ItemRow
+              item={item}
+              storeName={findStore(stores, item.storeId)?.name}
+              onToggle={onToggle}
+            />
             <EditButton
               item={item}
               onEdit={onEdit}
@@ -105,18 +127,21 @@ function ItemSection({ title, items, controls }: ItemSectionProps) {
 
 interface ItemRowProps {
   readonly item: LocalItem;
+  /** The name of the store that the item is for, or undefined for any. */
+  readonly storeName: string | undefined;
   readonly onToggle: (item: LocalItem) => void;
 }
 
 /**
  * A label that fills the row up to its Edit, around the item's checkbox, so
  * that a tap anywhere on it toggles the item: the name, struck through once
- * bought, the quantity when it's above 1, and the notes on a line of their
- * own.
+ * bought, the quantity when it's above 1, and on a line of their own the
+ * item's store and its notes.
  */
-function ItemRow({ item, onToggle }: ItemRowProps) {
+function ItemRow({ item, storeName = '', onToggle }: ItemRowProps) {
   const styles = useLayoutStyles();
   const isBought = item.status === 'purchased';
+  const details = [storeName, item.notes].filter((part) => part !== '');
   return (
     <label
       className={`flex min-w-0 flex-1 items-center ${styles.row} ${styles.target}`}
@@ -135,12 +160,12 @@ function ItemRow({ item, onToggle }: ItemRowProps) {
       <span className="min-w-0 wrap-break-word">
         {isBought ? <s>{item.name}</s> : item.name}
         {item.quantity > 1 && ` ${TIMES} ${String(item.quantity)}`}
-        {item.notes !== '' && (
-          // The space keeps the notes apart from the name in the checkbox's
-          // name; on screen they start a line of their own.
+        {details.length > 0 && (
+          // The space keeps them apart from the name in the checkbox's name;
+          // on screen they start a line of their own.
           <>
             {' '}
-            <span className="block text-text-muted">{item.notes}</span>
+            <span className="block text-text-muted">{details.join(DOT)}</span>
           </>
         )}
       </span>

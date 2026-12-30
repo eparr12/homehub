@@ -16,6 +16,9 @@ const ADDED_AT = '2026-12-05T15:30:00.000Z';
 /** What the sync line says when the last sync went through just now and no change is waiting. */
 export const SYNCED_JUST_NOW = 'Synced just now.';
 
+/** The longest name that a store can have, in the widest letter and with no space to break at. */
+export const LONGEST_STORE_NAME = 'W'.repeat(40);
+
 /** An item that pushItems adds. A test that reads it back by its ID gives it one. */
 export interface ItemToPush {
   readonly name: string;
@@ -62,6 +65,31 @@ export async function pushItems(
       return [add, { intent: 'MarkPurchased', mutationId: v7(), ...added }];
     },
   );
+  return push(request, mutations);
+}
+
+/** Adds a store with that name and no order of its aisles to the server's, as pushItems adds an item. */
+export async function pushStore(
+  request: APIRequestContext,
+  name: string,
+): Promise<void> {
+  await push(request, [
+    {
+      intent: 'AddStore',
+      mutationId: v7(),
+      itemId: v7(),
+      occurredAt: ADDED_AT,
+      device: 'other-phone',
+      name,
+      aisleOrder: [],
+    },
+  ]);
+}
+
+async function push(
+  request: APIRequestContext,
+  mutations: readonly GroceryIntent[],
+): Promise<unknown> {
   const pushed = await request.post(PUSH_PATH, { data: { mutations } });
   const answer: unknown = await pushed.json();
   expect(answer).toMatchObject({
@@ -96,6 +124,11 @@ export function editSheet(screen: Page | Locator, name: string): Locator {
 /** The form that adds an item: the phone's sheet, or the one in the wall's open card. */
 export function addForm(screen: Page | Locator): Locator {
   return screen.getByRole('form', { name: 'Add an item' });
+}
+
+/** The field that picks an item's store, in the add form or an edit sheet. It's there once the device has a store. */
+export function storeField(sheet: Locator): Locator {
+  return sheet.getByRole('combobox', { name: 'Store' });
 }
 
 /** The sync line while it says exactly that. The wall's tile has one too, under its open card. */

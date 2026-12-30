@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { FIELDS_ON_A_LINE } from './controls.ts';
 
 /** The screen the grocery view is drawn for. */
 export type GroceryLayout = 'phone' | 'wall';
@@ -35,6 +36,10 @@ export interface LayoutStyles {
   readonly fill: string;
   /** The add form. */
   readonly addForm: string;
+  /** The add form once there's a store to pick: on the wall, with a column for that. */
+  readonly addFormWithStore: string;
+  /** Around the add form's Category and Store: a line that they share on the phone, and on the wall two of the row's controls. */
+  readonly categoryAndStore: string;
   /** Where the add form says what it added: under Add on the phone, and on the wall in one line beside the heading, so that it takes no height from the staples and the list. */
   readonly addFormStatus: string;
   /** What lines Add up with the fields beside it, under their labels. */
@@ -47,8 +52,8 @@ export interface LayoutStyles {
 // scrolls (WEB-10): its view fills the open card, every block from the root
 // down to the staples' frame and the list's takes what's left of its parent's
 // height, and can take less than its content (min-h-0), so that each frame
-// scrolls by itself. The add form is a row of five under its heading, so that
-// the staples and the list start in the screen's upper half, above a touch
+// scrolls by itself. The add form is one row under its heading, so that the
+// staples and the list start in the screen's upper half, above a touch
 // keyboard.
 const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
   phone: {
@@ -67,6 +72,8 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     view: 'flex flex-col',
     fill: 'mt-1.5',
     addForm: 'flex flex-col gap-4',
+    addFormWithStore: 'flex flex-col gap-4',
+    categoryAndStore: FIELDS_ON_A_LINE,
     addFormStatus: '',
     besideFields: '',
     sheet: '',
@@ -83,10 +90,14 @@ const LAYOUT_STYLES: Readonly<Record<GroceryLayout, LayoutStyles>> = {
     checkbox: 'size-10',
     view: 'flex min-h-0 flex-1 flex-col',
     fill: 'mt-4 flex min-h-0 flex-1 flex-col',
-    // Name, Category, the stepper, Notes and Add. Each starts at the row's
-    // top, so that the name's question under its field moves none of them.
+    // Name, Category, the stepper, Notes and Add, and Store after Category
+    // once there's one to pick. Each starts at the row's top, so that the
+    // name's question under its field moves none of them.
     addForm:
       'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_minmax(0,2fr)_auto] items-start gap-x-6 gap-y-4',
+    addFormWithStore:
+      'grid grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))_auto_minmax(0,2fr)_auto] items-start gap-x-6 gap-y-4',
+    categoryAndStore: 'contents',
     addFormStatus:
       'col-start-2 -col-end-1 row-start-1 line-clamp-1 self-center',
     // Below a label's line and the gap under it, as the fields are.

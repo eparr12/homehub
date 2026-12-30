@@ -26,6 +26,19 @@ export function listBought(items: readonly LocalItem[]): LocalItem[] {
     .toSorted(byLatestPurchase);
 }
 
+/**
+ * The items of a list's rows as they are now, each in its row's place: a row
+ * stays put for a moment after a tap, by its item as it was before
+ * (use-steady-rows.ts).
+ */
+export function asTheyAre(
+  placed: readonly LocalItem[],
+  items: readonly LocalItem[],
+): LocalItem[] {
+  const now = new Map(items.map((item) => [item.id, item]));
+  return placed.map((item) => now.get(item.id) ?? item);
+}
+
 // Instants compare as plain strings, by code unit, which at their one
 // spelling's width is their order in time. Never localeCompare, which sorts
 // punctuation before digits (CLAUDE.md). toSorted() keeps two that compare

@@ -5,9 +5,12 @@ import {
   addFromTheForm,
   editButton,
   editSheet,
+  LONGEST_STORE_NAME,
   pushItems,
+  pushStore,
   row,
   saveDeviceName,
+  storeField,
   SYNCED_JUST_NOW,
   syncLine,
 } from './grocery-list.ts';
@@ -188,12 +191,17 @@ test('renames an item and moves it under Bakery from its edit sheet, and shows i
   await expect(page.getByRole('checkbox', { name })).toHaveCount(0);
 });
 
-test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
+test('gives "Add an item" and "Go shopping", a row and its Edit, and both sheets\' controls 48 px touch targets', async ({
   page,
+  request,
 }) => {
   const name = 'Leeks';
+  await pushStore(request, 'Corner Market');
   const onTheList = await findSmallTargets(
-    { 'Add an item': addAnItem(page) },
+    {
+      'Add an item': addAnItem(page),
+      'Go shopping': page.getByRole('button', { name: 'Go shopping' }),
+    },
     PHONE_TARGET_PX,
   );
   await addAnItem(page).tap();
@@ -202,6 +210,7 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
     {
       Name: form.getByRole('textbox', { name: 'Name' }),
       Category: form.getByRole('combobox', { name: 'Category' }),
+      Store: storeField(form),
       'One fewer': form.getByRole('button', { name: 'One fewer' }),
       'One more': form.getByRole('button', { name: 'One more' }),
       Notes: form.getByRole('textbox', { name: 'Notes' }),
@@ -223,6 +232,7 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
     {
       Name: edit.getByRole('textbox', { name: 'Name' }),
       Category: edit.getByRole('combobox', { name: 'Category' }),
+      Store: storeField(edit),
       'One fewer': edit.getByRole('button', { name: 'One fewer' }),
       'One more': edit.getByRole('button', { name: 'One more' }),
       Notes: edit.getByRole('textbox', { name: 'Notes' }),
@@ -240,13 +250,16 @@ test('gives "Add an item", a row and its Edit, and both sheets\' controls 48 px 
   );
 });
 
-test('never scrolls sideways with a name of 80 characters, on either sheet or in the list', async ({
+test("never scrolls sideways with a name of 80 characters and its store's of 40, on either sheet or in the list", async ({
   page,
+  request,
 }) => {
   // The longest that nameSchema takes: 43 of one letter, a space and 36 of
   // another, so that either run alone is wider than a phone's screen.
   const name = `${'W'.repeat(43)} ${'M'.repeat(36)}`;
+  await pushStore(request, LONGEST_STORE_NAME);
   await addAnItem(page).tap();
+  await storeField(addForm(page)).selectOption({ label: LONGEST_STORE_NAME });
   await addFromTheForm(page, name);
 
   const onTheSheet = await readOverflow(page);
@@ -259,7 +272,7 @@ test('never scrolls sideways with a name of 80 characters, on either sheet or in
     onTheSheet: 0,
   });
   await backToTheList(page).tap();
-  await expect(row(page, name)).toBeVisible();
+  await expect(row(page, `${name} ${LONGEST_STORE_NAME}`)).toBeVisible();
   const onTheList = await readOverflow(page);
   expect(onTheList.x).toBe(0);
   await editButton(page, name).tap();
@@ -270,12 +283,15 @@ test('never scrolls sideways with a name of 80 characters, on either sheet or in
 
 test('passes axe on the list, and on either sheet while it asks for a name', async ({
   page,
+  request,
 }) => {
   const name = 'Plums';
+  await pushStore(request, 'Corner Market');
   await addItem(page, name);
   await expect(row(page, name)).toBeVisible();
   const onTheList = await findViolations(page);
   await addAnItem(page).tap();
+  await expect(storeField(addForm(page))).toBeVisible();
   await addForm(page).getByRole('button', { name: 'Add', exact: true }).tap();
   await expect(addForm(page).getByRole('alert')).toHaveText(NAME_MISSING);
   const onTheSheet = await findViolations(page);

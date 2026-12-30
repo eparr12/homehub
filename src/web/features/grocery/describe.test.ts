@@ -3,6 +3,7 @@ import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
 import type { GroceryActionReason } from '../../data/grocery-actions.ts';
 import {
   describeAge,
+  describeElsewhere,
   describeNoStaples,
   describeRefusal,
   describeRejected,
@@ -562,6 +563,16 @@ describe('describeNoStaples', () => {
     },
   ])('says "$says" once "$typed" is typed', ({ typed, says }) => {
     expect(describeNoStaples(typed)).toBe(says);
+  });
+});
+
+describe('describeElsewhere', () => {
+  it.each([
+    { count: 1, says: 'Not shown: 1 item for another store.' },
+    { count: 2, says: 'Not shown: 2 items for other stores.' },
+    { count: 11, says: 'Not shown: 11 items for other stores.' },
+  ])('says "$says"', ({ count, says }) => {
+    expect(describeElsewhere(count)).toBe(says);
   });
 });
 

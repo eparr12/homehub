@@ -838,15 +838,7 @@ Phase 4 turns the list into the household tool from the requirements: one-tap st
 
 **Why:** a list in aisle order means one pass through the store.
 
-**Prompt:**
-
-```text
-Add the stores table in a new migration, each store with an aisle order
-for the categories, synced like the other grocery data, and an optional
-storeId on the item and on AddItem (SYNC-10), where none means any store.
-Starting a trip on the phone filters to that store, groups by aisle
-order, and moves checked items to the bottom.
-```
+**Built:** in four pull requests (#95, #96, #97 and #99), with ADR-0016 recording how the stores are kept. The first two keep a quick second tap from doing what nobody meant: a row that's tapped stays in its place for a second, and no tap counts for half a second once one view has taken another's place, or something above the list has moved it. The third (#97) has the server and every device keep our stores, each with the order of its aisles, and which store an item is for, or none when any will do. The fourth (#99) is what shows. Under Go shopping, on the phone, a store is made, put in order by tapping its aisles, changed and removed, and a trip starts. The trip's list has what's for its store or for any, by aisle in the store's order, then what has gone into the cart since the trip began, and one line that counts what's for other stores. On both screens, the add form and the edit sheet have a Store beside the category once there's one to pick. Three things differ from the plan. The stores have a cursor of their own in the pull, as the staples have, because an app that can't read them would move a shared one past them. The trip stays on the phone that started it: nothing of it is sent, so it starts with no signal, goes on after the app is closed, and ends with Done shopping or by itself 12 hours after it began. And a checked item moves to the bottom only after its second, because moved at once it brought the next one under the finger. The wall hears of no trip until step 4.4.
 
 **Done when:** a trip at your usual store follows its aisle order.
 
@@ -867,6 +859,13 @@ button says so when offline); the current session in every pull; a
 push, computed from the clock; and the wall banner, in text on the banner
 token, with a "We're home" button. Test the expiry with fixed clocks and
 the banner with Playwright.
+
+Step 4.3 has the phone's half: startTrip and endTrip in
+src/web/data/grocery-actions.ts keep the trip in meta, on the phone that
+started it alone, with a signal or without. "Start shopping at [store]",
+in PhoneSheet.tsx, calls the one, and Done shopping, on the trip's list,
+the other. The session joins those two buttons, and with no signal both
+still have to work.
 ```
 
 **Done when:** on a real trip, the banner appears when you leave and disappears when you tap "We're home".

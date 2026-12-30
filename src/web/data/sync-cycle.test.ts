@@ -345,8 +345,8 @@ function stapleNumbered(n: number): LocalStaple {
   };
 }
 
-// A store that this device adds, and an item to buy there. No action makes
-// either yet, so a test puts them in the outbox itself.
+// A store that this device adds, and an item to buy there, as addStore and
+// addItem queue them. The tests put them in the outbox as they are.
 const NEW_STORE_ID = '01a222eb-9f38-7c14-a6d0-3b5e8f7c2091';
 const ADD_CORNER_MARKET = {
   intent: 'AddStore',
