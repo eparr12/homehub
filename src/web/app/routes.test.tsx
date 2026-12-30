@@ -807,6 +807,20 @@ describe('a new version', () => {
     });
   });
 
+  // What the class does shows only in a browser.
+  it("has the phone's view take no tap as the prompt comes in above it, and not before", async () => {
+    await renderRoute('/');
+    const view = screen.getByRole('main');
+    const before = view.classList.contains('animate-settle');
+
+    reportNewVersion();
+
+    expect({
+      before,
+      onceReady: view.classList.contains('animate-settle'),
+    }).toEqual({ before: false, onceReady: true });
+  });
+
   it('reloads the phone after Reload, once the new worker takes control', async () => {
     const fake = createFakePage();
     await renderRoute('/', { page: fake.page });
