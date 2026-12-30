@@ -232,7 +232,7 @@ describe('WallGroceryTile', () => {
       said: alert.textContent,
       isInTheAlert: alert.contains(stop),
       line: screen.queryByText(SYNCED_JUST_NOW),
-      isAboveTheItems: comesBefore(alert, screen.getByRole('list')),
+      isAboveTheItems: comesBefore(alert, await screen.findByRole('list')),
     }).toEqual({
       said: STOPPED_BY_A_400,
       isInTheAlert: true,
