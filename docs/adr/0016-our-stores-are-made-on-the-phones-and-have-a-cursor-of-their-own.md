@@ -23,7 +23,7 @@ A device gets the list's rows by one cursor and the staples by another, because 
 - **Nothing checks that an item's store is there**, neither a foreign key nor the push. A push that broke a key would fail as a whole, and so would each retry, with all of that device's later changes stuck behind it. So an item can name a store that was refused or removed. The screens read that as any store, so that no trip hides the item.
 - **A removed store is a tombstone (SYNC-6)**, and its items stay as they are.
 - **The staples know nothing of stores.** A bought item that goes back on the list keeps its store.
-- **The stores have a cursor of their own**, for ADR-0013's reason. A pull that sends storesSince also gets every store changed after that version, and where the next pull of them starts. It has no pages of them, because there's a handful. A pull that doesn't send it gets the answer it always got, to the byte.
+- **The stores have a cursor of their own**, for ADR-0013's reason. A pull that sends storesSince also gets every store changed after that version, and where the next pull of them starts. It has no pages of them, because there's a handful. A pull that doesn't send it gets no stores, and nothing new but the storeId of an item that's for one, which an older app keeps and doesn't read.
 
 ## Alternatives considered
 
