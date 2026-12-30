@@ -13,6 +13,7 @@ import {
   editButton,
   editSheet,
   openGroceries,
+  pushItems,
   row,
   SYNCED_JUST_NOW,
   syncLine,
@@ -23,6 +24,8 @@ import {
   findViolations,
   readOverflow,
   readSpill,
+  readTargetAt,
+  tapTwice,
   waitForBothPulls,
 } from './page-checks.ts';
 import { ANY_TEST_SERVER_ORIGIN, TEST_LOGIN_HEADERS } from './test-server.ts';
@@ -52,6 +55,17 @@ const PULL_ANSWER = z.looseObject({ items: z.array(z.unknown()) });
 const ROUNDS_OF_CATEGORIES = 5;
 // Fixed, so that nothing in the test reads the clock (TEST-7).
 const ADDED_AT = '2026-12-05T15:30:00.000Z';
+// As someone taps twice on purpose. The phones' tests try other times too.
+const QUICK_TAPS_APART_MS = 250;
+// Thirty staples, enough for one to come where an edit sheet's Save was: ten to
+// a push, which takes 25 mutations, because an item that's bought takes two.
+const PUSHES_OF_STAPLES = [1, 2, 3].map((push) =>
+  Array.from({ length: 10 }, (_, index) => ({
+    name: `Staple ${String(push)}${String(index)}`,
+    category: 'pantry' as const,
+    isBought: true,
+  })),
+);
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/wall');
@@ -75,6 +89,39 @@ test('adds an item under Dairy from the open card, and names it, and no other, o
 
   await expect(card.getByRole('listitem')).toHaveText([name]);
   await expect(card.getByText(NOTHING_TO_BUY)).toHaveCount(0);
+});
+
+test('checks off one item with two taps at one place on its row, and nothing with two on Save, where a staple comes, which no tap adds', async ({
+  page,
+  request,
+}) => {
+  for (const staples of PUSHES_OF_STAPLES) await pushItems(request, staples);
+  await pushItems(request, [
+    { name: 'Kale', category: 'produce' },
+    { name: 'Leeks', category: 'produce' },
+    { name: 'Pears', category: 'produce' },
+    { name: 'Yams', category: 'produce' },
+  ]);
+  const dialog = await openGroceries(page);
+  const leeksCheckedOff = dialog.getByRole('checkbox', {
+    name: 'Leeks',
+    checked: true,
+  });
+
+  await tapTwice(row(dialog, 'Leeks'), QUICK_TAPS_APART_MS, leeksCheckedOff);
+  await editButton(dialog, 'Pears').tap();
+  const save = editSheet(dialog, 'Pears').getByRole('button', { name: 'Save' });
+  const place = await tapTwice(save, QUICK_TAPS_APART_MS, addForm(dialog));
+
+  await expect.poll(() => readTargetAt(page, place)).toMatch(/^Staple \d\d$/);
+  // One tap more, on a row that neither second tap can have met, shows once
+  // whatever those did does.
+  await row(dialog, 'Yams').tap();
+  const unchecked = page.getByRole('checkbox', { checked: false });
+  await expect(dialog.locator('label', { has: unchecked })).toHaveText([
+    'Kale',
+    'Pears',
+  ]);
 });
 
 test("never scrolls the page or spills out of the open card, on the list or on an edit sheet no wider than 768 px, and starts the list, with the staples on its left, in the upper half of the screen, under the add form's controls on one line", async ({
