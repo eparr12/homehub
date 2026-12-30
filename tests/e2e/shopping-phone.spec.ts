@@ -115,7 +115,7 @@ test('makes a store and shops there with no signal, through a second tap on Star
 test.describe('on the smallest phone', () => {
   test.use({ viewport: SMALLEST_PHONE });
 
-  test("gives every control 48 px, never scrolls sideways and passes axe on Go shopping, on a store's sheet while it asks for a name and on a trip, with a store name of 40 characters", async ({
+  test("gives every control 48 px, never scrolls sideways and passes axe on Go shopping, on a store's sheet while it asks for a name and on a trip, with a store name of 40 characters, and moves no aisle as it gets its number", async ({
     page,
     request,
   }) => {
@@ -129,7 +129,9 @@ test.describe('on the smallest phone', () => {
     await checkView(page, 'Go shopping');
 
     await button(page, `Edit ${LONGEST_STORE_NAME}`).tap();
+    const aislesUntouched = await readAislePlaces(page);
     await fillStoreSheet(page, '', ['Personal care']);
+    expect(await readAislePlaces(page)).toEqual(aislesUntouched);
     await button(page, 'Save').tap();
     await expect(page.getByText('Give the store a name.')).toBeVisible();
     await checkView(page, `Edit ${LONGEST_STORE_NAME}`);
@@ -159,6 +161,26 @@ async function fillStoreSheet(
 ): Promise<void> {
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   for (const aisle of aisles) await button(page, aisle).tap();
+}
+
+/**
+ * Where each aisle's name begins on the open sheet: in its group, because a tap
+ * can scroll the page, and to a tenth of a pixel, because the subtraction isn't
+ * exact.
+ */
+function readAislePlaces(page: Page): Promise<(string | number)[][]> {
+  const aisles = page.getByRole('group', { name: 'Aisles' });
+  return aisles.evaluate((group) => {
+    const from = group.getBoundingClientRect();
+    return Array.from(
+      group.querySelectorAll('button > :last-child'),
+      (name) => {
+        const { x, y } = name.getBoundingClientRect();
+        const place = [x - from.x, y - from.y];
+        return [name.textContent, ...place.map((px) => Number(px.toFixed(1)))];
+      },
+    );
+  });
 }
 
 /**
