@@ -31,7 +31,9 @@
  * For a view that takes another's place, or shows again: no tap for its first
  * half second, so that a quick second tap on whatever brought it lands on
  * nothing. It begins each time the view is drawn anew, also after hidden, and
- * neither the focus nor a key feels it.
+ * neither the focus nor a key feels it. GroceryView.tsx puts it on the whole view
+ * too, for as long (SETTLES_FOR_MS), once something above the list leaves with a
+ * tap.
  */
 @theme inline {
   --animate-settle: settle 0.5s;

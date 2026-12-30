@@ -5,7 +5,6 @@ import {
   type SyncStatus as SyncStanding,
   useSyncStatus,
 } from '../../data/use-sync-status.ts';
-import { useTryAgain } from '../../data/use-try-again.ts';
 import { BUTTON } from './controls.ts';
 import { describeStop, describeSync } from './describe.ts';
 import { useLayoutStyles } from './layout.ts';
@@ -14,25 +13,32 @@ import { useLayoutStyles } from './layout.ts';
 // counted in whole minutes.
 const STATUS_REFRESH_MS = 60_000;
 
+interface SyncStatusProps {
+  /** Called on a tap on Try again. */
+  readonly onTryAgain: () => void;
+}
+
 /**
  * Where the sync stands: an alert that says why the sync has stopped, with
  * Try again, while it has, and under it the quiet line. The alert is in the
  * page from the start, empty while the sync runs, because a screen reader
  * reads out what fills a live region that's already there.
  */
-export function SyncStatus() {
+export function SyncStatus({ onTryAgain }: SyncStatusProps) {
   const status = useSyncStatus();
   return (
     <div>
       <div role="alert">
-        {status?.stopped !== undefined && <SyncStop stop={status.stopped} />}
+        {status?.stopped !== undefined && (
+          <SyncStop stop={status.stopped} onTryAgain={onTryAgain} />
+        )}
       </div>
       <SyncLine status={status} />
     </div>
   );
 }
 
-interface SyncStopProps {
+interface SyncStopProps extends SyncStatusProps {
   readonly stop: SyncStopReason;
 }
 
@@ -40,8 +46,7 @@ interface SyncStopProps {
  * Why the sync has stopped; the request's ID, when the server gave one, which
  * finds its line in the server's log; and Try again.
  */
-function SyncStop({ stop }: SyncStopProps) {
-  const tryAgain = useTryAgain();
+function SyncStop({ stop, onTryAgain }: SyncStopProps) {
   const styles = useLayoutStyles();
   return (
     <div className="mb-4 flex flex-col items-start gap-2">
@@ -53,9 +58,7 @@ function SyncStop({ stop }: SyncStopProps) {
       )}
       <button
         type="button"
-        onClick={() => {
-          tryAgain();
-        }}
+        onClick={onTryAgain}
         className={`${BUTTON} ${styles.target}`}
       >
         Try again

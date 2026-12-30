@@ -52,7 +52,8 @@ const JUST_BEFORE_THE_REFRESH_MS = 59_999;
 const THE_LAST_MS = 1;
 // A tapped row stays in its place for a second after the last tap on any, and
 // for half a second another tap on it is the same one: a millisecond short of
-// each, as literals too.
+// each, as literals too. The view takes no tap for that half second either, once
+// something above the list has left with one.
 const JUST_BEFORE_THE_ROWS_MOVE_MS = 999;
 const JUST_BEFORE_ANOTHER_TAP_MS = 499;
 // How long a test on the real clock waits for a tapped row to move: longer than
@@ -118,6 +119,7 @@ const UNREADABLE = { kind: 'unreadable' } as const;
 const STOPPED_BY_AN_UNREADABLE_ANSWER =
   "Sync has stopped: the server sent an answer this version can't read. Reload the app to get the new version.";
 const TRY_AGAIN = 'Try again';
+const DISMISS = 'Dismiss';
 const REFUSED_CHANGES = "Changes that didn't go through";
 
 // What makes an element a live region, which a screen reader reads out again
@@ -438,7 +440,7 @@ function isChecked(name: string): boolean {
   return screen.getByRole<HTMLInputElement>('checkbox', { name }).checked;
 }
 
-/** Whether the element is in a view that takes no tap as it shows (index.css). */
+/** Whether the element is in a view that takes no tap for now (index.css). */
 function settles(element: HTMLElement): boolean {
   return element.closest('.animate-settle') !== null;
 }
@@ -446,6 +448,11 @@ function settles(element: HTMLElement): boolean {
 /** Waits for a section that shows only once a row that was tapped has moved. */
 async function findSectionOnceRowsMove(name: string): Promise<void> {
   await screen.findByRole('region', { name }, { timeout: ROWS_MOVE_LIMIT_MS });
+}
+
+/** Waits on the fake clock until the button with that name shows. */
+async function settleUntilButton(name: string): Promise<void> {
+  await settleUntil(() => screen.queryByRole('button', { name }) !== null);
 }
 
 /** Moves the fake clock on, and has React draw what that changed. */
@@ -579,7 +586,7 @@ function readRefused(section: HTMLElement): string[] {
     .map((row) => {
       const sentence = within(row).getByText(/didn't go through/).textContent;
       within(row).getByRole('button', {
-        name: 'Dismiss',
+        name: DISMISS,
         description: sentence,
       });
       return sentence;
@@ -1079,6 +1086,28 @@ describe('GroceryView after a tap on a row', () => {
     });
   });
 
+  it('keeps a row that is put back on the list under Bought, unchecked, until a second after the tap', async () => {
+    await openOnAFakeClock('phone');
+    tapRow(YOGURT_ROW);
+    await settleUntil(() => isChecked(YOGURT_ROW));
+    passTime(JUST_BEFORE_THE_ROWS_MOVE_MS + THE_LAST_MS);
+
+    tapRow(YOGURT_ROW);
+
+    await settleUntil(() => !isChecked(YOGURT_ROW));
+    passTime(JUST_BEFORE_THE_ROWS_MOVE_MS);
+    const before = readList();
+    passTime(THE_LAST_MS);
+    expect({ before, after: readList() }).toEqual({
+      before: [
+        PRODUCE,
+        BAKERY,
+        { heading: 'Bought', rows: [`[ ] ${YOGURT_ROW}`] },
+      ],
+      after: [PRODUCE, BAKERY, DAIRY],
+    });
+  });
+
   it('moves a row at once when another device checks it off, while one that was tapped here stays where it is', async () => {
     const app = await openOnAFakeClock('phone');
     tapRow(SPINACH_ROW);
@@ -1133,6 +1162,84 @@ describe("GroceryView as a view takes another's place", () => {
       staples: settles(screen.getByRole('region', { name: STAPLES })),
       list: settles(getList()),
     }).toEqual({ sheet: true, form: true, staples: true, list: true });
+  });
+});
+
+describe('GroceryView as something above the list leaves with a tap', () => {
+  it.each([
+    {
+      tapped: 'Dismiss',
+      bring: async ({ actions, server, syncOnce }: TestAppData) => {
+        await actions.setQuantity(ADD_YOGURT.itemId, 3);
+        server.refuse(testId(1), 'item-on-hold');
+        await syncOnce();
+        await settleUntilButton(DISMISS);
+      },
+      tap: () => {
+        fireEvent.click(screen.getByRole('button', { name: DISMISS }));
+      },
+    },
+    {
+      tapped: 'Try again',
+      bring: async ({ server, syncOnce }: TestAppData) => {
+        server.answerNext('pull', REFUSED_WITH_AN_ID);
+        await syncOnce();
+        await settleUntilButton(TRY_AGAIN);
+      },
+      tap: () => {
+        fireEvent.click(screen.getByRole('button', { name: TRY_AGAIN }));
+      },
+    },
+    {
+      tapped: 'a row under the alert',
+      // Another tab of the app removes Yogurt, and the tap on it comes before
+      // this one's list has redrawn without it.
+      bring: async ({ actions }: TestAppData) => {
+        await actions.deleteItem(ADD_YOGURT.itemId);
+        tapRow(YOGURT_ROW);
+        await settleUntil(() => getViewAlert().textContent !== '');
+      },
+      tap: () => {
+        tapRow(SPINACH_ROW);
+      },
+    },
+  ])(
+    'has the whole view take no tap until half a second after the one on $tapped',
+    async ({ bring, tap }) => {
+      await bring(await openOnAFakeClock('phone'));
+      const before = settles(getViewAlert());
+
+      tap();
+
+      const rightAfter = settles(getViewAlert());
+      passTime(JUST_BEFORE_ANOTHER_TAP_MS);
+      const justBefore = settles(getViewAlert());
+      passTime(THE_LAST_MS);
+      expect({
+        before,
+        rightAfter,
+        justBefore,
+        after: settles(getViewAlert()),
+      }).toEqual({
+        before: false,
+        rightAfter: true,
+        justBefore: true,
+        after: false,
+      });
+    },
+  );
+
+  it('takes the next tap at once after a check-off with nothing above the list to leave', async () => {
+    await openOnAFakeClock('phone');
+
+    tapRow(SPINACH_ROW);
+
+    const rightAfter = settles(getViewAlert());
+    await settleUntil(() => isChecked(SPINACH_ROW));
+    expect({ rightAfter, onceChecked: settles(getViewAlert()) }).toEqual({
+      rightAfter: false,
+      onceChecked: false,
+    });
   });
 });
 
@@ -1351,7 +1458,7 @@ describe('GroceryView when something goes wrong', () => {
       ]);
     });
     const [, bagels] = within(section).getAllByRole('button', {
-      name: 'Dismiss',
+      name: DISMISS,
     });
     if (bagels === undefined) throw new Error('Bagels has no Dismiss');
 
@@ -1431,7 +1538,7 @@ describe('GroceryView when something goes wrong', () => {
       throw new Error('The disk is full');
     });
 
-    fireEvent.click(within(section).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(within(section).getByRole('button', { name: DISMISS }));
 
     await screen.findByText(NOT_SAVED);
     expect({

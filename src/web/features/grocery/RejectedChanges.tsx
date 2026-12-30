@@ -29,7 +29,10 @@ export function RejectedChanges({ run }: RejectedChangesProps) {
   if (changes === undefined || changes.length === 0) return null;
   const { sectionHeading: Heading } = styles;
   return (
-    <section aria-labelledby={headingId} className="mt-4 flex flex-col gap-2">
+    <section
+      aria-labelledby={headingId}
+      className="mt-4 mb-2.5 flex flex-col gap-2"
+    >
       <Heading id={headingId} className={styles.heading}>
         Changes that didn't go through
       </Heading>
