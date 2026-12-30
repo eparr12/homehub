@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { GROCERY_CATEGORIES } from '../../../shared/grocery/fields.ts';
 import type { LocalItem } from '../../data/local-item.ts';
 import { testId } from '../../data/test-support.ts';
-import { CATEGORY_LABELS, listedCategory } from './categories.ts';
+import {
+  CATEGORY_LABELS,
+  groupByCategory,
+  isCategory,
+  listedCategory,
+} from './categories.ts';
 import { groupNeeded, listBought, listNeeded } from './list-view.ts';
 
 // What every item below shares, so that each sets apart only what its test is
@@ -119,6 +124,38 @@ describe('listedCategory', () => {
     { kind: 'no category at all', category: '' },
   ])('lists $kind under other', ({ category }) => {
     expect(listedCategory(category)).toBe('other');
+  });
+});
+
+describe('isCategory', () => {
+  it.each([
+    { key: 'produce', is: true },
+    { key: 'other', is: true },
+    { key: 'baby', is: false },
+    { key: 'toString', is: false },
+  ])('answers $is for $key', ({ key, is }) => {
+    expect(isCategory(key)).toBe(is);
+  });
+});
+
+describe('groupByCategory', () => {
+  // GROCERY_CATEGORIES' order puts them produce, bakery, dairy, frozen.
+  it('lists the categories in the order given, each with its items in the order given, and none without an item', () => {
+    const order = [
+      'frozen',
+      'produce',
+      'meat',
+      'dairy',
+      'bakery',
+      'other',
+    ] as const;
+
+    expect(groupByCategory(NEEDED, order)).toEqual([
+      { category: 'frozen', items: [PEAS] },
+      { category: 'produce', items: [SPINACH, APPLES] },
+      { category: 'dairy', items: [YOGURT, BUTTER] },
+      { category: 'bakery', items: [BAGELS] },
+    ]);
   });
 });
 

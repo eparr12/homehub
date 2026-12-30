@@ -44,6 +44,14 @@ export interface KeptStores {
   readonly stores: readonly LocalStore[];
 }
 
+/** A shopping trip that was started on this device. */
+export interface Trip {
+  /** The ID of the store that it's to. */
+  readonly storeId: string;
+  /** When it began: an instant, as Date#toISOString writes it. */
+  readonly startedAt: string;
+}
+
 /** What the device knows about itself, and the kind of value each key holds. */
 interface MetaValues {
   /** The version the device has every change of an item up to. */
@@ -64,6 +72,8 @@ interface MetaValues {
   readonly photos: readonly KeptPhoto[];
   /** The server's last answer about the weather, whole, as weather-answer.ts read it. Only the wall asks. */
   readonly weatherAnswer: WeatherAnswer;
+  /** The trip that the device is on, which it tells nobody: no row while it's on none. */
+  readonly trip: Trip;
 }
 
 export type MetaKey = keyof MetaValues;

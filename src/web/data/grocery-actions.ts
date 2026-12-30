@@ -43,6 +43,15 @@ export interface NewItem {
   readonly category: string;
   readonly quantity: number;
   readonly notes: string;
+  /** The store that it's for, or undefined for any. */
+  readonly storeId?: string;
+}
+
+/** A new store as its sheet gives it, before the intent schema reads it. */
+export interface NewStore {
+  readonly name: string;
+  /** Keys of GROCERY_CATEGORIES, in the order that we pass them there. */
+  readonly aisleOrder: readonly string[];
 }
 
 /** A staple as a tap adds it: its name, and the category for a new item. */
@@ -61,10 +70,12 @@ export type AddStapleResult =
   StapleAdded | Extract<GroceryActionResult, { readonly ok: false }>;
 
 /**
- * The screens' only way to change the list and the staples (WEB-4). A change
- * applies with the shared reducer on top of what the device shows, and its
- * outbox entry and the screens' row are written in one transaction (SYNC-1,
- * SYNC-3). A staple's has no row to write: currentStaples applies its entry.
+ * The screens' only way to change the list, the staples and the stores
+ * (WEB-4). A change applies with the shared reducer on top of what the device
+ * shows, and its outbox entry and the screens' row are written in one
+ * transaction (SYNC-1, SYNC-3). A staple's has no row to write, and nor has a
+ * store's: currentStaples and currentStores apply its entry. A trip is this
+ * device's own, so its start and its end are never queued.
  */
 export interface GroceryActions {
   readonly addItem: (item: NewItem) => Promise<GroceryActionResult>;
@@ -93,12 +104,33 @@ export interface GroceryActions {
     itemId: string,
     category: string,
   ) => Promise<GroceryActionResult>;
+  /** Has the item bought at the store with that ID, or at any for undefined. */
+  readonly setStore: (
+    itemId: string,
+    storeId: string | undefined,
+  ) => Promise<GroceryActionResult>;
   /** Puts the staple with this ID ahead of every ranked one. */
   readonly pinStaple: (stapleId: string) => Promise<GroceryActionResult>;
   /** Takes the staple out of the ones that are offered. */
   readonly hideStaple: (stapleId: string) => Promise<GroceryActionResult>;
   /** Gives a pinned or a hidden staple back to the ranking. */
   readonly rankStaple: (stapleId: string) => Promise<GroceryActionResult>;
+  readonly addStore: (store: NewStore) => Promise<GroceryActionResult>;
+  readonly renameStore: (
+    storeId: string,
+    name: string,
+  ) => Promise<GroceryActionResult>;
+  /** Puts the store's aisles in this order, in place of the one it has. */
+  readonly setAisleOrder: (
+    storeId: string,
+    aisleOrder: readonly string[],
+  ) => Promise<GroceryActionResult>;
+  /** Removes the store. Its items keep its ID, which stands for any store from then on. */
+  readonly deleteStore: (storeId: string) => Promise<GroceryActionResult>;
+  /** Puts this device on a trip to the store, from now on, in place of any that it's on. */
+  readonly startTrip: (storeId: string) => Promise<GroceryActionResult>;
+  /** Ends the trip that this device is on, if it's on one. */
+  readonly endTrip: () => Promise<GroceryActionResult>;
   /** Keeps the name that the device's changes carry, such as alex-phone. */
   readonly setDeviceName: (
     name: string,
@@ -154,7 +186,7 @@ const NO_NOTES = '';
 export function createGroceryActions(
   dependencies: GroceryActionsDependencies,
 ): GroceryActions {
-  const { db, newId, onQueued } = dependencies;
+  const { db, now, newId, onQueued } = dependencies;
   const tables = [db.meta, db.serverItems, db.outbox, db.items];
   // Called only once a change's transaction has committed, so that whatever
   // onQueued starts finds the entry.
@@ -187,7 +219,7 @@ export function createGroceryActions(
   };
   return {
     addStaple,
-    addItem: ({ name, category, quantity, notes }) =>
+    addItem: ({ name, category, quantity, notes, storeId }) =>
       change({
         intent: 'AddItem',
         itemId: newId(),
@@ -195,6 +227,7 @@ export function createGroceryActions(
         category,
         quantity,
         notes,
+        storeId,
       }),
     markPurchased: (itemId) => change({ intent: 'MarkPurchased', itemId }),
     needAgain: (itemId) => change({ intent: 'NeedAgain', itemId }),
@@ -207,11 +240,30 @@ export function createGroceryActions(
       change({ intent: 'RenameItem', itemId, name }),
     setCategory: (itemId, category) =>
       change({ intent: 'SetCategory', itemId, category }),
+    setStore: (itemId, storeId) =>
+      change({ intent: 'SetStore', itemId, storeId: storeId ?? null }),
     pinStaple: (stapleId) => change({ intent: 'PinStaple', itemId: stapleId }),
     hideStaple: (stapleId) =>
       change({ intent: 'HideStaple', itemId: stapleId }),
     rankStaple: (stapleId) =>
       change({ intent: 'RankStaple', itemId: stapleId }),
+    addStore: ({ name, aisleOrder }) =>
+      change({ intent: 'AddStore', itemId: newId(), name, aisleOrder }),
+    renameStore: (storeId, name) =>
+      change({ intent: 'RenameStore', itemId: storeId, name }),
+    setAisleOrder: (storeId, aisleOrder) =>
+      change({ intent: 'SetAisleOrder', itemId: storeId, aisleOrder }),
+    deleteStore: (storeId) =>
+      change({ intent: 'DeleteStore', itemId: storeId }),
+    startTrip: async (storeId) => {
+      const startedAt = instantAt(now());
+      await db.meta.put({ key: 'trip', value: { storeId, startedAt } });
+      return OK;
+    },
+    endTrip: async () => {
+      await db.meta.delete('trip');
+      return OK;
+    },
     setDeviceName: async (name) => {
       const deviceName = deviceSchema.safeParse(name);
       if (!deviceName.success) return INVALID_INPUT;
@@ -343,10 +395,13 @@ function readIntent(
   const intent = groceryIntentSchema.safeParse({
     ...fields,
     mutationId: newId(),
-    // Three fraction digits always, as an instant needs (sync.md, One
-    // spelling).
-    occurredAt: new Date(now()).toISOString(),
+    occurredAt: instantAt(now()),
     device: deviceName,
   });
   return intent.success ? intent.data : undefined;
+}
+
+/** The instant at that many milliseconds, with three fraction digits always, as one needs (sync.md, One spelling). */
+function instantAt(milliseconds: number): string {
+  return new Date(milliseconds).toISOString();
 }

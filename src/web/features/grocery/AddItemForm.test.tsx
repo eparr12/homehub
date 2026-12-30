@@ -5,7 +5,11 @@ import { createTestAppData } from '../../data/test-app-data.ts';
 import { TEST_DEVICE_NAME, testId } from '../../data/test-support.ts';
 import { AddItemForm } from './AddItemForm.tsx';
 import { GroceryLayoutContext } from './layout.ts';
-import { createSyncedTestApp, renderInApp } from './test-support.tsx';
+import {
+  createSyncedTestApp,
+  EVERY_CATEGORY,
+  renderInApp,
+} from './test-support.tsx';
 import { useActionRunner } from './use-action-runner.ts';
 
 // createTestClock's start, when createSyncedTestApp's sync settles and when
@@ -14,21 +18,6 @@ const CLOCK_START = '2026-11-28T16:10:00.000Z';
 const NAME_MISSING = 'Give the item a name.';
 const NOT_SET_UP =
   "This device can't change the list until it has a name and has synced once.";
-// Every category's label, in GROCERY_CATEGORIES' order.
-const CATEGORY_LABELS = [
-  'Produce',
-  'Bakery',
-  'Deli',
-  'Meat',
-  'Dairy',
-  'Frozen',
-  'Pantry',
-  'Snacks',
-  'Beverages',
-  'Household',
-  'Personal care',
-  'Other',
-];
 
 /**
  * The form on the phone, run as the view runs it, which holds its name, with
@@ -40,7 +29,12 @@ function FormInView() {
   const [name, setName] = useState('');
   return (
     <GroceryLayoutContext value="phone">
-      <AddItemForm run={runner.run} name={name} onNameChange={setName} />
+      <AddItemForm
+        stores={[]}
+        run={runner.run}
+        name={name}
+        onNameChange={setName}
+      />
       <p>{runner.problem}</p>
     </GroceryLayoutContext>
   );
@@ -134,9 +128,7 @@ describe('AddItemForm', () => {
 
     const options = within(categoryField()).getAllByRole('option');
 
-    expect(options.map((option) => option.textContent)).toEqual(
-      CATEGORY_LABELS,
-    );
+    expect(options.map((option) => option.textContent)).toEqual(EVERY_CATEGORY);
   });
 
   it('adds 3 Bread under Bakery with the notes Sourdough, and queues one AddItem for them', async () => {

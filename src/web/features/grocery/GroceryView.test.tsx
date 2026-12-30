@@ -31,11 +31,22 @@ import {
   ADD_GROCERIES,
   ADD_SPINACH,
   ADD_YOGURT,
+  comesBefore,
+  CORNER_MARKET,
   createSyncedTestApp,
+  EVERY_CATEGORY,
+  holdMetaRow,
   holdTable,
+  isChecked,
+  passTime,
+  queued,
+  readSection,
   renderInApp,
   SAM,
+  settles,
   settleUntil,
+  type ShownSection,
+  tapRow,
   WALL_DEVICE,
 } from './test-support.tsx';
 
@@ -66,6 +77,8 @@ const NAME_FORM = 'Name this device';
 // shows above the list.
 const ADD_AN_ITEM = 'Add an item';
 const BACK_TO_THE_LIST = 'Back to the list';
+// The phone's button beside it.
+const GO_SHOPPING = 'Go shopping';
 // The wall's staples, under the form and beside the list.
 const STAPLES = 'Staples';
 const LIST_ONCE_SYNCED =
@@ -76,21 +89,6 @@ const NOT_SAVED = "That change couldn't be saved on this device. Try again.";
 const CHANGE_FAILED = 'grocery change failed';
 const NO_LONGER_ON_THE_LIST = 'That item is no longer on the list.';
 const NAME_MISSING = 'Give the item a name.';
-// Every category's label, in GROCERY_CATEGORIES' order.
-const CATEGORY_LABELS = [
-  'Produce',
-  'Bakery',
-  'Deli',
-  'Meat',
-  'Dairy',
-  'Frozen',
-  'Pantry',
-  'Snacks',
-  'Beverages',
-  'Household',
-  'Personal care',
-  'Other',
-];
 // The edit sheet's buttons.
 const SAVE = 'Save';
 const CANCEL = 'Cancel';
@@ -284,53 +282,15 @@ function removeOnTheWall(
   };
 }
 
-/** A new name, category, quantity or notes, as the edit sheet's Save sends them. */
-type SavedChange =
-  | {
-      readonly intent: 'RenameItem';
-      readonly itemId: string;
-      readonly name: string;
-    }
-  | {
-      readonly intent: 'SetCategory';
-      readonly itemId: string;
-      readonly category: string;
-    }
-  | {
-      readonly intent: 'SetQuantity';
-      readonly itemId: string;
-      readonly quantity: number;
-    }
-  | {
-      readonly intent: 'EditNotes';
-      readonly itemId: string;
-      readonly notes: string;
-    };
-
 /**
- * The outbox entry of the change this device queues nth: its seq, its nth ID,
- * the clock's start and its name.
- */
-function queued(seq: number, change: SavedChange) {
-  return {
-    seq,
-    intent: {
-      ...change,
-      mutationId: testId(seq),
-      occurredAt: CLOCK_START,
-      device: TEST_DEVICE_NAME,
-    },
-  };
-}
-
-/**
- * Spies on the four actions that the edit sheet's Save runs, each still doing
+ * Spies on the five actions that the edit sheet's Save runs, each still doing
  * its work, and answers a reader of every call made to them since.
  */
 function spyOnTheSheetsActions(actions: GroceryActions): () => unknown[] {
   const spies = [
     vi.spyOn(actions, 'renameItem'),
     vi.spyOn(actions, 'setCategory'),
+    vi.spyOn(actions, 'setStore'),
     vi.spyOn(actions, 'setQuantity'),
     vi.spyOn(actions, 'editNotes'),
   ];
@@ -363,12 +323,6 @@ async function readQueue({ db }: TestAppData): Promise<string[]> {
   return entries.map(({ intent }) => `${intent.intent} ${intent.itemId}`);
 }
 
-/** A section as the test reads it: its heading, and each row as readRow writes it. */
-interface ShownSection {
-  readonly heading: string;
-  readonly rows: readonly string[];
-}
-
 /**
  * The element that holds the list's sections and anything beside them, found
  * by the first of them, which on the wall comes after the staples.
@@ -395,56 +349,6 @@ function readList(): (ShownSection | string)[] {
   );
 }
 
-/** Whether the first node comes before the second in the page. */
-function comesBefore(first: Node, second: Node): boolean {
-  return (
-    (first.compareDocumentPosition(second) &
-      Node.DOCUMENT_POSITION_FOLLOWING) !==
-    0
-  );
-}
-
-function readSection(section: HTMLElement): ShownSection {
-  return {
-    heading: within(section).getByRole('heading').textContent,
-    rows: within(section).getAllByRole('listitem').map(readRow),
-  };
-}
-
-/**
- * A row as [x] or [ ] for its checkbox, then its label's text with what's
- * struck through between tildes, such as "[x] ~Yogurt~ × 2 Plain, the big
- * tub". The label's, because the row holds its Edit beside it.
- */
-function readRow(row: HTMLElement): string {
-  const box = within(row).getByRole<HTMLInputElement>('checkbox');
-  const label = box.closest('label');
-  if (label === null) throw new Error('The row has no label');
-  const struck = label.querySelector('s')?.textContent;
-  const text =
-    struck === undefined
-      ? label.textContent
-      : label.textContent.replace(struck, `~${struck}~`);
-  return `${box.checked ? '[x]' : '[ ]'} ${text}`;
-}
-
-/** Taps a row on its label, which fills the row, as a finger anywhere on it would. */
-function tapRow(name: string): void {
-  const row = screen.getByRole('checkbox', { name }).closest('label');
-  if (row === null) throw new Error(`The row ${name} has no label`);
-  fireEvent.click(row);
-}
-
-/** Whether the row shows its item as checked off, wherever the row is. */
-function isChecked(name: string): boolean {
-  return screen.getByRole<HTMLInputElement>('checkbox', { name }).checked;
-}
-
-/** Whether the element is in a view that takes no tap for now (index.css). */
-function settles(element: HTMLElement): boolean {
-  return element.closest('.animate-settle') !== null;
-}
-
 /** Whether the whole view takes no tap for now. */
 function isViewOff(): boolean {
   return getViewAlert().closest('.pointer-events-none') !== null;
@@ -465,13 +369,6 @@ async function settleUntilRefused(count: number): Promise<void> {
   await settleUntil(
     () => screen.queryAllByRole('button', { name: DISMISS }).length === count,
   );
-}
-
-/** Moves the fake clock on, and has React draw what that changed. */
-function passTime(ms: number): void {
-  act(() => {
-    vi.advanceTimersByTime(ms);
-  });
 }
 
 /**
@@ -787,6 +684,36 @@ describe('GroceryView before the list', () => {
     },
   );
 
+  // Without either one, it can't tell that this device is on a trip.
+  it.each(['stores', 'trip'] as const)(
+    'shows only that the list is loading, and never the whole list, while it waits for the %s of a device on a trip',
+    async (held) => {
+      const app = await createSyncedTestApp(ADD_GROCERIES, [CORNER_MARKET]);
+      await app.actions.startTrip(CORNER_MARKET.id);
+      const release = holdMetaRow(app.db, held);
+      const onRead = vi.fn<() => void>();
+      const { container } = renderInApp(
+        <>
+          <GroceryView layout="phone" />
+          <ListRead onRead={onRead} />
+          <DeviceRead onRead={onRead} />
+        </>,
+        app,
+      );
+      const watch = watchText(container);
+      await waitFor(() => {
+        expect(onRead).toHaveBeenCalledTimes(2);
+      });
+
+      release();
+
+      await screen.findByRole('heading', { name: 'Shopping at Corner Market' });
+      expect(
+        watch.stop().filter((text) => !text.includes('Shopping at')),
+      ).toEqual([LOADING]);
+    },
+  );
+
   it.each([
     { layout: 'phone', name: 'phone', level: 2 },
     { layout: 'wall', name: 'wall', level: 3 },
@@ -867,7 +794,7 @@ describe('GroceryView with the list', () => {
 
     await waitFor(() => {
       expect(container.textContent).toBe(
-        `Synced just now.${ADD_AN_ITEM}${EMPTY}`,
+        `Synced just now.${ADD_AN_ITEM}${GO_SHOPPING}${EMPTY}`,
       );
     });
   });
@@ -891,8 +818,8 @@ describe('GroceryView with the list', () => {
     });
 
     expect({ before, after: container.textContent }).toEqual({
-      before: `Synced just now.${ADD_AN_ITEM}${EMPTY}`,
-      after: `Synced 3 min ago.${ADD_AN_ITEM}${EMPTY}`,
+      before: `Synced just now.${ADD_AN_ITEM}${GO_SHOPPING}${EMPTY}`,
+      after: `Synced 3 min ago.${ADD_AN_ITEM}${GO_SHOPPING}${EMPTY}`,
     });
   });
 
@@ -1856,7 +1783,7 @@ describe('GroceryView editing an item', () => {
       within(categoryOf(sheet))
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(CATEGORY_LABELS);
+    ).toEqual(EVERY_CATEGORY);
   });
 
   it.each([

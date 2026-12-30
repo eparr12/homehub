@@ -15,6 +15,7 @@ import type { NewItem } from './grocery-actions.ts';
 import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
+import type { LocalStore } from './local-store.ts';
 import type { KeptPhoto } from './photo-list.ts';
 import { createTestAppData } from './test-app-data.ts';
 import {
@@ -38,9 +39,11 @@ import { usePhotoUploads } from './use-photo-uploads.ts';
 import { usePhotos } from './use-photos.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
 import { useStaples } from './use-staples.ts';
+import { useStores } from './use-stores.ts';
 import { useSyncStatus } from './use-sync-status.ts';
 import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
+import { useTrip } from './use-trip.ts';
 import { useTryAgain } from './use-try-again.ts';
 import { useWallPhotoLoader } from './use-wall-photo-loader.ts';
 import { useWeatherAnswer } from './use-weather-answer.ts';
@@ -155,6 +158,38 @@ const WIPES_STAPLE_FROM_A_NEWER_SERVER: LocalStaple = {
   category: 'baby',
   placement: 'seasonal',
   everyDays: 9,
+};
+
+// The server's stores. By name they're Bakery, Corner, Épicerie, Farm: neither
+// the order of their IDs, which is the order here, nor that of the letters'
+// codes, which puts the lowercase one after Farm Stand and the accented one
+// last.
+const FARM_STAND: LocalStore = {
+  id: '01a21c02-1d5a-7c40-9e83-5b7f2a0c6d19',
+  name: 'Farm Stand',
+  aisleOrder: ['produce', 'dairy'],
+  isDeleted: false,
+};
+const CORNER_MARKET: LocalStore = {
+  ...FARM_STAND,
+  id: '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816',
+  name: 'Corner Market',
+};
+const EPICERIE: LocalStore = {
+  ...FARM_STAND,
+  id: '01a21c05-3c7e-7f21-8a4d-9d0b6e1f5c38',
+  name: 'Épicerie Verte',
+};
+const BAKERY_OUTLET: LocalStore = {
+  ...FARM_STAND,
+  id: '01a21c06-8b2f-7d93-b5c1-2e4a7f9d0b56',
+  name: 'bakery outlet',
+};
+const OLD_MARKET_REMOVED: LocalStore = {
+  ...FARM_STAND,
+  id: '01a21c07-5e9d-7a68-8f3b-4c1d8e6a2f74',
+  name: 'Old Market',
+  isDeleted: true,
 };
 
 // No field at a value that a fixed one in the code would match by chance.
@@ -641,6 +676,94 @@ describe('useStaples', () => {
   });
 });
 
+describe('useStores', () => {
+  it('is undefined until its first read, then empty, and then every store that a sync brings but the removed one, by name as we read it', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useStores);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+    const beforeTheSync = result.current;
+    app.server.putStore(FARM_STAND);
+    app.server.putStore(CORNER_MARKET);
+    app.server.putStore(EPICERIE);
+    app.server.putStore(BAKERY_OUTLET);
+    app.server.putStore(OLD_MARKET_REMOVED);
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toEqual([
+        BAKERY_OUTLET,
+        CORNER_MARKET,
+        EPICERIE,
+        FARM_STAND,
+      ]);
+    });
+    expect({ first, beforeTheSync }).toEqual({
+      first: undefined,
+      beforeTheSync: [],
+    });
+  });
+
+  it('shows a new store in its place, and leaves out a removed one, as soon as an action has queued it, before any sync', async () => {
+    const app = createTestAppData();
+    app.server.putStore(FARM_STAND);
+    app.server.putStore(OLD_MARKET_REMOVED);
+    await app.syncOnce();
+    await setUpDevice(app.db);
+    const { result } = renderWithData(app, useStores);
+    await waitFor(() => {
+      expect(result.current).toEqual([FARM_STAND]);
+    });
+
+    await app.actions.addStore({
+      name: 'Corner Market',
+      aisleOrder: ['bakery'],
+    });
+    const added: LocalStore = {
+      id: testId(1),
+      name: 'Corner Market',
+      aisleOrder: ['bakery'],
+      isDeleted: false,
+    };
+    await waitFor(() => {
+      expect(result.current).toEqual([added, FARM_STAND]);
+    });
+    await app.actions.deleteStore(FARM_STAND.id);
+
+    await waitFor(() => {
+      expect(result.current).toEqual([added]);
+    });
+  });
+});
+
+describe('useTrip', () => {
+  it('is undefined until its first read, null with no trip on, then the trip once one starts, and null again once it ends', async () => {
+    const app = createTestAppData();
+    const { result } = renderWithData(app, useTrip);
+    const first = result.current;
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+
+    await app.actions.startTrip(CORNER_MARKET.id);
+    await waitFor(() => {
+      expect(result.current).toEqual({
+        storeId: CORNER_MARKET.id,
+        startedAt: CLOCK_START,
+      });
+    });
+    await app.actions.endTrip();
+
+    await waitFor(() => {
+      expect(result.current).toBeNull();
+    });
+    expect(first).toBeUndefined();
+  });
+});
+
 describe('useThemeKey', () => {
   it('is undefined until its first read, and then null while no answer is kept', async () => {
     const app = createTestAppData();
@@ -1047,6 +1170,8 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useTryAgain', useHook: useTryAgain },
     { name: 'useItemName', useHook: () => useItemName(MILK.id) },
     { name: 'useStaples', useHook: useStaples },
+    { name: 'useStores', useHook: useStores },
+    { name: 'useTrip', useHook: useTrip },
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'usePhotos', useHook: usePhotos },

@@ -26,25 +26,33 @@ export interface CategoryGroup<Entry> {
 }
 
 /**
- * The category an item is listed under: its own, when it's exactly one of
- * this version's keys, and other for anything else, such as a newer server's
- * category, which the item keeps. Matched against GROCERY_CATEGORIES, never
- * looked up in CATEGORY_LABELS, where what every object inherits, such as
- * toString, would pass for a key.
+ * Whether the text is exactly one of this version's keys. Matched against
+ * GROCERY_CATEGORIES, never looked up in CATEGORY_LABELS, where what every
+ * object inherits, such as toString, would pass for a key.
  */
-export function listedCategory(category: string): GroceryCategory {
-  return GROCERY_CATEGORIES.find((key) => key === category) ?? 'other';
+export function isCategory(key: string): key is GroceryCategory {
+  return GROCERY_CATEGORIES.some((category) => category === key);
 }
 
 /**
- * Items or staples by the category they're listed under, in
- * GROCERY_CATEGORIES' order, each category's in the order given, and no
- * category without one.
+ * The category an item is listed under: its own, when it's one that this
+ * version knows, and other for anything else, such as a newer server's
+ * category, which the item keeps.
+ */
+export function listedCategory(category: string): GroceryCategory {
+  return isCategory(category) ? category : 'other';
+}
+
+/**
+ * Items or staples by the category they're listed under, in the order of the
+ * categories given, or in GROCERY_CATEGORIES' without one, each category's in
+ * the order given, and no category without one.
  */
 export function groupByCategory<Entry extends { readonly category: string }>(
   entries: readonly Entry[],
+  order: readonly GroceryCategory[] = GROCERY_CATEGORIES,
 ): CategoryGroup<Entry>[] {
-  return GROCERY_CATEGORIES.flatMap((category) => {
+  return order.flatMap((category) => {
     const items = entries.filter(
       (entry) => listedCategory(entry.category) === category,
     );

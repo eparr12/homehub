@@ -4,12 +4,15 @@ import {
   nameSchema,
   notesSchema,
 } from '../../../shared/grocery/fields.ts';
+import type { LocalStore } from '../../data/local-store.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
 import { CategoryField } from './CategoryField.tsx';
 import { BUTTON, FIELD } from './controls.ts';
 import { useGroceryLayout, useLayoutStyles } from './layout.ts';
 import { NameField } from './NameField.tsx';
 import { QuantityStepper } from './QuantityStepper.tsx';
+import { StoreField } from './StoreField.tsx';
+import { findStore } from './trip-view.ts';
 import type { ActionRunner } from './use-action-runner.ts';
 
 const FIRST_CATEGORY = GROCERY_CATEGORIES[0];
@@ -17,6 +20,8 @@ const FIRST_CATEGORY = GROCERY_CATEGORIES[0];
 const FIRST_QUANTITY = 1;
 
 interface AddItemFormProps {
+  /** The stores that an item can be for. */
+  readonly stores: readonly LocalStore[];
   /** The view's runner, so that why an add didn't go through shows in the view's alert. */
   readonly run: ActionRunner['run'];
   /** The name as typed so far. The view's, because on the wall it's the staples' search too. */
@@ -26,22 +31,32 @@ interface AddItemFormProps {
 
 /**
  * Adds an item: its name, its category, of which the list's first comes
- * first, how many, and notes, each limited as the shared schemas limit it.
- * Submitting focuses the name. A name that nameSchema refuses, empty or
- * spaces alone, adds nothing and asks for one; any other runs addItem with
- * the name as the schema trimmed it. While that add is out, a submit does
- * nothing more, so a second tap or a held Enter adds the item once. After an
- * add that went through, the form says what it added and starts again, but
- * keeps the category, since the next item is often from the same aisle; after
- * one that didn't, everything typed stays. On the phone it's a sheet that a
- * tap opens, so the name takes focus as it mounts; on the wall it's there
- * from the start, its five controls on one row, and takes none.
+ * first, its store once there's one to pick, how many, and notes, each limited
+ * as the shared schemas limit it. Submitting focuses the name. A name that
+ * nameSchema refuses, empty or spaces alone, adds nothing and asks for one;
+ * any other runs addItem with the name as the schema trimmed it. While that
+ * add is out, a submit does nothing more, so a second tap or a held Enter adds
+ * the item once. After an add that went through, the form says what it added
+ * and starts again, but keeps the category, since the next item is often from
+ * the same aisle. It doesn't keep the store: the wall's form stays open for
+ * weeks, and with the last store still in it, the next item would be missing
+ * from every trip to another. After an add that didn't go through, everything
+ * typed stays. On the phone it's a sheet that a tap opens, so the name takes
+ * focus as it mounts; on the wall it's there from the start, its controls on
+ * one row, and takes none.
  */
-export function AddItemForm({ run, name, onNameChange }: AddItemFormProps) {
+export function AddItemForm({
+  stores,
+  run,
+  name,
+  onNameChange,
+}: AddItemFormProps) {
   const actions = useGroceryActions();
   const layout = useGroceryLayout();
   const styles = useLayoutStyles();
   const [category, setCategory] = useState<string>(FIRST_CATEGORY);
+  // The picked store's ID, or undefined for any.
+  const [storeId, setStoreId] = useState<string>();
   const [quantity, setQuantity] = useState(FIRST_QUANTITY);
   const [notes, setNotes] = useState('');
   const [isNameMissing, setIsNameMissing] = useState(false);
@@ -72,7 +87,15 @@ export function AddItemForm({ run, name, onNameChange }: AddItemFormProps) {
     if (!itemName.success) return;
     setIsAdding(true);
     const isAdded = await run(() =>
-      actions.addItem({ name: itemName.data, category, quantity, notes }),
+      actions.addItem({
+        name: itemName.data,
+        category,
+        quantity,
+        notes,
+        // As the field shows it: one that was removed since it was picked is
+        // any store there.
+        storeId: findStore(stores, storeId)?.id,
+      }),
     );
     // In one batch with the reset below after an add that went through; after
     // one that didn't, alone, so that a tap can try again.
@@ -80,6 +103,7 @@ export function AddItemForm({ run, name, onNameChange }: AddItemFormProps) {
     if (!isAdded) return;
     setAdded(itemName.data);
     onNameChange('');
+    setStoreId(undefined);
     setQuantity(FIRST_QUANTITY);
     setNotes('');
   };
@@ -93,18 +117,24 @@ export function AddItemForm({ run, name, onNameChange }: AddItemFormProps) {
         // view's alert.
         void add();
       }}
-      className={styles.addForm}
+      className={stores.length > 0 ? styles.addFormWithStore : styles.addForm}
     >
       <Heading id={headingId} className={styles.heading}>
         Add an item
       </Heading>
       <NameField
+        of="item"
         ref={nameRef}
         value={name}
         onChange={onNameChange}
         isMissing={isNameMissing}
       />
-      <CategoryField value={category} onChange={setCategory} />
+      {/* There without a store too, so that Category stays the same element,
+          with its list open, as the first store comes. */}
+      <div className={styles.categoryAndStore}>
+        <CategoryField value={category} onChange={setCategory} />
+        <StoreField value={storeId} stores={stores} onChange={setStoreId} />
+      </div>
       <QuantityStepper value={quantity} onChange={setQuantity} />
       <div className="flex flex-col gap-1">
         <label htmlFor={notesId} className="font-semibold">
