@@ -1928,6 +1928,40 @@ describe('push, for a store', () => {
     },
   );
 
+  // A push whose answer was lost goes out again with the same mutation IDs
+  // (SYNC-4). Looked at afresh, the rename would go through now that the store
+  // is there, and the AddStore would be store-exists.
+  it('answers a retry of its changes as before, the refused one with its reason, and changes no store', async () => {
+    const { db, storesRepo, service, notices } = await openService();
+    const batch = [RENAME_MARKET, ADD_MARKET, PUT_MARKET_IN_ORDER];
+    service.push(batch, ACTOR);
+    const before = {
+      stores: storesRepo.listChangedSince(0),
+      records: records(db),
+    };
+
+    const retry = service.push(batch, ACTOR);
+
+    expect({
+      retry,
+      stores: storesRepo.listChangedSince(0),
+      records: records(db),
+      notices: notices.length,
+    }).toEqual({
+      retry: {
+        syncVersion: 2,
+        results: [
+          { status: 'rejected', reason: 'store-not-found' },
+          DUPLICATE,
+          DUPLICATE,
+        ],
+        changes: 0,
+      },
+      ...before,
+      notices: 1,
+    });
+  });
+
   // Its AddStore may have been refused, or still wait on another phone, and
   // someone may have removed the store meanwhile. A refusal here would hide the
   // item from the list for that.
