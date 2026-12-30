@@ -1,10 +1,8 @@
 import { useIsOffline } from '../../data/connectivity.ts';
 import type { SyncStopReason } from '../../data/sync-manager.ts';
 import { useNow } from '../../data/use-now.ts';
-import {
-  type SyncStatus as SyncStanding,
-  useSyncStatus,
-} from '../../data/use-sync-status.ts';
+import type { SyncStatus as SyncStanding } from '../../data/use-sync-status.ts';
+import { useTryAgain } from '../../data/use-try-again.ts';
 import { BUTTON } from './controls.ts';
 import { describeStop, describeSync } from './describe.ts';
 import { useLayoutStyles } from './layout.ts';
@@ -14,8 +12,8 @@ import { useLayoutStyles } from './layout.ts';
 const STATUS_REFRESH_MS = 60_000;
 
 interface SyncStatusProps {
-  /** Called on a tap on Try again. */
-  readonly onTryAgain: () => void;
+  /** Where the sync stands, or undefined until it's first read. */
+  readonly status: SyncStanding | undefined;
 }
 
 /**
@@ -24,21 +22,18 @@ interface SyncStatusProps {
  * page from the start, empty while the sync runs, because a screen reader
  * reads out what fills a live region that's already there.
  */
-export function SyncStatus({ onTryAgain }: SyncStatusProps) {
-  const status = useSyncStatus();
+export function SyncStatus({ status }: SyncStatusProps) {
   return (
     <div>
       <div role="alert">
-        {status?.stopped !== undefined && (
-          <SyncStop stop={status.stopped} onTryAgain={onTryAgain} />
-        )}
+        {status?.stopped !== undefined && <SyncStop stop={status.stopped} />}
       </div>
       <SyncLine status={status} />
     </div>
   );
 }
 
-interface SyncStopProps extends SyncStatusProps {
+interface SyncStopProps {
   readonly stop: SyncStopReason;
 }
 
@@ -46,7 +41,8 @@ interface SyncStopProps extends SyncStatusProps {
  * Why the sync has stopped; the request's ID, when the server gave one, which
  * finds its line in the server's log; and Try again.
  */
-function SyncStop({ stop, onTryAgain }: SyncStopProps) {
+function SyncStop({ stop }: SyncStopProps) {
+  const tryAgain = useTryAgain();
   const styles = useLayoutStyles();
   return (
     <div className="mb-4 flex flex-col items-start gap-2">
@@ -58,7 +54,9 @@ function SyncStop({ stop, onTryAgain }: SyncStopProps) {
       )}
       <button
         type="button"
-        onClick={onTryAgain}
+        onClick={() => {
+          tryAgain();
+        }}
         className={`${BUTTON} ${styles.target}`}
       >
         Try again

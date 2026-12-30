@@ -2,7 +2,6 @@ import { useId } from 'react';
 import type { RejectedChange } from '../../data/grocery-db.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
 import { useItemName } from '../../data/use-item-name.ts';
-import { useRejectedChanges } from '../../data/use-rejected-changes.ts';
 import { QUIET_BUTTON } from './controls.ts';
 import { describeRejected } from './describe.ts';
 import { useLayoutStyles } from './layout.ts';
@@ -12,6 +11,8 @@ import type { ActionRunner } from './use-action-runner.ts';
 const DISMISSED = { ok: true } as const;
 
 interface RejectedChangesProps {
+  /** The changes the server refused, or undefined until they're first read. */
+  readonly changes: readonly RejectedChange[] | undefined;
   /** The view's runner, so that a dismissal the device couldn't save shows in the view's alert. */
   readonly run: ActionRunner['run'];
 }
@@ -22,8 +23,7 @@ interface RejectedChangesProps {
  * while there are none, or until they're read. No change has a retry: every
  * reason the server gives is final (SYNC-9).
  */
-export function RejectedChanges({ run }: RejectedChangesProps) {
-  const changes = useRejectedChanges();
+export function RejectedChanges({ changes, run }: RejectedChangesProps) {
   const headingId = useId();
   const styles = useLayoutStyles();
   if (changes === undefined || changes.length === 0) return null;

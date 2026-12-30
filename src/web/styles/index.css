@@ -31,9 +31,10 @@
  * For a view that takes another's place, or shows again: no tap for its first
  * half second, so that a quick second tap on whatever brought it lands on
  * nothing. It begins each time the view is drawn anew, also after hidden, and
- * neither the focus nor a key feels it. GroceryView.tsx puts it on the whole view
- * too, for as long (SETTLES_FOR_MS), once something above the list leaves with a
- * tap.
+ * neither the focus nor a key feels it. PhoneLayout.tsx puts it on the phone's
+ * view too, as the prompt for a new version moves that down. It plays once for as
+ * long as the class stays, so GroceryView.tsx, whose list can move again within
+ * the half second, keeps count of it instead (SETTLES_FOR_MS).
  */
 @theme inline {
   --animate-settle: settle 0.5s;

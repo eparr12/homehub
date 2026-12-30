@@ -52,8 +52,8 @@ const JUST_BEFORE_THE_REFRESH_MS = 59_999;
 const THE_LAST_MS = 1;
 // A tapped row stays in its place for a second after the last tap on any, and
 // for half a second another tap on it is the same one: a millisecond short of
-// each, as literals too. The view takes no tap for that half second either, once
-// something above the list has left with one.
+// each, as literals too. The whole view takes no tap for as long as that half
+// second, once what stands above the list has changed.
 const JUST_BEFORE_THE_ROWS_MOVE_MS = 999;
 const JUST_BEFORE_ANOTHER_TAP_MS = 499;
 // How long a test on the real clock waits for a tapped row to move: longer than
@@ -445,6 +445,11 @@ function settles(element: HTMLElement): boolean {
   return element.closest('.animate-settle') !== null;
 }
 
+/** Whether the whole view takes no tap for now. */
+function isViewOff(): boolean {
+  return getViewAlert().closest('.pointer-events-none') !== null;
+}
+
 /** Waits for a section that shows only once a row that was tapped has moved. */
 async function findSectionOnceRowsMove(name: string): Promise<void> {
   await screen.findByRole('region', { name }, { timeout: ROWS_MOVE_LIMIT_MS });
@@ -453,6 +458,13 @@ async function findSectionOnceRowsMove(name: string): Promise<void> {
 /** Waits on the fake clock until the button with that name shows. */
 async function settleUntilButton(name: string): Promise<void> {
   await settleUntil(() => screen.queryByRole('button', { name }) !== null);
+}
+
+/** Waits on the fake clock until that many refused changes show, each with its Dismiss. */
+async function settleUntilRefused(count: number): Promise<void> {
+  await settleUntil(
+    () => screen.queryAllByRole('button', { name: DISMISS }).length === count,
+  );
 }
 
 /** Moves the fake clock on, and has React draw what that changed. */
@@ -474,6 +486,43 @@ async function openOnAFakeClock(layout: GroceryLayout): Promise<TestAppData> {
     () => screen.queryByRole('region', { name: 'Dairy' }) !== null,
   );
   return app;
+}
+
+/** Changes what stands above the list, and answers once that has been drawn. */
+type Step = (app: TestAppData) => Promise<void> | void;
+
+/** Has the server refuse a pull, which stops the sync. */
+async function stopTheSync({ server, syncOnce }: TestAppData): Promise<void> {
+  server.answerNext('pull', REFUSED_WITH_AN_ID);
+  await syncOnce();
+  await settleUntilButton(TRY_AGAIN);
+}
+
+/**
+ * Has the server refuse two changes made here. Two, because a rule that asks
+ * only whether there are any would pass with one.
+ */
+async function haveTwoChangesRefused({
+  actions,
+  server,
+  syncOnce,
+}: TestAppData): Promise<void> {
+  await actions.setQuantity(ADD_YOGURT.itemId, 3);
+  await actions.editNotes(ADD_APPLES.itemId, 'Honeycrisp');
+  server.refuse(testId(1), 'item-on-hold');
+  server.refuse(testId(2), 'item-on-hold');
+  await syncOnce();
+  await settleUntilRefused(2);
+}
+
+/**
+ * Taps the row of an item that another tab of the app has just removed, before
+ * this one's list has redrawn without it, which the alert then says.
+ */
+async function bringTheAlert({ actions }: TestAppData): Promise<void> {
+  await actions.deleteItem(ADD_YOGURT.itemId);
+  tapRow(YOGURT_ROW);
+  await settleUntil(() => getViewAlert().textContent !== '');
 }
 
 /**
@@ -1165,78 +1214,104 @@ describe("GroceryView as a view takes another's place", () => {
   });
 });
 
-describe('GroceryView as something above the list leaves with a tap', () => {
-  it.each([
+describe('GroceryView as what stands above the list changes', () => {
+  it.each<{ change: string; first?: Step; make: Step }>([
+    { change: 'the sync has stopped', make: stopTheSync },
     {
-      tapped: 'Dismiss',
-      bring: async ({ actions, server, syncOnce }: TestAppData) => {
-        await actions.setQuantity(ADD_YOGURT.itemId, 3);
-        server.refuse(testId(1), 'item-on-hold');
-        await syncOnce();
-        await settleUntilButton(DISMISS);
-      },
-      tap: () => {
-        fireEvent.click(screen.getByRole('button', { name: DISMISS }));
-      },
-    },
-    {
-      tapped: 'Try again',
-      bring: async ({ server, syncOnce }: TestAppData) => {
-        server.answerNext('pull', REFUSED_WITH_AN_ID);
-        await syncOnce();
-        await settleUntilButton(TRY_AGAIN);
-      },
-      tap: () => {
+      change: 'Try again has started it',
+      first: stopTheSync,
+      make: () => {
         fireEvent.click(screen.getByRole('button', { name: TRY_AGAIN }));
       },
     },
     {
-      tapped: 'a row under the alert',
-      // Another tab of the app removes Yogurt, and the tap on it comes before
-      // this one's list has redrawn without it.
-      bring: async ({ actions }: TestAppData) => {
-        await actions.deleteItem(ADD_YOGURT.itemId);
-        tapRow(YOGURT_ROW);
-        await settleUntil(() => getViewAlert().textContent !== '');
+      change: 'the server has refused two changes',
+      make: haveTwoChangesRefused,
+    },
+    {
+      change: 'one of the two is dismissed',
+      first: haveTwoChangesRefused,
+      make: async () => {
+        const [dismiss] = screen.getAllByRole('button', { name: DISMISS });
+        if (dismiss === undefined) throw new Error('There is no Dismiss');
+        fireEvent.click(dismiss);
+        await settleUntilRefused(1);
       },
-      tap: () => {
+    },
+    { change: 'the alert has come', make: bringTheAlert },
+    {
+      // A longer sentence takes another line, which moves the list too.
+      change: 'the alert says something else',
+      first: bringTheAlert,
+      make: async ({ db }) => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        // As a full disk would refuse the change's outbox entry.
+        db.outbox.hook('creating', () => {
+          throw new Error('The disk is full');
+        });
         tapRow(SPINACH_ROW);
+        await settleUntil(() => getViewAlert().textContent === NOT_SAVED);
+      },
+    },
+    {
+      change: 'the alert has left with a check-off',
+      first: bringTheAlert,
+      make: async () => {
+        tapRow(SPINACH_ROW);
+        await settleUntil(() => getViewAlert().textContent === '');
       },
     },
   ])(
-    'has the whole view take no tap until half a second after the one on $tapped',
-    async ({ bring, tap }) => {
-      await bring(await openOnAFakeClock('phone'));
-      const before = settles(getViewAlert());
+    'has the whole view take no tap for half a second once $change',
+    async ({ first, make }) => {
+      const app = await openOnAFakeClock('phone');
+      await first?.(app);
+      // What came first has had its own half second.
+      passTime(JUST_BEFORE_ANOTHER_TAP_MS + THE_LAST_MS);
+      const before = isViewOff();
 
-      tap();
+      await make(app);
 
-      const rightAfter = settles(getViewAlert());
+      const onceDrawn = isViewOff();
       passTime(JUST_BEFORE_ANOTHER_TAP_MS);
-      const justBefore = settles(getViewAlert());
+      const justBefore = isViewOff();
       passTime(THE_LAST_MS);
-      expect({
-        before,
-        rightAfter,
-        justBefore,
-        after: settles(getViewAlert()),
-      }).toEqual({
+      expect({ before, onceDrawn, justBefore, after: isViewOff() }).toEqual({
         before: false,
-        rightAfter: true,
+        onceDrawn: true,
         justBefore: true,
         after: false,
       });
     },
   );
 
+  it('takes no tap for half a second from the last of two changes, when the server still refuses after Try again', async () => {
+    const app = await openOnAFakeClock('phone');
+    await stopTheSync(app);
+    app.server.answerNext('pull', REFUSED_WITH_AN_ID);
+    fireEvent.click(screen.getByRole('button', { name: TRY_AGAIN }));
+    // The answer takes most of the first change's half second.
+    passTime(300);
+
+    await settleUntilButton(TRY_AGAIN);
+
+    passTime(JUST_BEFORE_ANOTHER_TAP_MS);
+    const justBefore = isViewOff();
+    passTime(THE_LAST_MS);
+    expect({ justBefore, after: isViewOff() }).toEqual({
+      justBefore: true,
+      after: false,
+    });
+  });
+
   it('takes the next tap at once after a check-off with nothing above the list to leave', async () => {
     await openOnAFakeClock('phone');
 
     tapRow(SPINACH_ROW);
 
-    const rightAfter = settles(getViewAlert());
+    const rightAfter = isViewOff();
     await settleUntil(() => isChecked(SPINACH_ROW));
-    expect({ rightAfter, onceChecked: settles(getViewAlert()) }).toEqual({
+    expect({ rightAfter, onceChecked: isViewOff() }).toEqual({
       rightAfter: false,
       onceChecked: false,
     });

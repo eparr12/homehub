@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet, useMatch } from 'react-router';
 import { FOCUS_RING } from '../components/focus-ring.ts';
 import { OfflineBadge } from '../components/OfflineBadge.tsx';
+import { useAppUpdate } from './AppUpdates.tsx';
 import { OPEN_PHOTO_PATH, PHOTOS_PATH, WALL_PATH } from './paths.ts';
 import { UpdatePrompt } from './UpdatePrompt.tsx';
 
@@ -16,11 +17,14 @@ const LINK_FOCUS_RING = `${FOCUS_RING} focus-visible:-outline-offset-4`;
  * The phone layout: the current view above a bottom navigation, from 360 px
  * wide, with 48 px touch targets (WEB-7, WEB-10). NavLink marks the current
  * view with aria-current, and a new version's prompt sits below the header.
- * An open photo covers the whole screen, so while the address is one's, only
- * the view is in reach.
+ * The prompt moves the view down as it comes in, so main then has
+ * animate-settle, which plays once: no tap for half a second. An open photo
+ * covers the whole screen, so while the address is one's, only the view is in
+ * reach.
  */
 export function PhoneLayout() {
   const isPhotoOpen = useMatch(OPEN_PHOTO_PATH) !== null;
+  const { isReady } = useAppUpdate();
   return (
     <div className="flex min-h-dvh flex-col">
       <header
@@ -42,7 +46,7 @@ export function PhoneLayout() {
       <div inert={isPhotoOpen}>
         <UpdatePrompt />
       </div>
-      <main className="flex-1 px-4 py-2">
+      <main className={`flex-1 px-4 py-2 ${isReady ? 'animate-settle' : ''}`}>
         <Outlet />
       </main>
       <nav
