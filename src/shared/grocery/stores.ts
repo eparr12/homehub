@@ -4,8 +4,9 @@ import type { RejectionReason } from './reducer.ts';
 /**
  * A store that we shop at, as the server's pull sends it. Its order is text,
  * and not this version's categories, so that a device's copy of a store that a
- * newer server sent is one too (local-store.ts), which an interface, unlike
- * this alias, would never be assignable to.
+ * newer server sent is one too (local-store.ts). It's an alias because a store
+ * that a device adds goes among those copies, whose type allows any further
+ * field, and TypeScript takes no interface for such a type.
  */
 export type Store = Readonly<{
   id: string;
