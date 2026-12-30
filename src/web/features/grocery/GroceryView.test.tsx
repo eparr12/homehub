@@ -1557,7 +1557,7 @@ describe('GroceryView when something goes wrong', () => {
 
     expect({
       isUnderTheLine: comesBefore(
-        screen.getByText('Synced just now.'),
+        await screen.findByText('Synced just now.'),
         section,
       ),
       isAboveTheAlert: comesBefore(section, getViewAlert()),

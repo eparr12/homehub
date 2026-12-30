@@ -855,6 +855,7 @@ describe('the note of a removed photo', () => {
   it('puts the photo back, goes, and leaves the focus on its thumbnail', async () => {
     const { sent } = await openGallery([photo(1), photo(2), photo(3)]);
     await removeFromGrid(2);
+    await waitForGrid([3, 1]);
 
     tap(PUT_BACK);
     await waitForGrid([3, 2, 1]);
@@ -877,6 +878,7 @@ describe('the note of a removed photo', () => {
     await openGallery([photo(1)]);
 
     await removeFromGrid(1);
+    await waitForGrid([]);
 
     expect({ status: readStatus(), inReach: readReach() }).toEqual({
       status: NO_PHOTOS,
@@ -898,6 +900,7 @@ describe('the note of a removed photo', () => {
   it('gives the focus to the photo that it puts back, also when another has been open since', async () => {
     await openGallery([photo(1), photo(2)]);
     await removeFromGrid(1);
+    await waitForGrid([2]);
     await openFromGrid(2);
     tap(CLOSE);
     await waitForClosed();
@@ -940,6 +943,7 @@ describe('the note of a removed photo', () => {
   it("stays when Put back doesn't go through, and says so until it does", async () => {
     const gallery = await openGallery([photo(1), photo(2)]);
     await removeFromGrid(1);
+    await waitForGrid([2]);
     gallery.endWith('no-answer');
 
     tap(PUT_BACK);
