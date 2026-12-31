@@ -627,6 +627,27 @@ describe('bumpSyncVersion', () => {
   });
 });
 
+describe('readSyncVersion', () => {
+  it('returns 0 on a new database and then the version of the last bump, and bumps nothing itself', async () => {
+    const { repo } = await openRepo();
+
+    const versions = [repo.readSyncVersion()];
+    repo.bumpSyncVersion();
+    repo.bumpSyncVersion();
+    versions.push(repo.readSyncVersion(), repo.readSyncVersion());
+
+    expect(versions).toEqual([0, 2, 2]);
+  });
+
+  // An event must never carry an undefined version.
+  it('throws when sync_state has no row', async () => {
+    const { db, repo } = await openRepo();
+    db.prepare('DELETE FROM sync_state').run();
+
+    expect(() => repo.readSyncVersion()).toThrow('sync_state has no row');
+  });
+});
+
 describe('findMutation', () => {
   it('returns undefined for a mutation ID that was never recorded', async () => {
     const { repo } = await openRepo();

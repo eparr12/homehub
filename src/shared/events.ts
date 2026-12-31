@@ -1,7 +1,8 @@
 /**
- * The name of the event that tells a device the grocery list has changed:
- * the server writes it on every open stream after a push that changed an
- * item, and the app pulls when it hears it (ADR-0005, SYNC-7).
+ * The name of the event that tells a device to pull: the server writes it on
+ * every open stream after a push that changed the grocery list, and once one of
+ * us starts shopping or stops, because a pull brings that too (ADR-0005,
+ * SYNC-7).
  */
 export const CHANGED_EVENT = 'changed';
 

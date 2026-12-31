@@ -72,13 +72,11 @@ export function createGroceryRoutes(service: GroceryService) {
       }),
       (c) => {
         const { since, catalogSince, storesSince } = c.req.valid('query');
-        const { items, cursor, hasMore, catalog, stores } = service.pull(
-          since,
-          catalogSince,
-          storesSince,
-        );
+        const { items, cursor, hasMore, catalog, stores, shoppingSession } =
+          service.pull(since, catalogSince, storesSince);
         // For a pull that didn't ask for the staples or the stores, both pino
-        // and JSON leave out what's undefined.
+        // and JSON leave out what's undefined, and JSON the session while
+        // nobody is shopping.
         c.set(
           'log',
           c.get('log').child({
@@ -90,7 +88,10 @@ export function createGroceryRoutes(service: GroceryService) {
             hasMore,
           }),
         );
-        return c.json({ items, cursor, hasMore, catalog, stores }, HTTP_OK);
+        return c.json(
+          { items, cursor, hasMore, catalog, stores, shoppingSession },
+          HTTP_OK,
+        );
       },
     );
 }

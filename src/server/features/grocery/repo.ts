@@ -45,6 +45,11 @@ export interface GroceryRepo {
    * row.
    */
   readonly bumpSyncVersion: () => number;
+  /**
+   * sync_state's version as it stands, which is the last push's, or 0 before
+   * the first. Throws when sync_state has no row.
+   */
+  readonly readSyncVersion: () => number;
   /** The result recorded for a mutation, or undefined when there's none. */
   readonly findMutation: (mutationId: string) => MutationResult | undefined;
   /** Records a mutation's result; a second record of its ID throws (SYNC-4). */
@@ -190,6 +195,8 @@ export const ANY_ITEM_CHANGED_SINCE_SQL = `
 const BUMP_SYNC_VERSION_SQL = `
   UPDATE sync_state SET version = version + 1 WHERE id = 1 RETURNING version`;
 
+const READ_SYNC_VERSION_SQL = 'SELECT version FROM sync_state WHERE id = 1';
+
 const SELECT_MUTATION_SQL = `
   SELECT status, reason FROM processed_mutations WHERE mutation_id = ?`;
 
@@ -220,6 +227,7 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
     ANY_ITEM_CHANGED_SINCE_SQL,
   );
   const bumpVersion = db.prepare<[], SyncStateRow>(BUMP_SYNC_VERSION_SQL);
+  const selectVersion = db.prepare<[], SyncStateRow>(READ_SYNC_VERSION_SQL);
   const selectMutation = db.prepare<[string], MutationRow>(SELECT_MUTATION_SQL);
   const insertMutation = db.prepare<ProcessedMutationRow>(INSERT_MUTATION_SQL);
   return {
@@ -242,6 +250,12 @@ export function createGroceryRepo(db: Database.Database): GroceryRepo {
         // undefined version, so this is a bug, not an outcome (TS-7).
         throw new Error('sync_state has no row to bump');
       }
+      return row.version;
+    },
+    readSyncVersion: () => {
+      const row = selectVersion.get();
+      // A bug, for the same reason (TS-7).
+      if (row === undefined) throw new Error('sync_state has no row to read');
       return row.version;
     },
     findMutation: (mutationId) => {

@@ -14,13 +14,13 @@ const OPENED = ': open\n\n';
 const HEARTBEAT = ': heartbeat\n\n';
 
 /**
- * Holds the open event streams and tells them when the grocery list or the
- * photos have changed.
+ * Holds the open event streams and tells them when the grocery list, who's
+ * shopping or the photos have changed.
  */
 export interface ChangeNotifier {
   /**
    * Writes every open stream one CHANGED_EVENT, `changed`, whose data is the
-   * version, as digits and nothing else (SYNC-7).
+   * version of the last push, as digits and nothing else (SYNC-7).
    */
   readonly notifyChanged: (syncVersion: number) => void;
   /**

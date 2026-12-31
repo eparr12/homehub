@@ -10,6 +10,7 @@ import {
 } from '../../../shared/grocery/item.ts';
 import type { Staple } from '../../../shared/grocery/staples.ts';
 import type { Store } from '../../../shared/grocery/stores.ts';
+import type { ShoppingSession } from '../../../shared/shopping.ts';
 import { countIds, openMigratedDatabase, testId } from '../../test-support.ts';
 import {
   type CatalogRepo,
@@ -24,6 +25,7 @@ import {
 import {
   createGroceryService,
   type GroceryService,
+  type GroceryServiceDependencies,
   PULL_PAGE_SIZE,
 } from './service.ts';
 import { createStoresRepo, type StoresRepo } from './stores-repo.ts';
@@ -492,6 +494,13 @@ const MARKET: Store = {
   isDeleted: false,
 };
 
+// As the shopping feature gives it.
+const SESSION: ShoppingSession = {
+  id: '01a222eb-b5a9-7c4d-8f16-2b9e0a7d5c38',
+  storeId: MARKET.id,
+  expiresAt: '2026-11-28T18:10:02.537Z',
+};
+
 const APPLIED = { status: 'applied' } as const;
 const DUPLICATE = { status: 'duplicate' } as const;
 const INVALID = { status: 'rejected', reason: 'invalid-mutation' } as const;
@@ -509,6 +518,14 @@ interface PageSummary {
 /** A version the service told onChanged, and whether a transaction was open. */
 interface Notice {
   readonly syncVersion: number;
+  readonly inTransaction: boolean;
+}
+
+/** What the service gave renewSession, and whether a transaction was open. */
+interface Renewal {
+  readonly actor: string;
+  readonly devices: readonly string[];
+  readonly at: Temporal.Instant;
   readonly inTransaction: boolean;
 }
 
@@ -550,13 +567,18 @@ function itemFrom(add: AddItem): GroceryItem {
   };
 }
 
-async function openService(): Promise<{
+/** The service on an empty list, while nobody is shopping unless a test says. */
+async function openService(
+  currentSession: GroceryServiceDependencies['currentSession'] = () =>
+    undefined,
+): Promise<{
   readonly db: Database.Database;
   readonly repo: GroceryRepo;
   readonly catalogRepo: CatalogRepo;
   readonly storesRepo: StoresRepo;
   readonly service: GroceryService;
   readonly notices: readonly Notice[];
+  readonly renewals: readonly Renewal[];
 }> {
   const db = await openMigratedDatabase();
   const repo = createGroceryRepo(db);
@@ -566,6 +588,7 @@ async function openService(): Promise<{
   const onChanged = (syncVersion: number): void => {
     notices.push({ syncVersion, inTransaction: db.inTransaction });
   };
+  const renewals: Renewal[] = [];
   return {
     db,
     repo,
@@ -578,9 +601,14 @@ async function openService(): Promise<{
       storesRepo,
       clock: () => PUSHED_AT,
       newId: countIds(),
+      currentSession,
+      renewSession: (push) => {
+        renewals.push({ ...push, inTransaction: db.inTransaction });
+      },
       onChanged,
     }),
     notices,
+    renewals,
   };
 }
 
@@ -985,6 +1013,7 @@ describe('pull, given a catalogSince', () => {
       items: [{ ...NEEDED, storeId: undefined }],
       cursor: 1,
       hasMore: false,
+      shoppingSession: undefined,
     });
   });
 
@@ -1115,6 +1144,7 @@ describe('pull, given a storesSince', () => {
         cursor: 1,
         hasMore: false,
         ...rest,
+        shoppingSession: undefined,
       });
     },
   );
@@ -1130,6 +1160,7 @@ describe('pull, given a storesSince', () => {
       cursor: 1,
       hasMore: false,
       stores: { stores: [MARKET], cursor: 3 },
+      shoppingSession: undefined,
     });
   });
 
@@ -1166,6 +1197,66 @@ describe('pull, given a storesSince', () => {
     ).toEqual([
       { staples: 500, stores: 1, hasMore: true },
       { staples: 1, stores: 0, hasMore: false },
+    ]);
+  });
+});
+
+// Which session is on is the shopping feature's to say. Here: that every pull
+// asks, whatever else it asks for, and carries what it's told.
+describe('pull, while one of us is shopping', () => {
+  it.each([
+    {
+      what: 'the items alone',
+      catalogSince: undefined,
+      storesSince: undefined,
+    },
+    {
+      what: 'the items and the staples',
+      catalogSince: 0,
+      storesSince: undefined,
+    },
+    {
+      what: 'the items and the stores',
+      catalogSince: undefined,
+      storesSince: 0,
+    },
+    { what: 'all three', catalogSince: 0, storesSince: 0 },
+  ])(
+    'answers the session to a pull of $what',
+    async ({ catalogSince, storesSince }) => {
+      const { service } = await openService(() => SESSION);
+
+      const page = service.pull(0, catalogSince, storesSince);
+
+      expect(page.shoppingSession).toEqual(SESSION);
+    },
+  );
+
+  // A pull without a session says that nobody is shopping, so a page in the
+  // middle of a long list has it too.
+  it('answers the session with a page that has more behind it', async () => {
+    const { db, repo, service } = await openService(() => SESSION);
+    storeItems(db, repo, PULL_PAGE_SIZE + 1, 1);
+
+    const { hasMore, shoppingSession } = service.pull(0);
+
+    expect({ hasMore, shoppingSession }).toEqual({
+      hasMore: true,
+      shoppingSession: SESSION,
+    });
+  });
+
+  // It runs out by the clock, and nothing tells of that.
+  it('asks for the session at each pull', async () => {
+    const answers = [undefined, SESSION, undefined];
+    const { service } = await openService(() => answers.shift());
+
+    const pulls = [service.pull(0), service.pull(0), service.pull(0)];
+
+    expect(pulls.map(({ shoppingSession }) => shoppingSession)).toEqual([
+      undefined,
+      SESSION,
+      undefined,
     ]);
   });
 });
@@ -1535,6 +1626,8 @@ describe('push', () => {
       storesRepo: createStoresRepo(db),
       clock,
       newId: countIds(),
+      currentSession: () => undefined,
+      renewSession: () => undefined,
       onChanged: () => undefined,
     });
 
@@ -2305,6 +2398,56 @@ describe('push, telling onChanged', () => {
     );
     expect(notices).toEqual([]);
   });
+});
+
+// Whose push renews a session is the shopping feature's rule. Here: that each
+// push tells it once, whatever becomes of its mutations, because a phone that
+// sends again what it got no answer to is still out there.
+describe('push, telling renewSession', () => {
+  it.each([
+    {
+      what: 'a batch of two devices',
+      earlier: [],
+      batch: [ADD_MILK, ADD_EGGS],
+      devices: ['alex-phone', 'wall'],
+    },
+    {
+      what: 'a replayed batch',
+      earlier: [ADD_MILK],
+      batch: [ADD_MILK],
+      devices: ['alex-phone'],
+    },
+    {
+      what: 'a rejected mutation',
+      earlier: [],
+      batch: [MARK_UNKNOWN],
+      devices: ['sam-phone'],
+    },
+    {
+      what: "a batch with an entry it can't read",
+      earlier: [],
+      batch: [null, ADD_EGGS],
+      devices: ['wall'],
+    },
+    {
+      what: "nothing but an entry it can't read",
+      earlier: [],
+      batch: [null],
+      devices: [],
+    },
+  ])(
+    "tells it once, in the push's transaction, who pushed $what, from which devices and when",
+    async ({ earlier, batch, devices }) => {
+      const { service, renewals } = await openService();
+      for (const mutation of earlier) service.push([mutation], OTHER_ACTOR);
+
+      service.push(batch, ACTOR);
+
+      expect(renewals.slice(earlier.length)).toEqual([
+        { actor: ACTOR, devices, at: PUSHED_AT, inTransaction: true },
+      ]);
+    },
+  );
 });
 
 describe('push, then pull', () => {

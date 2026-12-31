@@ -19,6 +19,7 @@ import {
   INVALID_MUTATION_REASON,
   type PushRequest,
 } from '../../../shared/grocery/sync.ts';
+import type { ShoppingSession } from '../../../shared/shopping.ts';
 import { type Catalog, type ChangeOutcome, createCatalog } from './catalog.ts';
 import type { CatalogRepo } from './catalog-repo.ts';
 import type { GroceryRepo, MutationResult } from './repo.ts';
@@ -88,6 +89,12 @@ export interface PullPage {
    * once.
    */
   readonly stores?: StoresPage;
+  /**
+   * The shopping session that's on, in the answer to every pull, or undefined
+   * while nobody is shopping. It has no cursor, because there's one at the
+   * most: each pull brings it whole, and a pull without it says that it's over.
+   */
+  readonly shoppingSession?: ShoppingSession | undefined;
 }
 
 /**
@@ -123,6 +130,18 @@ export interface GroceryServiceDependencies {
   readonly clock: () => Temporal.Instant;
   /** Gives a UUIDv7 that no staple has (TS-9). */
   readonly newId: () => string;
+  /** The shopping session that's on, or undefined: the shopping feature's. */
+  readonly currentSession: () => ShoppingSession | undefined;
+  /**
+   * Told of each push once, inside its transaction, because a push of the phone
+   * that started the session gives it more time: the shopping feature's. The
+   * devices are those that the push's readable mutations name.
+   */
+  readonly renewSession: (push: {
+    readonly actor: string;
+    readonly devices: readonly string[];
+    readonly at: Temporal.Instant;
+  }) => void;
   /**
    * Told the version of each push that changed an item, a staple or a store,
    * once the push has committed, so that every device pulls (SYNC-7).
@@ -135,8 +154,8 @@ export interface GroceryService {
   /**
    * A page of the items changed after version `since`, with the next cursor
    * and whether more is waiting, a page of the staples changed after version
-   * `catalogSince` when it's given, and every store changed after version
-   * `storesSince` when that is.
+   * `catalogSince` when it's given, every store changed after version
+   * `storesSince` when that is, and the shopping session that's on.
    */
   readonly pull: (
     since: number,
@@ -145,10 +164,10 @@ export interface GroceryService {
   ) => PullPage;
   /**
    * Applies a batch in order, in one transaction at one new version, counts
-   * what it bought, and answers each mutation, then tells onChanged the
-   * version if any item, staple or store changed. The actor is the short name
-   * of whoever sent the batch, and null is an entry the intent schema couldn't
-   * read.
+   * what it bought, renews the shopping session if it's the pusher's, and
+   * answers each mutation, then tells onChanged the version if any item, staple
+   * or store changed. The actor is the short name of whoever sent the batch, and
+   * null is an entry the intent schema couldn't read.
    */
   readonly push: (
     mutations: PushRequest['mutations'],
@@ -187,6 +206,8 @@ export function createGroceryService({
   storesRepo,
   clock,
   newId,
+  currentSession,
+  renewSession,
   onChanged,
 }: GroceryServiceDependencies): GroceryService {
   const catalog = createCatalog({ repo: catalogRepo, newId });
@@ -199,9 +220,11 @@ export function createGroceryService({
         catalogSince === undefined
           ? itemsPage
           : addStaples(itemsPage, catalogSince, catalogRepo);
-      return storesSince === undefined
-        ? page
-        : { ...page, stores: pullStores(storesSince, storesRepo) };
+      const withStores =
+        storesSince === undefined
+          ? page
+          : { ...page, stores: pullStores(storesSince, storesRepo) };
+      return { ...withStores, shoppingSession: currentSession() };
     },
     push: (mutations, actor) => {
       // Once for the push, before its transaction, so every mutation it
@@ -228,6 +251,13 @@ export function createGroceryService({
         const processed = mutations.map((mutation) =>
           processMutation(mutation, context),
         );
+        // Whatever became of them: a phone that sends again what it got no
+        // answer to is still out there.
+        renewSession({
+          actor,
+          devices: mutations.flatMap((mutation) => mutation?.device ?? []),
+          at: processedAt,
+        });
         return {
           syncVersion,
           results: processed.map(({ result }) => result),
