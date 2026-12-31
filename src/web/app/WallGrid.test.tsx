@@ -13,6 +13,7 @@ import {
   ConnectivityContext,
   createConnectivity,
 } from '../data/connectivity.ts';
+import { comesBefore } from '../features/grocery/test-support.tsx';
 import { type WallCardSpec, WallGrid } from './WallGrid.tsx';
 
 // Longer than the card transition, so an exit animation has finished.
@@ -41,6 +42,10 @@ const CARDS = [
 
 const FULL_BLEED: WallCardSpec = { ...CARDS[0], isFullBleed: true };
 const TITLE_HIDDEN: WallCardSpec = { ...CARDS[0], isTitleHidden: true };
+const WITH_A_BANNER: WallCardSpec = {
+  ...CARDS[0],
+  Banner: () => <button type="button">Banner of One</button>,
+};
 
 function Broken(): never {
   throw new Error('broken card');
@@ -76,6 +81,14 @@ function readTitles(place: HTMLElement) {
       )
       .map((title) => title.textContent);
   return { onTheScreen: read(false), forScreenReaders: read(true) };
+}
+
+/** What an element holds, each child as its tag and its text. */
+function readChildren(parent: Element | null | undefined): string[] {
+  return Array.from(
+    parent?.children ?? [],
+    ({ tagName, textContent }) => `${tagName} ${textContent}`,
+  );
 }
 
 async function advance(ms: number): Promise<void> {
@@ -291,6 +304,73 @@ describe('a card whose title the grid hides', () => {
     expect(readTitles(screen.getByRole('main'))).toEqual({
       onTheScreen: ['One'],
       forScreenReaders: [],
+    });
+  });
+});
+
+describe("a card's banner", () => {
+  // Of two that lie at one place, the last in the page is on top.
+  it('takes a tap in the place of the button that covers the card, and opens nothing, where a tap on the card opens it', () => {
+    renderGrid({ cards: [WITH_A_BANNER, CARDS[1]] });
+    const card = screen.getByRole('button', { name: 'One' });
+    const banner = screen.getByRole('button', { name: 'Banner of One' });
+
+    fireEvent.click(banner);
+    const afterTheBanner = screen.queryByRole('dialog');
+    fireEvent.click(card);
+
+    expect({
+      isOnTop: comesBefore(card, banner),
+      afterTheBanner,
+      afterTheCard: screen.queryByRole('dialog', { name: 'One' }) !== null,
+    }).toEqual({ isOnTop: true, afterTheBanner: null, afterTheCard: true });
+  });
+
+  it('is between the title and Close on the open card', () => {
+    renderGrid({ cards: [WITH_A_BANNER, CARDS[1]] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'One' });
+    const title = within(dialog).getByRole('heading', { level: 2 });
+    expect(readChildren(title.parentElement)).toEqual([
+      'H2 One',
+      'DIV Banner of One',
+      'DIV Close',
+    ]);
+  });
+
+  it('adds no element to a card that has none, on the grid or open', () => {
+    renderGrid({ cards: [WITH_A_BANNER, CARDS[1]] });
+    const card = screen.getByRole('region', { name: 'Two' });
+    const onTheGrid = readChildren(card);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Two' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Two' });
+    expect({
+      onTheGrid,
+      header: readChildren(dialog.firstElementChild),
+    }).toEqual({
+      onTheGrid: ['H2 Two', 'P Content of Two', 'BUTTON '],
+      header: ['H2 Two', 'DIV Close'],
+    });
+  });
+
+  it('goes by itself when it throws, on the grid and on the open card, and leaves the card as it is', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderGrid({ cards: [{ ...CARDS[0], Banner: Broken }, CARDS[1]] });
+    const card = screen.getByRole('region', { name: 'One' });
+    const onTheGrid = card.textContent;
+
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+
+    expect({
+      onTheGrid,
+      open: screen.getByRole('dialog', { name: 'One' }).textContent,
+    }).toEqual({
+      onTheGrid: 'OneContent of One',
+      open: 'OneCloseContent of One',
     });
   });
 });

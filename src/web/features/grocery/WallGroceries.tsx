@@ -20,9 +20,10 @@ export const TILE_ITEMS = 9;
  * What the wall's Groceries card shows: where the sync stands, then the first
  * TILE_ITEMS needed items in the list's order, without their notes, and how
  * many more are needed, or until the device's first sync that the list
- * appears once it has. It only shows: a tap anywhere on the card opens it,
- * so a control here would open the card too, and every change is made in
- * the open card.
+ * appears once it has. It only shows: a tap on it opens the card, so a control
+ * here would open the card too, and every change to the list is made in the
+ * open card. We're home, the one button that the card has of its own, is
+ * ShoppingBanner's, which lies over it.
  */
 export function WallGroceryTile() {
   return (

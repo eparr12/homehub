@@ -7,11 +7,16 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroceryIntent } from '../../../shared/grocery/intents.ts';
+import type { SentRequest } from '../../data/fake-server.ts';
 import type { GroceryActions } from '../../data/grocery-actions.ts';
 import { readMeta } from '../../data/grocery-db.ts';
 import type { LocalStore } from '../../data/local-store.ts';
 import type { TestAppData } from '../../data/test-app-data.ts';
-import { fakeTimersForDexie, testId } from '../../data/test-support.ts';
+import {
+  fakeTimersForDexie,
+  TEST_DEVICE_NAME,
+  testId,
+} from '../../data/test-support.ts';
 import { GroceryView } from './GroceryView.tsx';
 import type { GroceryLayout } from './layout.ts';
 import {
@@ -23,6 +28,7 @@ import {
   createSyncedTestApp,
   EVERY_CATEGORY,
   FARM_STAND,
+  fillTheDisk,
   isChecked,
   passTime,
   queued,
@@ -49,6 +55,8 @@ const CANCEL = 'Cancel';
 const REMOVE = 'Remove this store';
 const NOT_SAVED = "That change couldn't be saved on this device. Try again.";
 const STORE_REMOVED = 'That store has been removed.';
+const WALL_NOT_TOLD =
+  "Your trip has started, but the wall couldn't be told, so it won't say that you're shopping.";
 
 // A tapped row stays in its place for a second after the last tap on any, and
 // the view looks at the clock every minute: a millisecond short of each, and
@@ -235,6 +243,13 @@ function isOnATrip(): boolean {
   return screen.queryByRole('heading', { name: AT_CORNER_MARKET }) !== null;
 }
 
+/** What the server has been asked about shopping, in order. */
+function askedOfShopping({ server }: TestAppData): SentRequest[] {
+  return server.requests.filter(
+    ({ kind }) => kind === 'startShopping' || kind === 'endShopping',
+  );
+}
+
 /** The element that has the focus, as its tag and its text. */
 function readFocus(): string {
   const { tagName, textContent } = document.activeElement ?? document.body;
@@ -248,20 +263,6 @@ function readAlert(): string {
     .filter((alert) => alert.closest('section') === null)
     .map((alert) => alert.textContent)
     .join('');
-}
-
-/** Has every write to one of the tables fail, as a full disk would, until the function it returns makes room, and keeps what's logged of it off the tests' output. */
-function fillTheDisk({ db }: TestAppData, table: 'outbox' | 'meta') {
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  let isFull = true;
-  const refuse = () => {
-    if (isFull) throw new Error('The disk is full');
-  };
-  db.table(table).hook('creating', refuse);
-  db.table(table).hook('deleting', refuse);
-  return () => {
-    isFull = false;
-  };
 }
 
 /**
@@ -342,6 +343,35 @@ describe('Go shopping', () => {
       ],
     });
   });
+
+  it.each([
+    {
+      device: 'an online device',
+      isOnline: true,
+      says: "The wall will say that you're shopping, until you tap Done shopping.",
+    },
+    {
+      device: 'one with no signal',
+      isOnline: false,
+      says: "No signal, so the wall won't say that you're shopping.",
+    },
+  ])(
+    'says under its heading, above the stores, whether the wall will say so, on $device',
+    async ({ isOnline, says }) => {
+      const app = await createSyncedTestApp(GROCERIES, STORES);
+      renderInApp(<GroceryView layout="phone" />, app, { isOnline });
+
+      const view = await goShopping();
+
+      expect(Array.from(view.children, (part) => part.textContent)).toEqual([
+        GO_SHOPPING,
+        says,
+        'Start shopping at Corner MarketEditStart shopping at Farm StandEdit',
+        ADD_A_STORE,
+        BACK_TO_THE_LIST,
+      ]);
+    },
+  );
 
   it('gives the list back on Back to the list, with Go shopping focused', async () => {
     await openView();
@@ -1097,5 +1127,104 @@ describe('a trip', () => {
       isOnATrip: isOnATrip(),
       goShopping: screen.queryByRole('button', { name: GO_SHOPPING }),
     }).toEqual({ isOnATrip: false, goShopping: null });
+  });
+});
+
+describe('what the server hears of a trip', () => {
+  // The first ID that the device makes is the trip's session's.
+  const START: SentRequest = {
+    kind: 'startShopping',
+    id: testId(1),
+    storeId: CORNER_MARKET.id,
+    device: TEST_DEVICE_NAME,
+  };
+
+  /** Starts shopping at Corner Market, and waits until the server has heard of it. */
+  async function startAndTell(app: TestAppData): Promise<void> {
+    await startATrip();
+    await waitFor(() => {
+      expect(askedOfShopping(app)).toEqual([START]);
+    });
+  }
+
+  it("is its session, its store and this device's name, once, as it starts, and the view says nothing of it", async () => {
+    const app = await openView();
+
+    await startAndTell(app);
+
+    // A sync goes by, in which a second one would have come.
+    await app.syncOnce();
+    expect({ asked: askedOfShopping(app), alert: readAlert() }).toEqual({
+      asked: [START],
+      alert: '',
+    });
+  });
+
+  it("holds the trip's list back by nothing, though its answer never comes", async () => {
+    const app = await openView();
+    const start = vi
+      .spyOn(app.server.api, 'startShopping')
+      .mockReturnValue(new Promise(() => undefined));
+
+    await startATrip();
+
+    await waitFor(() => {
+      expect(start).toHaveBeenCalledOnce();
+    });
+    expect({ isOnATrip: isOnATrip(), alert: readAlert() }).toEqual({
+      isOnATrip: true,
+      alert: '',
+    });
+  });
+
+  it("is missed with no signal, which leaves the trip on and is said in the view's alert until the next change goes through", async () => {
+    const app = await openView();
+    app.server.answerNext('startShopping', { kind: 'no-answer' });
+    await startATrip();
+    await screen.findByText(WALL_NOT_TOLD);
+    const untold = { isOnATrip: isOnATrip(), alert: readAlert() };
+
+    tapRow(YOGURT_ROW);
+
+    await waitFor(() => {
+      expect(readAlert()).toBe('');
+    });
+    expect(untold).toEqual({ isOnATrip: true, alert: WALL_NOT_TOLD });
+  });
+
+  // The trip before it, which is over by the clock, has left its row.
+  it("is nothing when the trip can't be saved on this device, and nothing of the one before it", async () => {
+    const app = await createSyncedTestApp(GROCERIES, STORES);
+    await app.actions.startTrip(FARM_STAND.id);
+    app.clock.advance(TWELVE_HOURS_MS);
+    renderInApp(<GroceryView layout="phone" />, app);
+    await goShopping();
+    const makeRoom = fillTheDisk(app, 'meta');
+
+    tap(START_AT_CORNER_MARKET);
+
+    await screen.findByText(NOT_SAVED);
+    makeRoom();
+    // A sync goes by, in which the server would have heard of one.
+    await app.syncOnce();
+    expect({ asked: askedOfShopping(app), alert: readAlert() }).toEqual({
+      asked: [],
+      alert: NOT_SAVED,
+    });
+  });
+
+  it('is its end too, with the first sync after Done shopping', async () => {
+    const app = await openView();
+    await startAndTell(app);
+    tap(DONE_SHOPPING);
+    await screen.findByRole('button', { name: GO_SHOPPING });
+    const beforeTheSync = askedOfShopping(app);
+
+    await app.syncOnce();
+
+    expect({ beforeTheSync, after: askedOfShopping(app) }).toEqual({
+      beforeTheSync: [START],
+      after: [START, { kind: 'endShopping', id: testId(1) }],
+    });
   });
 });

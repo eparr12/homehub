@@ -848,25 +848,7 @@ Phase 4 turns the list into the household tool from the requirements: one-tap st
 
 **Why:** the phone loses signal inside the store, so the banner can't depend on the phone's connection.
 
-**Prompt (plan mode):**
-
-```text
-Implement Shopping Mode per the Shopping Mode part of
-docs/project-overview.md: a shopping_sessions table; POST
-/api/shopping/start and /api/shopping/end, which need a connection (the
-button says so when offline); the current session in every pull; a
-`changed` event on start and end; expiry 2 hours after the shopper's last
-push, computed from the clock; and the wall banner, in text on the banner
-token, with a "We're home" button. Test the expiry with fixed clocks and
-the banner with Playwright.
-
-Step 4.3 has the phone's half: startTrip and endTrip in
-src/web/data/grocery-actions.ts keep the trip in meta, on the phone that
-started it alone, with a signal or without. "Start shopping at [store]",
-in PhoneSheet.tsx, calls the one, and Done shopping, on the trip's list,
-the other. The session joins those two buttons, and with no signal both
-still have to work.
-```
+**Built:** in two pull requests, the server's half and the devices', with ADR-0017 recording why who's shopping is a lease on the server. The first (#100) keeps a session for two hours at a time, starts and ends one by two routes, and sends the one that's on with every pull. The second (#102) is what shows. On the phone, Start shopping at also tells the server, and the wall then says on the Groceries card, and in the open one, "Shopping at Corner Market. Call before adding urgent items.", with a button, We're home. The banner lies over the card and takes no height, so nothing moves as it comes and goes. A start needs a signal, is asked for once and is never queued: one that went out late would put up a banner for a trip that's over. The trip starts all the same, and the phone says that the wall doesn't know. Three things differ from the plan. An end needs no signal, on the phone or on the wall: it waits on the device, because one that comes late harms nobody, and Done shopping is often tapped where there's none. A push of the shopper's own phone is what renews the lease, and no other push of theirs, because the wall is signed in as one of us and says nothing of the phone in the store. And We're home leaves the phone its trip, so that what someone still has to check off at home isn't taken from under them.
 
 **Done when:** on a real trip, the banner appears when you leave and disappears when you tap "We're home".
 

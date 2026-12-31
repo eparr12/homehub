@@ -7,9 +7,11 @@ import {
   describeNoStaples,
   describeRefusal,
   describeRejected,
+  describeShopping,
   describeStapleAdded,
   describeStop,
   describeSync,
+  describeWallNotice,
 } from './describe.ts';
 
 // A whole second, as the test clock reads.
@@ -576,6 +578,32 @@ describe('describeElsewhere', () => {
   });
 });
 
+describe('describeWallNotice', () => {
+  it.each([
+    {
+      device: 'online',
+      isOffline: false,
+      says: "The wall will say that you're shopping, until you tap Done shopping.",
+    },
+    {
+      device: 'offline',
+      isOffline: true,
+      says: "No signal, so the wall won't say that you're shopping.",
+    },
+  ])('says "$says" on a phone that\'s $device', ({ isOffline, says }) => {
+    expect(describeWallNotice(isOffline)).toBe(says);
+  });
+});
+
+describe('describeShopping', () => {
+  it.each([
+    { storeName: 'Corner Market', says: 'Shopping at Corner Market.' },
+    { storeName: undefined, says: 'One of us is shopping.' },
+  ])('says "$says"', ({ storeName, says }) => {
+    expect(describeShopping(storeName)).toBe(says);
+  });
+});
+
 describe('describeRefusal', () => {
   it.each<{ readonly reason: GroceryActionReason; readonly says: string }>([
     { reason: 'item-deleted', says: 'That item is no longer on the list.' },
@@ -593,6 +621,10 @@ describe('describeRefusal', () => {
       says: "This device can't change the list until it has a name and has synced once.",
     },
     { reason: 'invalid-input', says: "That value isn't allowed." },
+    {
+      reason: 'wall-not-told',
+      says: "Your trip has started, but the wall couldn't be told, so it won't say that you're shopping.",
+    },
   ])('says what $reason means', ({ reason, says }) => {
     expect(describeRefusal(reason)).toBe(says);
   });

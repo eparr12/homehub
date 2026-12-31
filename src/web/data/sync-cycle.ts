@@ -8,6 +8,7 @@ import {
 } from './grocery-db.ts';
 import type { Now } from './now.ts';
 import { refreshItems } from './replay.ts';
+import { keepSession, sendEnds } from './shopping-session.ts';
 import type {
   PullAnswer,
   PushAnswer,
@@ -42,8 +43,8 @@ interface PushReport {
 /** What settling needs, with the pull's last page. */
 interface Settlement {
   readonly answered: readonly AnsweredEntry[];
-  /** Whether the push went through, which lastSyncedAt says. */
-  readonly isPushed: boolean;
+  /** Whether the push and the ends of shopping went through, which lastSyncedAt says. */
+  readonly isSent: boolean;
   readonly now: Now;
 }
 
@@ -72,11 +73,11 @@ const UNREADABLE = { kind: 'unreadable' } as const;
 
 /**
  * One sync, the cycle that sync-manager.ts runs: it learns the short name on
- * a device's first sync, pushes the outbox, pulls every page and settles the
- * push's answers with the last page. It never makes a request inside a Dexie
- * transaction (SYNC-1), answers what the requests came to (TS-7), and throws
- * only when the database fails, which the manager logs once and retries
- * (OBS-3).
+ * a device's first sync, pushes the outbox, sends the ends of shopping that
+ * wait, pulls every page and settles the push's answers with the last page. It
+ * never makes a request inside a Dexie transaction (SYNC-1), answers what the
+ * requests came to (TS-7), and throws only when the database fails, which the
+ * manager logs once and retries (OBS-3).
  */
 export async function runSyncCycle({
   db,
@@ -92,14 +93,20 @@ export async function runSyncCycle({
   if (push.problem !== undefined && push.problem.kind !== 'failed') {
     return outcomeOf(push.problem);
   }
+  // Before the pull, whose session is then never one that this device has
+  // ended. An end waits for no change to the list, so a push that got a 5xx
+  // doesn't hold it back, and a 5xx to an end still pulls, as one to the push.
+  const endProblem = await sendEnds(db, api);
+  if (endProblem?.kind === 'no-answer') return outcomeOf(endProblem);
+  const isSent = push.problem === undefined && endProblem === undefined;
   const pullProblem = await pullAndSettle(db, api, {
     answered: push.answered,
-    isPushed: push.problem === undefined,
+    isSent,
     now,
   });
-  // A stopped pull wins over a push that only got a 5xx.
+  // A stopped pull wins over a push or an end that only got a 5xx.
   if (pullProblem !== undefined) return outcomeOf(pullProblem);
-  return push.problem === undefined ? SYNCED : RETRY;
+  return isSent ? SYNCED : RETRY;
 }
 
 /**
@@ -203,11 +210,11 @@ function isAtSameCursors(a: Pulled, b: Pulled): boolean {
 /**
  * Stores the page in one transaction: its rows as they came, its cursor and
  * the screens' rows for its items, rebuilt with the unsent changes on top
- * (SYNC-8), its staples, its stores, and with the last page, the push's
- * answers. A page is dropped once any of the three cursors that it was asked
- * from has moved: another tab of the app shares the database, and a slower
- * tab's older page would put its rows over newer ones and move the cursor
- * back. Answers whether the pull is done.
+ * (SYNC-8), its staples, its stores, the shopping session that's on, and with
+ * the last page, the push's answers. A page is dropped once any of the three
+ * cursors that it was asked from has moved: another tab of the app shares the
+ * database, and a slower tab's older page would put its rows over newer ones
+ * and move the cursor back. Answers whether the pull is done.
  */
 function storePage(
   db: GroceryDb,
@@ -225,6 +232,7 @@ function storePage(
       await db.meta.put({ key: 'cursor', value: page.cursor });
       await storeStaples(db, kept.catalog, page.catalog);
       await storeStores(db, kept.stores, page.stores);
+      await keepSession(db, page.shoppingSession);
       await refreshItems(
         db,
         page.items.map(({ id }) => id),
@@ -283,12 +291,12 @@ async function storeStores(
  * in the outbox out of it, keeps each rejected one to show (SYNC-9), and
  * rebuilds the screens' rows for their items, which the server's rows now
  * hold. Only now, so that a change never leaves the screens before the pull
- * brings its row. One reading of the clock dates each rejection and, when the
- * push went through, lastSyncedAt.
+ * brings its row. One reading of the clock dates each rejection and, when all
+ * that the device had to send went through, lastSyncedAt.
  */
 async function settle(
   db: GroceryDb,
-  { answered, isPushed, now }: Settlement,
+  { answered, isSent, now }: Settlement,
 ): Promise<void> {
   // As Date#toISOString writes it, with three fraction digits (sync.md, One
   // spelling).
@@ -312,7 +320,7 @@ async function settle(
   await refreshItems(db, [
     ...new Set(unsettled.map(({ entry }) => entry.intent.itemId)),
   ]);
-  if (isPushed) await db.meta.put({ key: 'lastSyncedAt', value: settledAt });
+  if (isSent) await db.meta.put({ key: 'lastSyncedAt', value: settledAt });
 }
 
 /**

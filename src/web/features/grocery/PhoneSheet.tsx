@@ -1,8 +1,11 @@
 import { useId, useState } from 'react';
+import { useIsOffline } from '../../data/connectivity.ts';
 import type { LocalStore } from '../../data/local-store.ts';
 import { useGroceryActions } from '../../data/use-grocery-actions.ts';
+import { useTellOfTrip } from '../../data/use-tell-of-trip.ts';
 import { AddItemForm } from './AddItemForm.tsx';
 import { BUTTON, QUIET_BUTTON } from './controls.ts';
+import { describeWallNotice } from './describe.ts';
 import { useLayoutStyles } from './layout.ts';
 import { SheetHeading } from './SheetHeading.tsx';
 import { StoreSheet } from './StoreSheet.tsx';
@@ -98,14 +101,19 @@ interface GoShoppingProps extends SheetProps {
 
 /**
  * Where a trip starts, and where the stores are made: each store has a button
- * that starts shopping there, with its Edit beside it. The tap on Start only
- * starts the trip. The view follows once the trip has been read, as it does
- * after a trip that another tab started.
+ * that starts shopping there, with its Edit beside it. A tap on Start starts
+ * the trip, and once that has gone through, it tells the server, for the wall.
+ * The view follows as soon as the trip has been read, as it does after a trip
+ * that another tab started, and waits for no answer.
  */
 function GoShopping({ stores, run, onEdit, onBack }: GoShoppingProps) {
   const actions = useGroceryActions();
+  const tellOfTrip = useTellOfTrip();
   const { target } = useLayoutStyles();
   const headingId = useId();
+  const start = async (storeId: string): Promise<void> => {
+    if (await run(() => actions.startTrip(storeId))) await run(tellOfTrip);
+  };
   return (
     <section
       aria-labelledby={headingId}
@@ -115,33 +123,36 @@ function GoShopping({ stores, run, onEdit, onBack }: GoShoppingProps) {
       {stores.length === 0 ? (
         <p>No stores yet. Add the one you shop at, and its aisles.</p>
       ) : (
-        <ul className="flex flex-col gap-4">
-          {stores.map(({ id, name }) => (
-            <li key={id} className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  // Voided because run() never rejects: what went wrong shows
-                  // in the view's alert.
-                  void run(() => actions.startTrip(id));
-                }}
-                className={`${BUTTON} min-w-0 flex-1 py-2 wrap-break-word ${target}`}
-              >
-                Start shopping at {name}
-              </button>
-              <button
-                type="button"
-                aria-label={`Edit ${name}`}
-                onClick={() => {
-                  onEdit(id);
-                }}
-                className={`${QUIET_BUTTON} shrink-0 px-4 ${target}`}
-              >
-                Edit
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <WallNotice />
+          <ul className="flex flex-col gap-4">
+            {stores.map(({ id, name }) => (
+              <li key={id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Voided because run() never rejects: what went wrong
+                    // shows in the view's alert.
+                    void start(id);
+                  }}
+                  className={`${BUTTON} min-w-0 flex-1 py-2 wrap-break-word ${target}`}
+                >
+                  Start shopping at {name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Edit ${name}`}
+                  onClick={() => {
+                    onEdit(id);
+                  }}
+                  className={`${QUIET_BUTTON} shrink-0 px-4 ${target}`}
+                >
+                  Edit
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <button
         type="button"
@@ -154,6 +165,19 @@ function GoShopping({ stores, run, onEdit, onBack }: GoShoppingProps) {
       </button>
       <BackToTheList onBack={onBack} />
     </section>
+  );
+}
+
+/**
+ * Whether the wall will say that this phone is shopping. It's always two lines
+ * tall, so that no button moves under a finger as the signal comes and goes.
+ */
+function WallNotice() {
+  const isOffline = useIsOffline();
+  return (
+    <p className="min-h-[2lh] text-text-muted">
+      {describeWallNotice(isOffline)}
+    </p>
   );
 }
 

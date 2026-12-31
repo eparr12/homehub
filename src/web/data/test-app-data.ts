@@ -4,6 +4,7 @@ import type { AppData } from './app-data.ts';
 import { createFakeServer, type FakeServer } from './fake-server.ts';
 import { createGroceryActions } from './grocery-actions.ts';
 import { createPhotoUploads } from './photo-uploads.ts';
+import { createTellOfTrip } from './shopping-session.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import {
   createSyncManager,
@@ -90,6 +91,7 @@ export function createTestAppData(): TestAppData {
   return {
     db,
     actions,
+    tellOfTrip: createTellOfTrip({ db, api: server.api }),
     photoActions: {
       setFavorite: () => Promise.resolve(true),
       remove: () => Promise.resolve(true),

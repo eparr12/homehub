@@ -23,14 +23,16 @@ import {
   currentStores,
   refreshItems,
 } from './replay.ts';
+import { queueEnd } from './shopping-session.ts';
 
 /**
  * Why an action turned a change down, having written nothing: the reducers'
  * reasons, a device without its short name or its device name, or input the
- * intent schema refuses.
+ * intent schema refuses. And why a trip that has started is on this device
+ * alone: the server wasn't told of it, so the wall doesn't say so.
  */
 export type GroceryActionReason =
-  RejectionReason | 'not-set-up' | 'invalid-input';
+  RejectionReason | 'not-set-up' | 'invalid-input' | 'wall-not-told';
 
 /** What an action answers (TS-7): done, or turned down for a reason. */
 export type GroceryActionResult<
@@ -75,7 +77,9 @@ export type AddStapleResult =
  * shows, and its outbox entry and the screens' row are written in one
  * transaction (SYNC-1, SYNC-3). A staple's has no row to write, and nor has a
  * store's: currentStaples and currentStores apply its entry. A trip is this
- * device's own, so its start and its end are never queued.
+ * device's own, and no change to the list, so it's never in the outbox. What
+ * the server hears of it is its shopping session: tellOfTrip starts that, and
+ * the end of one waits in meta for the next sync (shopping-session.ts).
  */
 export interface GroceryActions {
   readonly addItem: (item: NewItem) => Promise<GroceryActionResult>;
@@ -127,10 +131,15 @@ export interface GroceryActions {
   ) => Promise<GroceryActionResult>;
   /** Removes the store. Its items keep its ID, which stands for any store from then on. */
   readonly deleteStore: (storeId: string) => Promise<GroceryActionResult>;
-  /** Puts this device on a trip to the store, from now on, in place of any that it's on. */
+  /**
+   * Puts this device on a trip to the store, from now on, in place of any that
+   * it's on, with a new ID for its shopping session. It tells nobody.
+   */
   readonly startTrip: (storeId: string) => Promise<GroceryActionResult>;
-  /** Ends the trip that this device is on, if it's on one. */
+  /** Ends the trip that this device is on, if it's on one, and its shopping session with it. */
   readonly endTrip: () => Promise<GroceryActionResult>;
+  /** Ends the shopping session with this ID, whoever's it is, and leaves this device's own trip on. */
+  readonly endSession: (sessionId: string) => Promise<GroceryActionResult>;
   /** Keeps the name that the device's changes carry, such as alex-phone. */
   readonly setDeviceName: (
     name: string,
@@ -145,7 +154,7 @@ export interface GroceryActionsDependencies {
   readonly now: Now;
   /** Makes a lowercase UUIDv7, as uuid's v7() does (TS-9). */
   readonly newId: () => string;
-  /** Called after the transaction that put a change in the outbox commits. */
+  /** Called after the transaction that put a change in the outbox, or an end in meta, commits. */
   readonly onQueued: () => void;
 }
 
@@ -257,11 +266,22 @@ export function createGroceryActions(
       change({ intent: 'DeleteStore', itemId: storeId }),
     startTrip: async (storeId) => {
       const startedAt = instantAt(now());
-      await db.meta.put({ key: 'trip', value: { storeId, startedAt } });
+      const sessionId = newId();
+      await db.meta.put({
+        key: 'trip',
+        value: { storeId, startedAt, sessionId },
+      });
       return OK;
     },
     endTrip: async () => {
-      await db.meta.delete('trip');
+      if (await deleteTrip(db)) onQueued();
+      return OK;
+    },
+    endSession: async (sessionId) => {
+      await db.transaction('rw', db.meta, async () => {
+        await queueEnd(db, sessionId);
+      });
+      onQueued();
       return OK;
     },
     setDeviceName: async (name) => {
@@ -272,6 +292,21 @@ export function createGroceryActions(
     },
     dismissRejected: (seq) => db.rejected.delete(seq),
   };
+}
+
+/**
+ * Deletes the trip and queues its session's end, in one transaction: once the
+ * trip is gone, nothing else knows that session's ID. Answers whether there was
+ * an end to queue, which a trip that has no session leaves none of.
+ */
+function deleteTrip(db: GroceryDb): Promise<boolean> {
+  return db.transaction('rw', db.meta, async () => {
+    const trip = await readMeta(db, 'trip');
+    await db.meta.delete('trip');
+    if (trip?.sessionId === undefined) return false;
+    await queueEnd(db, trip.sessionId);
+    return true;
+  });
 }
 
 /**

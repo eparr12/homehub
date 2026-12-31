@@ -193,6 +193,18 @@ async function createAppWithWeather(): Promise<TestAppData> {
   return app;
 }
 
+/** A wall whose last sync brought a shopping session, at a store that it doesn't have. */
+async function createAppWithSession(): Promise<TestAppData> {
+  const app = createTestAppData();
+  app.server.putSession({
+    id: '01a222e9-5c3e-7b18-9a47-3d8f1e6c2b05',
+    storeId: '01a21c04-2b8e-7a13-8f56-1e9c4d7b0a62',
+    expiresAt: '2026-11-28T18:07:28.941Z',
+  });
+  await app.syncOnce();
+  return app;
+}
+
 /**
  * Watches the device's database, and returns a function that says whether the
  * kept answer has been read from it.
@@ -405,6 +417,29 @@ describe('/wall', () => {
       offered: 'wall',
       tileInTheDialog: null,
       formOnTheCard: null,
+    });
+  });
+
+  it('says on the Groceries card alone that one of us is shopping, and on the open one', async () => {
+    const app = await createAppWithSession();
+    await renderRoute('/wall', { app });
+    const readBanners = (view: HTMLElement) =>
+      within(view)
+        .queryAllByRole('region', { name: 'Shopping' })
+        .map((banner) =>
+          banner.closest('section[aria-labelledby], [role=dialog]'),
+        );
+    const grid = screen.getByRole('main');
+    await settleUntil(() => readBanners(grid).length > 0);
+    const onTheGrid = readBanners(grid);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Groceries' });
+    await settleUntil(() => readBanners(dialog).length > 0);
+    expect({ onTheGrid, onTheOpenCard: readBanners(dialog) }).toEqual({
+      onTheGrid: [screen.getByRole('region', { name: 'Groceries' })],
+      onTheOpenCard: [dialog],
     });
   });
 

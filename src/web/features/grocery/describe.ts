@@ -196,7 +196,24 @@ export function describeElsewhere(count: number): string {
     : `Not shown: ${String(count)} items for other stores.`;
 }
 
-/** Why an action turned a change down, having written nothing. */
+/** Whether the wall will say that this phone is shopping, before its trip starts. */
+export function describeWallNotice(isOffline: boolean): string {
+  return isOffline
+    ? "No signal, so the wall won't say that you're shopping."
+    : "The wall will say that you're shopping, until you tap Done shopping.";
+}
+
+/**
+ * Where one of us is shopping, for the wall. storeName is undefined for a store
+ * that the wall doesn't have.
+ */
+export function describeShopping(storeName: string | undefined): string {
+  return storeName === undefined
+    ? 'One of us is shopping.'
+    : `Shopping at ${storeName}.`;
+}
+
+/** Why an action turned a change down, or did only a part of what was asked. */
 export function describeRefusal(reason: GroceryActionReason): string {
   // No default: a reason added to the union fails the typecheck until it has
   // a sentence (TS2366).
@@ -217,5 +234,7 @@ export function describeRefusal(reason: GroceryActionReason): string {
       return "This device can't change the list until it has a name and has synced once.";
     case 'invalid-input':
       return "That value isn't allowed.";
+    case 'wall-not-told':
+      return "Your trip has started, but the wall couldn't be told, so it won't say that you're shopping.";
   }
 }

@@ -17,6 +17,7 @@ import {
   readMeta,
 } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalSession } from './local-session.ts';
 import type { LocalStaple } from './local-staple.ts';
 import type { LocalStore } from './local-store.ts';
 import type { Now } from './now.ts';
@@ -297,6 +298,28 @@ const FARM_STAND_FROM_A_NEWER_SERVER: LocalStore = {
   opensAt: '07:00',
 };
 
+// Shopping sessions that other phones started, one after the other.
+const AT_CORNER_MARKET: LocalSession = {
+  id: '01a222e8-4b1c-7d3a-9e52-7c0f6a8b1d24',
+  storeId: CORNER_MARKET.id,
+  expiresAt: '2026-11-28T18:06:19.204Z',
+};
+const AT_FARM_STAND: LocalSession = {
+  id: '01a222ea-07d5-7b96-8c1f-2e5d9a4f3b70',
+  storeId: FARM_STAND_FROM_A_NEWER_SERVER.id,
+  expiresAt: '2026-11-28T18:08:13.077Z',
+};
+const END_AT_CORNER_MARKET = {
+  kind: 'endShopping',
+  id: AT_CORNER_MARKET.id,
+} as const;
+const FIRST_PULL = {
+  kind: 'pull',
+  since: 0,
+  catalogSince: 0,
+  storesSince: 0,
+} as const;
+
 const BREAD: NewItem = {
   name: 'Bread',
   category: 'bakery',
@@ -430,6 +453,26 @@ async function createSyncedDevice(server: FakeServer): Promise<TestDevice> {
   const device = await createDevice(server);
   expect(await device.sync()).toEqual(SYNCED);
   return device;
+}
+
+/**
+ * A device that has never synced, but for the session that a pull of its once
+ * brought, and that its user has ended with We're home since.
+ */
+async function createDeviceWithAnEnd(server: FakeServer): Promise<TestDevice> {
+  server.putSession(AT_CORNER_MARKET);
+  const device = await createDevice(server);
+  await device.db.meta.put({ key: 'shoppingSession', value: AT_CORNER_MARKET });
+  await device.actions.endSession(AT_CORNER_MARKET.id);
+  return device;
+}
+
+/** What the device has of the shopping sessions. */
+async function readSessions(db: GroceryDb) {
+  return {
+    session: await readMeta(db, 'shoppingSession'),
+    ended: await readMeta(db, 'endedSessions'),
+  };
 }
 
 /** Every table's rows, so a test can compare a device's whole state. */
@@ -1319,9 +1362,10 @@ describe('runSyncCycle, the staples', () => {
     });
   });
 
-  // The staples and then the stores are written after the page's rows and
-  // before the screens', so a refusal of their own shows either written later
-  // on its own, and one of the screens' rows shows them written sooner.
+  // The staples, then the stores and then the session are written after the
+  // page's rows and before the screens', so a refusal of their own shows any
+  // written later on its own, and one of the screens' rows shows them written
+  // sooner.
   it.each([
     {
       what: 'its staples',
@@ -1340,6 +1384,14 @@ describe('runSyncCycle, the staples', () => {
       },
     },
     {
+      what: 'its session',
+      refuse: (db: GroceryDb) => {
+        db.meta.hook('creating', (key) => {
+          if (key === 'shoppingSession') throw new Error('The disk is full');
+        });
+      },
+    },
+    {
       what: "the screens' rows",
       refuse: (db: GroceryDb) => {
         db.items.hook('creating', () => {
@@ -1348,11 +1400,12 @@ describe('runSyncCycle, the staples', () => {
       },
     },
   ])(
-    "stores nothing of a page, its rows, its staples and its stores alike, when $what can't be written",
+    "stores nothing of a page, its rows, its staples, its stores and its session alike, when $what can't be written",
     async ({ refuse }) => {
       const server = createFakeServer();
       server.putStaple(EGGS_STAPLE);
       server.putStore(CORNER_MARKET);
+      server.putSession(AT_CORNER_MARKET);
       server.pushAs(SAM, [ADD_EGGS]);
       const device = await createDevice(server);
       const before = await readDevice(device.db);
@@ -1787,6 +1840,186 @@ describe('runSyncCycle, the stores', () => {
   });
 });
 
+describe("runSyncCycle, who's shopping", () => {
+  it('keeps the session that a pull brings, the next one in its place, and none once nobody is shopping', async () => {
+    const server = createFakeServer();
+    server.putSession(AT_CORNER_MARKET);
+    const device = await createSyncedDevice(server);
+    const first = await readMeta(device.db, 'shoppingSession');
+    server.putSession(AT_FARM_STAND);
+    await device.sync();
+    const second = await readMeta(device.db, 'shoppingSession');
+    server.putSession(undefined);
+
+    await device.sync();
+
+    expect({
+      first,
+      second,
+      third: await readMeta(device.db, 'shoppingSession'),
+    }).toEqual({
+      first: AT_CORNER_MARKET,
+      second: AT_FARM_STAND,
+      third: undefined,
+    });
+  });
+
+  it('keeps the session that comes with a page, though the next page never comes', async () => {
+    const server = createFakeServer({ pageSize: 2 });
+    for (const n of [1, 2, 3]) server.pushAs(SAM, [addedBySam(n)]);
+    server.putSession(AT_CORNER_MARKET);
+    const device = await createDevice(server);
+    server.onNextPageRead(() => {
+      server.answerNext('pull', NO_ANSWER);
+    });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(RETRY);
+    expect(await readMeta(device.db, 'shoppingSession')).toEqual(
+      AT_CORNER_MARKET,
+    );
+  });
+
+  it('sends an end after the push and before the pull, and is done with it', async () => {
+    const server = createFakeServer();
+    const device = await createDeviceWithAnEnd(server);
+    await device.actions.addItem(BREAD);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([
+      { kind: 'push', mutations: [ADD_BREAD] },
+      END_AT_CORNER_MARKET,
+      FIRST_PULL,
+    ]);
+    expect(await readSessions(device.db)).toEqual({
+      session: undefined,
+      ended: [],
+    });
+  });
+
+  it("still pulls after a 5xx to an end: another user's item arrives, the end stays, it's a retry and lastSyncedAt stays unset", async () => {
+    const server = createFakeServer();
+    server.pushAs(SAM, [ADD_EGGS]);
+    const device = await createDeviceWithAnEnd(server);
+    server.answerNext('endShopping', FAILED);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(RETRY);
+    expect(server.requests).toEqual([END_AT_CORNER_MARKET, FIRST_PULL]);
+    expect(await readDevice(device.db)).toEqual({
+      serverItems: [EGGS],
+      items: [EGGS],
+      outbox: [],
+      rejected: [],
+      meta: [
+        { key: 'cursor', value: 1 },
+        { key: 'deviceName', value: TEST_DEVICE_NAME },
+        { key: 'endedSessions', value: [AT_CORNER_MARKET.id] },
+        { key: 'shoppingSession', value: AT_CORNER_MARKET },
+        { key: 'shortName', value: TEST_SHORT_NAME },
+      ],
+    });
+  });
+
+  it('retries with no pull after an end that gets no answer, which it sends again at the next sync', async () => {
+    const server = createFakeServer();
+    const device = await createDeviceWithAnEnd(server);
+    const before = await readDevice(device.db);
+    server.answerNext('endShopping', NO_ANSWER);
+
+    const first = await device.sync();
+    const afterFirst = await readDevice(device.db);
+    const second = await device.sync();
+
+    expect([first, second]).toEqual([RETRY, SYNCED]);
+    expect(afterFirst).toEqual(before);
+    expect(server.requests).toEqual([
+      END_AT_CORNER_MARKET,
+      END_AT_CORNER_MARKET,
+      FIRST_PULL,
+    ]);
+    expect(await readSessions(device.db)).toEqual({
+      session: undefined,
+      ended: [],
+    });
+  });
+
+  // As a server from before the sessions refuses one, which a rollback brings
+  // back.
+  it('goes through all the same after an end that the server refuses', async () => {
+    const server = createFakeServer();
+    const device = await createDeviceWithAnEnd(server);
+    server.putSession(undefined);
+    server.answerNext('endShopping', { ...BAD_REQUEST, status: 404 });
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(SYNCED);
+    expect(server.requests).toEqual([END_AT_CORNER_MARKET, FIRST_PULL]);
+    expect(await readSessions(device.db)).toEqual({
+      session: undefined,
+      ended: [],
+    });
+  });
+
+  it("doesn't hold an end back for a push that got a 5xx", async () => {
+    const server = createFakeServer();
+    const device = await createDeviceWithAnEnd(server);
+    await device.actions.addItem(BREAD);
+    server.answerNext('push', FAILED);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(RETRY);
+    expect(server.requests).toEqual([
+      { kind: 'push', mutations: [ADD_BREAD] },
+      END_AT_CORNER_MARKET,
+      FIRST_PULL,
+    ]);
+    expect(await readSessions(device.db)).toEqual({
+      session: undefined,
+      ended: [],
+    });
+  });
+
+  it.each([
+    { case: 'no answer', problem: NO_ANSWER, outcome: RETRY },
+    { case: 'a 400', problem: BAD_REQUEST, outcome: STOPPED_AS_BAD_REQUEST },
+  ])(
+    'sends no end after a push that got $case, and keeps it',
+    async ({ problem, outcome }) => {
+      const server = createFakeServer();
+      const device = await createDeviceWithAnEnd(server);
+      await device.actions.addItem(BREAD);
+      const before = await readDevice(device.db);
+      server.answerNext('push', problem);
+
+      const result = await device.sync();
+
+      expect(result).toEqual(outcome);
+      expect(server.requests).toEqual([
+        { kind: 'push', mutations: [ADD_BREAD] },
+      ]);
+      expect(await readDevice(device.db)).toEqual(before);
+    },
+  );
+
+  it('stops at a 400 to the pull even when the end before it only got a 5xx', async () => {
+    const server = createFakeServer();
+    const device = await createDeviceWithAnEnd(server);
+    server.answerNext('endShopping', FAILED);
+    server.answerNext('pull', BAD_REQUEST);
+
+    const outcome = await device.sync();
+
+    expect(outcome).toEqual(STOPPED_AS_BAD_REQUEST);
+  });
+});
+
 // Each test catches the guard's throw itself, as part 5's manager catches
 // what a cycle throws, so only the check after the test, on the problems the
 // stand-in records, can fail it. Each is expected to fail, and a guard that
@@ -1812,6 +2045,61 @@ describe("the stand-in server's guards", () => {
     for (let n = 1; n <= 201; n += 1) {
       await server.api.pull(0, 0, 0).catch(() => undefined);
     }
+  });
+});
+
+// The hooks' and the screens' tests lean on this one: a session that was started
+// or ended here has to reach them by the next pull, and no other way.
+describe("the stand-in server's sessions", () => {
+  /** The session that the server's next pull brings. */
+  async function pullSession(
+    server: FakeServer,
+  ): Promise<LocalSession | undefined> {
+    const answer = await server.api.pull(0, 0, 0);
+    if (answer.kind !== 'ok') throw new Error("The pull didn't go through");
+    return answer.body.shoppingSession;
+  }
+
+  it('puts a started session in the place of the one that is on, and ends it by its own ID alone', async () => {
+    const server = createFakeServer();
+    server.putSession(AT_CORNER_MARKET);
+    const { id, storeId } = AT_FARM_STAND;
+
+    const answers = [
+      await server.api.startShopping({ id, storeId, device: WALL }),
+      await server.api.endShopping(AT_CORNER_MARKET.id),
+    ];
+    const started = await pullSession(server);
+    await server.api.endShopping(id);
+
+    expect(answers).toEqual([
+      { kind: 'ok', body: { id } },
+      { kind: 'ok', body: { id: AT_CORNER_MARKET.id } },
+    ]);
+    // Two hours after the test clock's start.
+    expect(started).toEqual({
+      id,
+      storeId,
+      expiresAt: '2026-11-28T18:10:00.000Z',
+    });
+    expect(await pullSession(server)).toBeUndefined();
+  });
+
+  it("refuses a start and an end that the server's schemas can't read, and changes nothing", async () => {
+    const server = createFakeServer();
+    server.putSession(AT_CORNER_MARKET);
+
+    const answers = [
+      await server.api.startShopping({
+        id: testId(1),
+        storeId: CORNER_MARKET.id,
+        device: 'Alex phone',
+      }),
+      await server.api.endShopping(AT_CORNER_MARKET.id.toUpperCase()),
+    ];
+
+    expect(answers.map(({ kind }) => kind)).toEqual(['refused', 'refused']);
+    expect(await pullSession(server)).toEqual(AT_CORNER_MARKET);
   });
 });
 

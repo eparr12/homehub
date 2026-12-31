@@ -118,7 +118,8 @@ const UI_PART = 3;
  * which is large text, and a checked box, and on all three for the focus
  * outlines; surface on text for the offline badge, whose look a warning and
  * whatever is wrong on the status line have too, and the wall's buttons; and
- * text on banner for step 4.4's Shopping Mode banner.
+ * text on banner for the Shopping Mode banner, its words and the focus ring of
+ * its button.
  */
 const SHELL_PAIRS = [
   { text: 'text', background: 'surface', minimum: BODY_TEXT },

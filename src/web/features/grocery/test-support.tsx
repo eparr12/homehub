@@ -238,6 +238,28 @@ export function holdMetaRow(db: GroceryDb, held: MetaKey): () => void {
   };
 }
 
+/**
+ * Has every write to one of the tables fail, as a full disk would, until the
+ * function it returns makes room, and keeps what's logged of it off the tests'
+ * output. Its test restores the mocks.
+ */
+export function fillTheDisk(
+  { db }: AppData,
+  table: 'outbox' | 'meta',
+): () => void {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  let isFull = true;
+  const refuse = () => {
+    if (isFull) throw new Error('The disk is full');
+  };
+  db.table(table).hook('creating', refuse);
+  db.table(table).hook('updating', refuse);
+  db.table(table).hook('deleting', refuse);
+  return () => {
+    isFull = false;
+  };
+}
+
 /** Whether the first node comes before the second in the page. */
 export function comesBefore(first: Node, second: Node): boolean {
   return (

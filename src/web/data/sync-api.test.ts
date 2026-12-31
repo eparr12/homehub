@@ -6,6 +6,12 @@ import {
 } from '../../shared/grocery/sync.ts';
 import type { MeResponse } from '../../shared/me.ts';
 import type { Problem } from '../../shared/problem.ts';
+import {
+  endShoppingSchema,
+  type ShoppingSession,
+  type StartShopping,
+  startShoppingSchema,
+} from '../../shared/shopping.ts';
 import { createApiClient } from './api-client.ts';
 import type { LocalItem } from './local-item.ts';
 import type { LocalStaple } from './local-staple.ts';
@@ -14,6 +20,7 @@ import {
   createSyncApi,
   pullAnswerSchema,
   pushAnswerSchema,
+  shoppingAnswerSchema,
   SYNC_REQUEST_TIMEOUT_MS,
   type SyncAnswer,
   type SyncApi,
@@ -148,6 +155,23 @@ const FARM_STAND_FROM_A_NEWER_SERVER = {
   aisleOrder: ['garden', 'produce'],
   opensAt: '07:00',
 };
+// The session that's on, as this version's server sends it: satisfies holds it
+// to the server's type, so a field that's renamed there fails the typecheck
+// here.
+const SESSION = {
+  id: '01a222e8-4b1c-7d3a-9e52-7c0f6a8b1d24',
+  storeId: CORNER_MARKET.id,
+  expiresAt: '2026-11-28T18:06:19.204Z',
+} as const satisfies ShoppingSession;
+// A start of shopping as the phone sends it, and the answer to it, which an
+// end of the same session gets too.
+const START: StartShopping = {
+  id: SESSION.id,
+  storeId: SESSION.storeId,
+  device: 'alex-phone',
+};
+const STARTED = { id: SESSION.id };
+// Nobody is shopping, which the server says by leaving the session out.
 const PAGE = {
   items: [EGGS],
   cursor: 1043,
@@ -288,6 +312,18 @@ const REQUESTS: readonly RequestCase[] = [
     sent: PAGE,
     read: PAGE,
   },
+  {
+    request: 'a start of shopping',
+    send: (api) => api.startShopping(START),
+    sent: STARTED,
+    read: STARTED,
+  },
+  {
+    request: 'an end of shopping',
+    send: (api) => api.endShopping(SESSION.id),
+    sent: STARTED,
+    read: STARTED,
+  },
 ];
 
 beforeEach(() => {
@@ -348,6 +384,44 @@ describe('createSyncApi, what each request sends', () => {
     expect(onlyRequest(requests).url).toBe(
       'http://homehub.test/api/grocery/sync/pull?since=0&catalogSince=0&storesSince=0',
     );
+  });
+
+  it('sends a start of shopping as a POST of JSON to /api/shopping/start, whose body the shared schema reads back as it was given', async () => {
+    const { api, requests } = recordingApi(() => Response.json(STARTED));
+
+    await api.startShopping(START);
+
+    const request = onlyRequest(requests);
+    expect({
+      method: request.method,
+      url: request.url,
+      contentType: request.headers.get('Content-Type'),
+      body: startShoppingSchema.parse(await request.json()),
+    }).toEqual({
+      method: 'POST',
+      url: 'http://homehub.test/api/shopping/start',
+      contentType: 'application/json',
+      body: START,
+    });
+  });
+
+  it("sends an end of shopping as a POST of JSON to /api/shopping/end, whose body the shared schema reads back as the session's ID", async () => {
+    const { api, requests } = recordingApi(() => Response.json(STARTED));
+
+    await api.endShopping(SESSION.id);
+
+    const request = onlyRequest(requests);
+    expect({
+      method: request.method,
+      url: request.url,
+      contentType: request.headers.get('Content-Type'),
+      body: endShoppingSchema.parse(await request.json()),
+    }).toEqual({
+      method: 'POST',
+      url: 'http://homehub.test/api/shopping/end',
+      contentType: 'application/json',
+      body: { id: SESSION.id },
+    });
   });
 
   it('sends me as a GET of /api/me', async () => {
@@ -456,6 +530,36 @@ describe("createSyncApi, a pull's 200", () => {
     expect(await api.pull(1042, 987, 655)).toEqual({
       kind: 'ok',
       body: { ...PAGE, stores },
+    });
+  });
+
+  it("reads the session that's on, and drops a field of it that it doesn't know", async () => {
+    const api = apiAnswering(() =>
+      Response.json({
+        ...PAGE,
+        shoppingSession: { ...SESSION, fromNewerServer: true },
+      }),
+    );
+
+    expect(await api.pull(1042, 987, 655)).toEqual({
+      kind: 'ok',
+      body: { ...PAGE, shoppingSession: SESSION },
+    });
+  });
+
+  // A newer server may write each of the three another way, and one refused for
+  // it would stop every device's sync.
+  it('reads a session by the type of its fields alone', async () => {
+    const shoppingSession = {
+      id: 'session-7',
+      storeId: 'store-3',
+      expiresAt: '2026-11-28T13:06:19-05:00',
+    };
+    const api = apiAnswering(() => Response.json({ ...PAGE, shoppingSession }));
+
+    expect(await api.pull(1042, 987, 655)).toEqual({
+      kind: 'ok',
+      body: { ...PAGE, shoppingSession },
     });
   });
 
@@ -572,6 +676,30 @@ describe("createSyncApi, a pull's 200", () => {
         },
       },
     },
+    { case: 'a session of null', body: { ...PAGE, shoppingSession: null } },
+    ...Object.keys(SESSION).map((field) => ({
+      case: `a session without ${field}`,
+      body: { ...PAGE, shoppingSession: without(SESSION, field) },
+    })),
+    {
+      case: 'a session with an empty id',
+      body: { ...PAGE, shoppingSession: { ...SESSION, id: '' } },
+    },
+    {
+      case: "a session's id as a number",
+      body: { ...PAGE, shoppingSession: { ...SESSION, id: 42 } },
+    },
+    {
+      case: "a session's store as null",
+      body: { ...PAGE, shoppingSession: { ...SESSION, storeId: null } },
+    },
+    {
+      case: "a session's expiry as a number",
+      body: {
+        ...PAGE,
+        shoppingSession: { ...SESSION, expiresAt: 1_795_889_179_204 },
+      },
+    },
   ])('is unreadable with $case', async ({ body }) => {
     const api = apiAnswering(() => Response.json(body));
 
@@ -593,6 +721,33 @@ describe("createSyncApi, me's 200", () => {
 
     expect(await api.me()).toEqual(UNREADABLE);
   });
+});
+
+describe('createSyncApi, the 200 of a start of shopping and of an end', () => {
+  const REQUESTS_OF_A_SESSION = [
+    { request: 'a start', send: (api: SyncApi) => api.startShopping(START) },
+    { request: 'an end', send: (api: SyncApi) => api.endShopping(SESSION.id) },
+  ];
+
+  it.each(REQUESTS_OF_A_SESSION)(
+    "drops a field that it doesn't know from the answer to $request",
+    async ({ send }) => {
+      const api = apiAnswering(() =>
+        Response.json({ ...STARTED, fromNewerServer: true }),
+      );
+
+      expect(await send(api)).toEqual({ kind: 'ok', body: STARTED });
+    },
+  );
+
+  it.each(REQUESTS_OF_A_SESSION)(
+    'is unreadable without an ID, for $request',
+    async ({ send }) => {
+      const api = apiAnswering(() => Response.json({ hasStarted: true }));
+
+      expect(await send(api)).toEqual(UNREADABLE);
+    },
+  );
 });
 
 describe.each(REQUESTS)('createSyncApi, $request', ({ send, sent, read }) => {
@@ -778,7 +933,7 @@ describe('SYNC_REQUEST_TIMEOUT_MS', () => {
 // eval (src/web/zod-config.ts), while these tests run Node's compiled parsers.
 // Nothing in these schemas makes the two differ: this is here for Zod updates,
 // as it is for the shared schemas and localItemSchema.
-describe('pushAnswerSchema and pullAnswerSchema without compiled parsers', () => {
+describe("the answers' schemas without compiled parsers", () => {
   it.each([
     { case: "a push's answer", schema: pushAnswerSchema, body: PUSHED },
     {
@@ -840,6 +995,34 @@ describe('pushAnswerSchema and pullAnswerSchema without compiled parsers', () =>
       case: "a pull's page with a cursor as text",
       schema: pullAnswerSchema,
       body: { ...PAGE, cursor: '1043' },
+    },
+    {
+      case: "a pull's page with a session",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, shoppingSession: SESSION },
+    },
+    {
+      case: "a pull's page with a newer server's session",
+      schema: pullAnswerSchema,
+      body: {
+        ...PAGE,
+        shoppingSession: { ...SESSION, fromNewerServer: true },
+      },
+    },
+    {
+      case: "a pull's page with a session of null",
+      schema: pullAnswerSchema,
+      body: { ...PAGE, shoppingSession: null },
+    },
+    {
+      case: 'the answer to a start of shopping',
+      schema: shoppingAnswerSchema,
+      body: STARTED,
+    },
+    {
+      case: 'the answer to a start of shopping with no ID',
+      schema: shoppingAnswerSchema,
+      body: {},
     },
   ])('gives $case the same answer', ({ schema, body }) => {
     const compiled = schema.safeParse(body);
