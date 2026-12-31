@@ -209,6 +209,34 @@ describe('createTellOfTrip', () => {
     },
   );
 
+  // A start can take 15 s to fail. The second trip is at the same store, so that
+  // only its session tells the two apart.
+  it.each<{ readonly case: string; readonly since: readonly MetaRow[] }>([
+    { case: 'is over', since: [] },
+    {
+      case: 'has given way to another',
+      since: [{ key: 'trip', value: { ...TRIP, sessionId: SECOND_ID } }],
+    },
+  ])('is ok when a start fails once its trip $case', async ({ since }) => {
+    const { api } = createFakeServer();
+    const db = await createDevice(DEVICE_NAME, { key: 'trip', value: TRIP });
+    const tellOfTrip = createTellOfTrip({
+      db,
+      api: {
+        ...api,
+        startShopping: async () => {
+          await db.meta.delete('trip');
+          await db.meta.bulkPut(since);
+          return NO_ANSWER;
+        },
+      },
+    });
+
+    const result = await tellOfTrip();
+
+    expect(result).toEqual({ ok: true });
+  });
+
   it.each<{ readonly case: string; readonly known: readonly MetaRow[] }>([
     { case: 'no trip on', known: [DEVICE_NAME] },
     {

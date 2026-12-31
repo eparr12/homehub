@@ -39,7 +39,11 @@ export function createTellOfTrip({
       storeId: trip.storeId,
       device,
     });
-    return answer.kind === 'ok' ? OK : WALL_NOT_TOLD;
+    if (answer.kind === 'ok') return OK;
+    // It can take 15 s to fail. By then its trip can be over, or another can be
+    // on in its place, and for neither would it be true.
+    const current = await readMeta(db, 'trip');
+    return current?.sessionId === trip.sessionId ? WALL_NOT_TOLD : OK;
   };
 }
 
