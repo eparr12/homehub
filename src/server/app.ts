@@ -29,6 +29,9 @@ import {
 } from './features/photos/routes.ts';
 import { createPhotosService } from './features/photos/service.ts';
 import { createReceiveUpload } from './features/photos/uploads.ts';
+import { createShoppingRepo } from './features/shopping/repo.ts';
+import { createShoppingRoutes } from './features/shopping/routes.ts';
+import { createShoppingService } from './features/shopping/service.ts';
 import { createThemesRepo } from './features/themes/repo.ts';
 import { createThemesRoutes } from './features/themes/routes.ts';
 import { createThemesService } from './features/themes/service.ts';
@@ -62,7 +65,8 @@ export interface AppDependencies {
   readonly log: Logger;
   /**
    * Reads the time for what the app records, such as when a push was
-   * processed, and for which theme shows (TS-8).
+   * processed, for which theme shows and for whether a shopping session has run
+   * out (TS-8).
    */
   readonly clock: () => Temporal.Instant;
   /** Gives a new UUIDv7, for a row that the app adds itself (TS-9). */
@@ -99,9 +103,10 @@ export interface AppDependencies {
    */
   readonly weather: Pick<WeatherService, 'current' | 'picture'>;
   /**
-   * Holds the event streams and tells them when a push has changed the list, or
-   * a device a photo. main.ts makes it, so that its shutdown can end every
-   * stream, and so that the photo inbox can tell them of new photos.
+   * Holds the event streams and tells them when a push has changed the list,
+   * one of us has started shopping or stopped, or a device has changed a photo.
+   * main.ts makes it, so that its shutdown can end every stream, and so that
+   * the photo inbox can tell them of new photos.
    */
   readonly notifier: ChangeNotifier;
 }
@@ -126,13 +131,29 @@ export function createApp({
 }: AppDependencies) {
   // Once for the app, not per request: each repo prepares its statements as
   // it's made.
+  const groceryRepo = createGroceryRepo(db);
+  const shoppingService = createShoppingService({
+    db,
+    repo: createShoppingRepo(db),
+    clock,
+    // The list's event, because the pull that it asks for brings the session.
+    // It carries the last push's version: a session is no synced row and takes
+    // none of its own.
+    onChanged: () => {
+      notifier.notifyChanged(groceryRepo.readSyncVersion());
+    },
+  });
+  // The shopping feature's two functions by way of here, so that neither
+  // feature imports the other (ARCH-4).
   const groceryService = createGroceryService({
     db,
-    repo: createGroceryRepo(db),
+    repo: groceryRepo,
     catalogRepo: createCatalogRepo(db),
     storesRepo: createStoresRepo(db),
     clock,
     newId,
+    currentSession: shoppingService.current,
+    renewSession: shoppingService.renew,
     onChanged: notifier.notifyChanged,
   });
   const themesService = createThemesService({
@@ -217,6 +238,7 @@ export function createApp({
       })
       // Chained, so that AppType has them for the typed client (SRV-1).
       .route('/api/grocery', createGroceryRoutes(groceryService))
+      .route('/api/shopping', createShoppingRoutes(shoppingService))
       .route('/api/events', createEventsRoutes(notifier))
       .route('/api/themes', createThemesRoutes(themesService))
       .route('/api/photos', createPhotosRoutes(photosService))

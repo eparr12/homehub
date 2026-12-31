@@ -114,6 +114,18 @@ interface StoreRow {
   readonly sync_version: number;
 }
 
+// A shopping session as the table holds it, with its instants in epoch
+// milliseconds (DATA-3), and NULL until it's ended.
+interface SessionRow {
+  readonly id: string;
+  readonly store_id: string;
+  readonly started_by: string;
+  readonly device: string;
+  readonly started_at: number;
+  readonly expires_at: number;
+  readonly ended_at: number | null;
+}
+
 // GLOB, not LIKE: in LIKE, the underscore in sqlite_ is a wildcard.
 const USER_TABLES_SQL = `
   SELECT name, strict FROM pragma_table_list
@@ -172,6 +184,12 @@ const INSERT_STAPLE_SQL = `
 const INSERT_STORE_SQL = `
   INSERT INTO stores (id, name, aisle_order, is_deleted, sync_version)
   VALUES (:id, :name, :aisle_order, :is_deleted, :sync_version)`;
+const INSERT_SESSION_SQL = `
+  INSERT INTO shopping_sessions (
+    id, store_id, started_by, device, started_at, expires_at, ended_at
+  ) VALUES (
+    :id, :store_id, :started_by, :device, :started_at, :expires_at, :ended_at
+  )`;
 // By rowid, which is the order that the migrations insert the rules in.
 const SEEDED_RULES_SQL = `
   SELECT key, name, kind, yearly_date, lead_days, trail_days, priority, enabled
@@ -671,6 +689,44 @@ const STORE_PAST_THE_OTHER_LIMITS: StoreRow = {
   aisle_order: '{"first":"produce"}',
 };
 
+// Made up, and nobody has ended it.
+const OPEN_SESSION: SessionRow = {
+  id: '01a2c77a-bffa-7b6e-9d15-7c2e8f4a0b93',
+  store_id: CORNER_MARKET.id,
+  started_by: 'alex',
+  device: 'alex-phone',
+  started_at: epochMs('2026-12-30T15:04:00.250Z'),
+  expires_at: epochMs('2026-12-30T17:04:00.250Z'),
+  ended_at: null,
+};
+
+const ENDED_SESSION: SessionRow = {
+  ...OPEN_SESSION,
+  id: '01a2c308-016c-7d41-8a90-5b3f6c1e2d74',
+  started_at: epochMs('2026-12-29T18:20:11.500Z'),
+  expires_at: epochMs('2026-12-29T20:20:11.500Z'),
+  ended_at: epochMs('2026-12-29T19:02:45.000Z'),
+};
+
+// Its store is one that this phone had made and not sent yet, so no table has
+// it, and its short name and its device are past today's limits.
+const SESSION_AT_AN_UNKNOWN_STORE: SessionRow = {
+  ...ENDED_SESSION,
+  id: 'session-2',
+  store_id: 'NOT A UUIDV7',
+  started_by: 'Alex Example',
+  device: 'D'.repeat(33),
+};
+
+// The server's clock was set back a day while it was on, so by its times it
+// ran out, and was ended, before it started.
+const SESSION_OVER_BEFORE_IT_STARTED: SessionRow = {
+  ...ENDED_SESSION,
+  id: 'session-3',
+  expires_at: epochMs('2026-12-28T20:35:00.000Z'),
+  ended_at: epochMs('2026-12-28T18:40:00.000Z'),
+};
+
 /** An instant as the tables hold it: epoch milliseconds in UTC (DATA-3). */
 function epochMs(instant: string): number {
   return Temporal.Instant.from(instant).epochMilliseconds;
@@ -765,6 +821,14 @@ function storeRows(db: Database.Database): unknown[] {
   return db.prepare('SELECT * FROM stores ORDER BY id').all();
 }
 
+function insertSession(db: Database.Database, session: SessionRow): void {
+  db.prepare<SessionRow>(INSERT_SESSION_SQL).run(session);
+}
+
+function sessionRows(db: Database.Database): unknown[] {
+  return db.prepare('SELECT * FROM shopping_sessions ORDER BY rowid').all();
+}
+
 /** Copies the migrations numbered from `first` to `last` into `dir`. */
 function copyMigrations(dir: string, first: number, last: number): void {
   const files = readdirSync(MIGRATIONS_DIR).toSorted();
@@ -821,6 +885,7 @@ describe('the migrations', () => {
       { name: 'grocery_items', strict: 1 },
       { name: 'photos', strict: 1 },
       { name: 'processed_mutations', strict: 1 },
+      { name: 'shopping_sessions', strict: 1 },
       { name: 'stores', strict: 1 },
       { name: 'sync_state', strict: 1 },
       { name: 'theme_rules', strict: 1 },
@@ -1777,6 +1842,101 @@ describe('stores', () => {
     expect(() => {
       insertStore(db, { ...CORNER_MARKET, name: 'Farm Stand' });
     }).toThrow('UNIQUE constraint failed: stores.id');
+  });
+});
+
+describe('shopping_sessions', () => {
+  it('has exactly its columns, each with its type, NOT NULL but ended_at, and none with a default', async () => {
+    const db = await openMigratedDatabase();
+
+    const columns = columnDefinitions(db, 'shopping_sessions');
+
+    expect(columns).toEqual([
+      'id TEXT NOT NULL PRIMARY KEY',
+      'store_id TEXT NOT NULL',
+      'started_by TEXT NOT NULL',
+      'device TEXT NOT NULL',
+      'started_at INTEGER NOT NULL',
+      'expires_at INTEGER NOT NULL',
+      'ended_at INTEGER',
+    ]);
+  });
+
+  // null for its column, because it's on an expression.
+  it('has one index of its own, unique and partial, on whether a session is open', async () => {
+    const db = await openMigratedDatabase();
+
+    const tableIndexes = indexes(db, 'shopping_sessions');
+
+    expect(tableIndexes).toEqual([
+      {
+        name: 'shopping_sessions_one_open',
+        unique: 1,
+        partial: 1,
+        columns: [null],
+      },
+    ]);
+  });
+
+  // One session at a time is a rule for the open ones alone, and a limit that
+  // may grow lives in the shared schemas (DATA-12). So this fails when the
+  // index holds a session that's over, when store_id has a foreign key, and
+  // when a CHECK compares the times.
+  it('takes sessions that are over beside the open one, with one at a store that no table has and one that ran out before it started', async () => {
+    const db = await openMigratedDatabase();
+    insertStore(db, CORNER_MARKET);
+    const sessions = [
+      ENDED_SESSION,
+      SESSION_AT_AN_UNKNOWN_STORE,
+      OPEN_SESSION,
+      SESSION_OVER_BEFORE_IT_STARTED,
+    ];
+
+    for (const session of sessions) insertSession(db, session);
+
+    expect(sessionRows(db)).toEqual(sessions);
+  });
+
+  it('refuses a second open session, whoever started it and at another store', async () => {
+    const db = await openMigratedDatabase();
+    insertSession(db, OPEN_SESSION);
+
+    expect(() => {
+      insertSession(db, {
+        id: 'session-2',
+        store_id: 'store-2',
+        started_by: 'sam',
+        device: 'sam-phone',
+        started_at: epochMs('2026-12-30T16:00:00.000Z'),
+        expires_at: epochMs('2026-12-30T18:00:00.000Z'),
+        ended_at: null,
+      });
+    }).toThrow("UNIQUE constraint failed: index 'shopping_sessions_one_open'");
+  });
+
+  // The first is over, so only the ID is taken.
+  it('refuses a second session under one ID', async () => {
+    const db = await openMigratedDatabase();
+    insertSession(db, ENDED_SESSION);
+
+    expect(() => {
+      insertSession(db, { ...OPEN_SESSION, id: ENDED_SESSION.id });
+    }).toThrow('UNIQUE constraint failed: shopping_sessions.id');
+  });
+
+  it.each([
+    'id',
+    'store_id',
+    'started_by',
+    'device',
+    'started_at',
+    'expires_at',
+  ])('refuses a session without its %s', async (column) => {
+    const db = await openMigratedDatabase();
+
+    expect(() => {
+      insertSession(db, { ...OPEN_SESSION, [column]: null });
+    }).toThrow(`NOT NULL constraint failed: shopping_sessions.${column}`);
   });
 });
 
