@@ -1,6 +1,7 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalSession } from './local-session.ts';
 import type { LocalStaple } from './local-staple.ts';
 import type { LocalStore } from './local-store.ts';
 import type { KeptPhoto } from './photo-list.ts';
@@ -50,6 +51,11 @@ export interface Trip {
   readonly storeId: string;
   /** When it began: an instant, as Date#toISOString writes it. */
   readonly startedAt: string;
+  /**
+   * The ID of its shopping session, all that the server knows it by. A trip
+   * that an app from before the sessions started has none.
+   */
+  readonly sessionId?: string;
 }
 
 /** What the device knows about itself, and the kind of value each key holds. */
@@ -72,8 +78,12 @@ interface MetaValues {
   readonly photos: readonly KeptPhoto[];
   /** The server's last answer about the weather, whole, as weather-answer.ts read it. Only the wall asks. */
   readonly weatherAnswer: WeatherAnswer;
-  /** The trip that the device is on, which it tells nobody: no row while it's on none. */
+  /** The trip that the device is on, which is its own, and no pull changes: no row while it's on none. */
   readonly trip: Trip;
+  /** The shopping session that's on, whoever's it is, as the last pull left it: no row for none. */
+  readonly shoppingSession: LocalSession;
+  /** The IDs of the sessions that this device has ended and the server hasn't heard of, the oldest first. */
+  readonly endedSessions: readonly string[];
 }
 
 export type MetaKey = keyof MetaValues;

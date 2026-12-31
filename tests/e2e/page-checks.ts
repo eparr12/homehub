@@ -58,9 +58,16 @@ export const CLEAN_SCAN: Scan = { violations: [], unjudged: [] };
  * the second goes out at least 250 ms later.
  */
 export async function waitForBothPulls(page: Page): Promise<void> {
-  await expect
-    .poll(() => countPulls(page))
-    .toBeGreaterThanOrEqual(PULLS_AS_THE_PAGE_SETTLES);
+  await waitForPulls(page, PULLS_AS_THE_PAGE_SETTLES);
+}
+
+/**
+ * Waits until that many of the page's pulls are answered, counted from its
+ * load: the two above, then one for each change that the server tells it of, and
+ * one with each sync that a change of its own asks for.
+ */
+export async function waitForPulls(page: Page, count: number): Promise<void> {
+  await expect.poll(() => countPulls(page)).toBeGreaterThanOrEqual(count);
 }
 
 /**
@@ -160,13 +167,14 @@ export function readTargetAt(page: Page, place: Place): Promise<string> {
 }
 
 /**
- * Hides the buttons that cover the wall's cards. They show nothing, but axe
- * takes the texts under them for hidden behind something, and judges none.
+ * Hides the buttons that cover the wall's cards, each named by its card's
+ * title, and no other. They show nothing, but axe takes the texts under them
+ * for hidden behind something, and judges none.
  */
 export async function uncoverCards(page: Page): Promise<void> {
   await page
     .getByRole('main')
-    .getByRole('button')
+    .locator('button[aria-labelledby]')
     .evaluateAll((buttons: HTMLElement[]) => {
       for (const button of buttons) button.hidden = true;
     });

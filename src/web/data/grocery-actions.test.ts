@@ -101,6 +101,9 @@ const FARM_STAND: LocalStore = {
 };
 const CORNER_MARKET_REMOVED: LocalStore = { ...CORNER_MARKET, isDeleted: true };
 
+// Sorts after every testId, so that ends kept in the order of their IDs show.
+const ANOTHER_PHONES_SESSION_ID = '01a222f4-7e19-7b35-9d40-c8a61f0b2e57';
+
 // No field at a value that a fixed one in the code would match by chance.
 const BREAD: NewItem = {
   name: 'Bread',
@@ -216,6 +219,11 @@ function createActions(db: GroceryDb, clock: TestClock = createTestClock()) {
     onQueued,
   });
   return { actions, onQueued };
+}
+
+/** These rows of meta and one more, in the order of their keys, as they read back. */
+function withRow(rows: readonly MetaRow[], row: MetaRow): MetaRow[] {
+  return [...rows, row].toSorted((a, b) => (a.key < b.key ? -1 : 1));
 }
 
 /** Every table's rows, so a test can show that an action wrote nothing. */
@@ -1482,6 +1490,40 @@ describe('one transaction', () => {
     },
   );
 
+  it.each([
+    {
+      change: 'the end of a trip',
+      act: (actions: GroceryActions) => actions.endTrip(),
+    },
+    {
+      change: 'the end of a session',
+      act: (actions: GroceryActions) => actions.endSession(testId(1)),
+    },
+  ])(
+    'calls onQueued once for $change, with no transaction open, and it finds the end',
+    async ({ act }) => {
+      const db = await createDevice();
+      const transactions: Transaction[] = [];
+      const endsReads: Promise<readonly string[] | undefined>[] = [];
+      const actions = createGroceryActions({
+        db,
+        now: createTestClock().now,
+        newId: createTestIds(),
+        // Null outside a transaction, as the test above says.
+        onQueued: () => {
+          transactions.push(Dexie.currentTransaction);
+          endsReads.push(readMeta(db, 'endedSessions'));
+        },
+      });
+      await actions.startTrip(CORNER_MARKET.id);
+
+      await act(actions);
+
+      expect(transactions).toEqual([null]);
+      expect(await Promise.all(endsReads)).toEqual([[testId(1)]]);
+    },
+  );
+
   it("leaves no entry when the screens' row fails to write", async () => {
     const db = await createDevice();
     const { actions, onQueued } = createActions(db);
@@ -1510,6 +1552,42 @@ describe('one transaction', () => {
     expect(await db.items.toArray()).toEqual([]);
     expect(onQueued).not.toHaveBeenCalled();
   });
+
+  // A trip that went without its end would leave the banner up, and an end
+  // without its trip would take it down while we're still out.
+  it.each([
+    {
+      what: "its session's end",
+      refuse: (db: GroceryDb) => {
+        db.meta.hook('creating', (key) => {
+          if (key === 'endedSessions') throw new Error('The disk is full');
+        });
+      },
+    },
+    {
+      what: 'the trip',
+      refuse: (db: GroceryDb) => {
+        db.meta.hook('deleting', (key) => {
+          if (key === 'trip') throw new Error('The disk is full');
+        });
+      },
+    },
+  ])(
+    "keeps the trip on, with no end of its session, when $what can't be written",
+    async ({ refuse }) => {
+      const db = await createDevice();
+      const { actions, onQueued } = createActions(db);
+      await actions.startTrip(CORNER_MARKET.id);
+      const during = await readTables(db);
+      refuse(db);
+
+      const ended = actions.endTrip();
+
+      await expect(ended).rejects.toThrow('The disk is full');
+      expect(await readTables(db)).toEqual(during);
+      expect(onQueued).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('a device that is not set up', () => {
@@ -1595,7 +1673,7 @@ describe('setDeviceName', () => {
 });
 
 describe('startTrip and endTrip', () => {
-  it('keeps the store and when the trip began, to the millisecond, leaves everything else as it was and never calls onQueued', async () => {
+  it('keeps the store, when the trip began, to the millisecond, and a new ID for its session, leaves everything else as it was and never calls onQueued', async () => {
     const db = await createDeviceWithStores(CORNER_MARKET);
     const clock = createTestClock();
     const { actions, onQueued } = createActions(db, clock);
@@ -1615,6 +1693,7 @@ describe('startTrip and endTrip', () => {
           value: {
             storeId: CORNER_MARKET.id,
             startedAt: CLOCK_PAST_THE_SECOND,
+            sessionId: testId(1),
           },
         },
       ],
@@ -1622,7 +1701,7 @@ describe('startTrip and endTrip', () => {
     expect(onQueued).not.toHaveBeenCalled();
   });
 
-  it("takes the place of a trip that's on, with a time of its own", async () => {
+  it("takes the place of a trip that's on, with a time and a session of its own", async () => {
     const db = await createDeviceWithStores(CORNER_MARKET, FARM_STAND);
     const clock = createTestClock();
     const { actions } = createActions(db, clock);
@@ -1633,20 +1712,59 @@ describe('startTrip and endTrip', () => {
     await actions.startTrip(FARM_STAND.id);
 
     expect({ first, second: await readMeta(db, 'trip') }).toEqual({
-      first: { storeId: CORNER_MARKET.id, startedAt: CLOCK_START },
-      second: { storeId: FARM_STAND.id, startedAt: CLOCK_PAST_THE_SECOND },
+      first: {
+        storeId: CORNER_MARKET.id,
+        startedAt: CLOCK_START,
+        sessionId: testId(1),
+      },
+      second: {
+        storeId: FARM_STAND.id,
+        startedAt: CLOCK_PAST_THE_SECOND,
+        sessionId: testId(2),
+      },
     });
   });
 
-  it('ends the trip, leaves everything else as it was, never calls onQueued, and answers ok with no trip on too', async () => {
+  it("ends the trip, keeps its session's end for the next sync, leaves everything else as it was, and calls onQueued once", async () => {
     const db = await createDeviceWithStores(CORNER_MARKET);
     const { actions, onQueued } = createActions(db);
     const before = await readTables(db);
     await actions.startTrip(CORNER_MARKET.id);
 
-    const results = [await actions.endTrip(), await actions.endTrip()];
+    const result = await actions.endTrip();
 
-    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(result).toEqual({ ok: true });
+    expect(await readTables(db)).toEqual({
+      ...before,
+      meta: withRow(before.meta, { key: 'endedSessions', value: [testId(1)] }),
+    });
+    expect(onQueued).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a trip that an app from before the sessions started, keeps no end and never calls onQueued', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+    await db.meta.put({
+      key: 'trip',
+      value: { storeId: CORNER_MARKET.id, startedAt: CLOCK_START },
+    });
+
+    const result = await actions.endTrip();
+
+    expect(result).toEqual({ ok: true });
+    expect(await readTables(db)).toEqual(before);
+    expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it('answers ok to an end with no trip on, writes nothing and never calls onQueued', async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    const before = await readTables(db);
+
+    const result = await actions.endTrip();
+
+    expect(result).toEqual({ ok: true });
     expect(await readTables(db)).toEqual(before);
     expect(onQueued).not.toHaveBeenCalled();
   });
@@ -1664,12 +1782,57 @@ describe('startTrip and endTrip', () => {
       during: [
         {
           key: 'trip',
-          value: { storeId: CORNER_MARKET.id, startedAt: CLOCK_START },
+          value: {
+            storeId: CORNER_MARKET.id,
+            startedAt: CLOCK_START,
+            sessionId: testId(1),
+          },
         },
       ],
       ended: { ok: true },
-      after: [],
+      after: [{ key: 'endedSessions', value: [testId(1)] }],
     });
+  });
+});
+
+describe('endSession', () => {
+  it("keeps each session's end for the next sync, once and in order, calls onQueued each time, and leaves this device's trip on and everything else as it was", async () => {
+    const db = await createDeviceWithStores(CORNER_MARKET);
+    const { actions, onQueued } = createActions(db);
+    await actions.startTrip(CORNER_MARKET.id);
+    const before = await readTables(db);
+
+    const results = [
+      await actions.endSession(ANOTHER_PHONES_SESSION_ID),
+      await actions.endSession(ANOTHER_PHONES_SESSION_ID),
+      await actions.endSession(testId(1)),
+    ];
+
+    expect(results).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(await readTables(db)).toEqual({
+      ...before,
+      meta: withRow(before.meta, {
+        key: 'endedSessions',
+        value: [ANOTHER_PHONES_SESSION_ID, testId(1)],
+      }),
+    });
+    expect(onQueued).toHaveBeenCalledTimes(3);
+  });
+
+  // Neither waits for the other, as a tap's handler waits for no other tap's.
+  it('keeps both of two ends that are asked for at once', async () => {
+    const db = await createDevice();
+    const { actions } = createActions(db);
+
+    await Promise.all([
+      actions.endSession(ANOTHER_PHONES_SESSION_ID),
+      actions.endSession(testId(1)),
+    ]);
+
+    expect(await readMeta(db, 'endedSessions')).toEqual([
+      ANOTHER_PHONES_SESSION_ID,
+      testId(1),
+    ]);
   });
 });
 

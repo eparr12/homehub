@@ -16,6 +16,11 @@ import {
   pushRequestSchema,
 } from '../../shared/grocery/sync.ts';
 import type { MeResponse } from '../../shared/me.ts';
+import {
+  endShoppingSchema,
+  type StartShopping,
+  startShoppingSchema,
+} from '../../shared/shopping.ts';
 import { createApiClient } from './api-client.ts';
 import { type Log, startAppData } from './app-data.ts';
 import { createConnectivity } from './connectivity.ts';
@@ -78,6 +83,10 @@ const PULL_FROM_0 =
   'GET /api/grocery/sync/pull?since=0&catalogSince=0&storesSince=0';
 const FIRST_SYNC = ['GET /api/me', PULL_FROM_0];
 const OK = { ok: true } as const;
+// The two requests of a trip, and the store that it's to.
+const START_SHOPPING = 'POST /api/shopping/start';
+const END_SHOPPING = 'POST /api/shopping/end';
+const STORE_ID = '01a21c03-6f1d-7e85-9b24-c0d7a3e5f816';
 // A photo on the device, and the request for a change of it.
 const PHOTO = { id: testId(1), isFavorite: false, orientation: 'portrait' };
 const CHANGE_THE_PHOTO = `PATCH /api/photos/${PHOTO.id}`;
@@ -124,12 +133,15 @@ function describeRequest(request: Request): string {
 /**
  * A fetch that plays the server and keeps each request it's sent: it answers
  * /api/me, reads each push with the shared push schema and answers every
- * mutation applied, answers a pull with an empty page, says of PHOTO that it's
- * a favorite, and takes every upload.
+ * mutation applied, answers a pull with an empty page, keeps each start and
+ * each end of shopping as the shared schemas read it, says of PHOTO that it's a
+ * favorite, and takes every upload.
  */
 function createTestServer() {
   const requests: string[] = [];
   const pushes: PushRequest['mutations'][] = [];
+  const starts: StartShopping[] = [];
+  const endedIds: string[] = [];
   let syncVersion = 0;
 
   async function answer(request: Request): Promise<Response> {
@@ -157,6 +169,16 @@ function createTestServer() {
           stores: { stores: [], cursor: storesCursor },
         });
       }
+      case START_SHOPPING: {
+        const start = startShoppingSchema.parse(await request.json());
+        starts.push(start);
+        return Response.json({ id: start.id });
+      }
+      case END_SHOPPING: {
+        const { id } = endShoppingSchema.parse(await request.json());
+        endedIds.push(id);
+        return Response.json({ id });
+      }
       case CHANGE_THE_PHOTO:
         return Response.json({ isFavorite: true, isRemoved: false });
       case UPLOAD_A_PHOTO:
@@ -171,7 +193,7 @@ function createTestServer() {
     requests.push(describeRequest(request));
     return answer(request);
   };
-  return { fetch: fetchImpl, requests, pushes };
+  return { fetch: fetchImpl, requests, pushes, starts, endedIds };
 }
 
 /**
@@ -680,6 +702,49 @@ describe('startAppData and the event stream', () => {
     app.hide();
 
     expect(stream.isClosed()).toBe(true);
+  });
+});
+
+describe('startAppData and a shopping trip', () => {
+  it('tells the server of a trip at once, by a request of its own through the client it was given, and asks for no sync', async () => {
+    const app = startTestApp();
+    await synced(app.db);
+    await app.actions.setDeviceName(TEST_DEVICE_NAME);
+    await app.actions.startTrip(STORE_ID);
+
+    const told = await app.tellOfTrip();
+    await advance(JUST_BEFORE_THE_PUSH_MS + THE_LAST_MS);
+
+    expect({
+      told,
+      requests: app.server.requests,
+      starts: app.server.starts,
+    }).toEqual({
+      told: OK,
+      requests: [...FIRST_SYNC, START_SHOPPING],
+      starts: [{ id: testId(1), storeId: STORE_ID, device: TEST_DEVICE_NAME }],
+    });
+  });
+
+  it("sends the end of a trip's session 250 ms after Done shopping and not at 249, and then pulls", async () => {
+    const app = startTestApp();
+    await synced(app.db);
+    await app.actions.startTrip(STORE_ID);
+
+    await app.actions.endTrip();
+    await advance(JUST_BEFORE_THE_PUSH_MS);
+    const requestsBefore = [...app.server.requests];
+    await advance(THE_LAST_MS);
+
+    expect({
+      requestsBefore,
+      requests: app.server.requests,
+      endedIds: app.server.endedIds,
+    }).toEqual({
+      requestsBefore: FIRST_SYNC,
+      requests: [...FIRST_SYNC, END_SHOPPING, PULL_FROM_0],
+      endedIds: [testId(1)],
+    });
   });
 });
 

@@ -5,7 +5,7 @@
  * themes.test.ts parses them for the contrast check (WEB-6).
  *
  * color-scheme tells the browser whether the theme is dark, for the parts that
- * it draws itself, such as a scrollbar. --banner is what step 4.4's Shopping
+ * it draws itself, such as a scrollbar. --banner is what the wall's Shopping
  * Mode banner is drawn on, with its words in --text.
  *
  * The default's block is on :root too, so a theme that has no block here, such

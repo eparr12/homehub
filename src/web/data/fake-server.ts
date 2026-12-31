@@ -21,7 +21,13 @@ import {
   pushRequestSchema,
 } from '../../shared/grocery/sync.ts';
 import { type MeResponse, meResponseSchema } from '../../shared/me.ts';
+import {
+  endShoppingSchema,
+  type StartShopping,
+  startShoppingSchema,
+} from '../../shared/shopping.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalSession } from './local-session.ts';
 import type { LocalStaple } from './local-staple.ts';
 import type { LocalStore } from './local-store.ts';
 import { applyToLocalItem } from './replay.ts';
@@ -30,6 +36,8 @@ import {
   pullAnswerSchema,
   type PushAnswer,
   pushAnswerSchema,
+  type ShoppingAnswer,
+  shoppingAnswerSchema,
   type SyncAnswer,
   type SyncApi,
 } from './sync-api.ts';
@@ -47,6 +55,9 @@ const DISPLAY_NAME = 'Alex';
 // What Hono's requestId middleware makes: a UUIDv4.
 const REQUEST_ID = '9d4c2b1a-7e6f-4a5b-8c3d-2e1f0a9b8c7d';
 const HTTP_BAD_REQUEST = 400;
+// When a session that's started here runs out, two hours after
+// createTestClock's start, because the stand-in has no clock.
+const LEASE_ENDS_AT = '2026-11-28T18:10:00.000Z';
 
 /** A request the stand-in got, as a test reads it back. */
 export type SentRequest =
@@ -57,7 +68,9 @@ export type SentRequest =
       readonly since: number;
       readonly catalogSince: number;
       readonly storesSince: number;
-    };
+    }
+  | ({ readonly kind: 'startShopping' } & StartShopping)
+  | { readonly kind: 'endShopping'; readonly id: string };
 
 /** A row as the stand-in keeps it, with the version of the push that last changed it (SYNC-5). */
 export interface ServerRow {
@@ -82,6 +95,8 @@ export interface Answers {
   readonly me: SyncAnswer<MeResponse>;
   readonly push: SyncAnswer<PushAnswer>;
   readonly pull: SyncAnswer<PullAnswer>;
+  readonly startShopping: SyncAnswer<ShoppingAnswer>;
+  readonly endShopping: SyncAnswer<ShoppingAnswer>;
 }
 
 export type RequestKind = keyof Answers;
@@ -93,7 +108,9 @@ export type RequestKind = keyof Answers;
  * wrong. It's the client's stand-in, so a change to the server's sync is
  * made here too. Only the counting isn't: a check-off here counts no purchase,
  * because a device never counts, and only reads what the server has counted.
- * A test brings a count with putStaple.
+ * A test brings a count with putStaple. And a shopping session's lease isn't:
+ * one that's started here runs out at LEASE_ENDS_AT, by the devices' clocks
+ * alone, and no push renews it. A test brings another time with putSession.
  */
 export interface FakeServer {
   /** The sync's requests, which this server answers: the SyncApi a sync takes. */
@@ -113,6 +130,8 @@ export interface FakeServer {
   readonly putStaple: (staple: LocalStaple) => void;
   /** Stores the store whole, at a version of its own, as another device's push would leave it, or a newer server. */
   readonly putStore: (store: LocalStore) => void;
+  /** Puts the shopping session on that another phone's start would, or a renewal, or none for undefined. */
+  readonly putSession: (session: LocalSession | undefined) => void;
   /** Answers the next request of this kind with answer, a problem or a body of the test's own, and changes nothing. */
   readonly answerNext: <K extends RequestKind>(
     kind: K,
@@ -167,6 +186,7 @@ export function createFakeServer({
   const requests: SentRequest[] = [];
   const problems: string[] = [];
   const nextAnswers: { [K in RequestKind]?: Answers[K] } = {};
+  let shoppingSession: LocalSession | undefined;
   let version = 0;
   let isNextPushAnswerLost = false;
   let pullStartCallback: (() => unknown) | undefined;
@@ -322,6 +342,9 @@ export function createFakeServer({
         stores: changedStores.map(({ store }) => store),
         cursor: changedStores.at(-1)?.syncVersion ?? storesSince,
       },
+      // In every pull, whatever versions it sends, and left out of its JSON
+      // while there's none.
+      shoppingSession,
     };
   }
 
@@ -377,6 +400,25 @@ export function createFakeServer({
     return read(pullAnswerSchema, page);
   }
 
+  // As the shopping service's start: in the place of the one that's on.
+  function answerStart(start: StartShopping): Answers['startShopping'] {
+    const request = startShoppingSchema.safeParse(throughJson(start));
+    if (!request.success) return BAD_REQUEST;
+    const { id, storeId } = request.data;
+    shoppingSession = { id, storeId, expiresAt: LEASE_ENDS_AT };
+    return read(shoppingAnswerSchema, throughJson({ id }));
+  }
+
+  // As the shopping service's end: only for the one that's on, and answered
+  // alike for any other.
+  function answerEnd(sessionId: string): Answers['endShopping'] {
+    const request = endShoppingSchema.safeParse(throughJson({ id: sessionId }));
+    if (!request.success) return BAD_REQUEST;
+    const { id } = request.data;
+    if (shoppingSession?.id === id) shoppingSession = undefined;
+    return read(shoppingAnswerSchema, throughJson({ id }));
+  }
+
   /** Keeps the request, after its guards, and answers it. */
   async function handle<Answer>(
     request: SentRequest,
@@ -409,6 +451,16 @@ export function createFakeServer({
       handle({ kind: 'pull', since, catalogSince, storesSince }, () =>
         answerPull(since, catalogSince, storesSince),
       ),
+    startShopping: (session) =>
+      handle(
+        { kind: 'startShopping', ...session },
+        () => takeAnswer('startShopping') ?? answerStart(session),
+      ),
+    endShopping: (id) =>
+      handle(
+        { kind: 'endShopping', id },
+        () => takeAnswer('endShopping') ?? answerEnd(id),
+      ),
   };
 
   return {
@@ -429,6 +481,9 @@ export function createFakeServer({
     putStore: (store) => {
       version += 1;
       stores.set(store.id, { store, syncVersion: version });
+    },
+    putSession: (session) => {
+      shoppingSession = session;
     },
     answerNext: (kind, answer) => {
       nextAnswers[kind] = answer;

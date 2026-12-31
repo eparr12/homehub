@@ -17,6 +17,7 @@ import {
   createPhotoUploads,
   type PhotoUploads,
 } from './photo-uploads.ts';
+import { createTellOfTrip, type TellOfTrip } from './shopping-session.ts';
 import { createSyncApi } from './sync-api.ts';
 import { runSyncCycle } from './sync-cycle.ts';
 import { createSyncEvents, type EventStream } from './sync-events.ts';
@@ -68,6 +69,8 @@ export interface AppDataDependencies {
 export interface AppData {
   readonly db: GroceryDb;
   readonly actions: GroceryActions;
+  /** Tells the server of this device's trip, at once and by no sync, which the screens reach through useTellOfTrip. */
+  readonly tellOfTrip: TellOfTrip;
   readonly photoActions: PhotoActions;
   /** This page's one queue, so that the uploads go on while another view is open. */
   readonly photoUploads: PhotoUploads;
@@ -145,6 +148,7 @@ export function startAppData({
   return {
     db,
     actions,
+    tellOfTrip: createTellOfTrip({ db, api }),
     photoActions,
     photoUploads,
     sync,

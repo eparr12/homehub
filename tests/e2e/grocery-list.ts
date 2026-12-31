@@ -68,22 +68,24 @@ export async function pushItems(
   return push(request, mutations);
 }
 
-/** Adds a store with that name and no order of its aisles to the server's, as pushItems adds an item. */
+/** Adds a store with that name and no order of its aisles to the server's, as pushItems adds an item. Returns its ID. */
 export async function pushStore(
   request: APIRequestContext,
   name: string,
-): Promise<void> {
+): Promise<string> {
+  const itemId = v7();
   await push(request, [
     {
       intent: 'AddStore',
       mutationId: v7(),
-      itemId: v7(),
+      itemId,
       occurredAt: ADDED_AT,
       device: 'other-phone',
       name,
       aisleOrder: [],
     },
   ]);
+  return itemId;
 }
 
 async function push(

@@ -21,6 +21,12 @@ export interface WallCardSpec {
   readonly Content: ComponentType;
   /** What the full-screen view shows, when that is more than the card does. */
   readonly FullContent?: ComponentType;
+  /**
+   * What comes and goes beside the title and moves nothing: over the card, in
+   * its top right corner, and full screen in the header. A tap on it opens
+   * nothing.
+   */
+  readonly Banner?: ComponentType;
   /** Whether tapping the card opens it full screen. */
   readonly isExpandable: boolean;
   /**
@@ -75,6 +81,13 @@ const OPEN_FULL_BLEED_CARD: OpenCardStyles = {
   controls: 'flex flex-col-reverse items-end gap-6 text-2xl',
   fallback: 'flex-1 p-12 text-3xl text-text-muted',
 };
+
+// Where a card's banner is: 16 px from the card's edges and at most three
+// quarters of its width, or in an open card's header, after the title, with 4 px
+// above and below it that the header doesn't count, so that a banner of 72 px
+// leaves it at its 64.
+const BANNER_ON_THE_CARD = 'absolute top-4 right-4 max-w-3/4';
+const BANNER_IN_THE_HEADER = '-my-1 mr-auto min-w-0';
 
 // Opacity and transform only (WEB-8). MotionConfig in main.tsx drops the
 // scale for anyone who prefers reduced motion.
@@ -213,7 +226,28 @@ function CardFace({ card, onOpen }: WallCardProps) {
           className={`absolute inset-0 rounded-3xl ${FOCUS_RING} focus-visible:border-8 focus-visible:border-surface-raised focus-visible:-outline-offset-4`}
         />
       )}
+      {/* After that button in the page, so it lies over it, and a tap on it
+          lands on it. */}
+      <CardBanner card={card} place={BANNER_ON_THE_CARD} />
     </section>
+  );
+}
+
+interface CardBannerProps {
+  readonly card: WallCardSpec;
+  /** Tailwind classes that place it. */
+  readonly place: string;
+}
+
+/** The card's banner, if it has one, in its own error boundary, so that one that throws goes and leaves the card as it is. */
+function CardBanner({ card: { Banner }, place }: CardBannerProps) {
+  if (Banner === undefined) return null;
+  return (
+    <div className={place}>
+      <ErrorBoundary fallback={null}>
+        <Banner />
+      </ErrorBoundary>
+    </div>
   );
 }
 
@@ -274,6 +308,7 @@ function FullScreenCard({ card, onClose }: FullScreenCardProps) {
         <h2 id={titleId} className={styles.title}>
           {card.title}
         </h2>
+        <CardBanner card={card} place={BANNER_IN_THE_HEADER} />
         <div className={styles.controls}>
           <OfflineBadge />
           <button

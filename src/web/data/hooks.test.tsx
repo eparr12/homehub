@@ -14,6 +14,7 @@ import { type AppData, AppDataContext } from './app-data.ts';
 import type { NewItem } from './grocery-actions.ts';
 import { type RejectedChange, readMeta } from './grocery-db.ts';
 import type { LocalItem } from './local-item.ts';
+import type { LocalSession } from './local-session.ts';
 import type { LocalStaple } from './local-staple.ts';
 import type { LocalStore } from './local-store.ts';
 import type { KeptPhoto } from './photo-list.ts';
@@ -38,9 +39,11 @@ import { usePhotoActions } from './use-photo-actions.ts';
 import { usePhotoUploads } from './use-photo-uploads.ts';
 import { usePhotos } from './use-photos.ts';
 import { useRejectedChanges } from './use-rejected-changes.ts';
+import { useShoppingSession } from './use-shopping-session.ts';
 import { useStaples } from './use-staples.ts';
 import { useStores } from './use-stores.ts';
 import { useSyncStatus } from './use-sync-status.ts';
+import { useTellOfTrip } from './use-tell-of-trip.ts';
 import { useThemeAnswer } from './use-theme-answer.ts';
 import { useThemeKey } from './use-theme-key.ts';
 import { useTrip } from './use-trip.ts';
@@ -190,6 +193,18 @@ const OLD_MARKET_REMOVED: LocalStore = {
   id: '01a21c07-5e9d-7a68-8f3b-4c1d8e6a2f74',
   name: 'Old Market',
   isDeleted: true,
+};
+
+// Shopping sessions that other phones started, one after the other.
+const AT_OLD_MARKET: LocalSession = {
+  id: '01a222e8-4b1c-7d3a-9e52-7c0f6a8b1d24',
+  storeId: OLD_MARKET_REMOVED.id,
+  expiresAt: '2026-11-28T18:06:19.204Z',
+};
+const AT_FARM_STAND: LocalSession = {
+  id: '01a222ea-07d5-7b96-8c1f-2e5d9a4f3b70',
+  storeId: FARM_STAND.id,
+  expiresAt: '2026-11-28T18:08:13.077Z',
 };
 
 // No field at a value that a fixed one in the code would match by chance.
@@ -753,6 +768,7 @@ describe('useTrip', () => {
       expect(result.current).toEqual({
         storeId: CORNER_MARKET.id,
         startedAt: CLOCK_START,
+        sessionId: testId(1),
       });
     });
     await app.actions.endTrip();
@@ -761,6 +777,85 @@ describe('useTrip', () => {
       expect(result.current).toBeNull();
     });
     expect(first).toBeUndefined();
+  });
+});
+
+describe('useShoppingSession', () => {
+  // Whoever is out is still at that store.
+  it("is undefined until a sync brings a session, and then its ID and its store's name, a removed store's too", async () => {
+    const app = createTestAppData();
+    app.server.putStore(FARM_STAND);
+    app.server.putStore(OLD_MARKET_REMOVED);
+    app.server.putSession(AT_OLD_MARKET);
+    const { result } = renderWithData(app, useShoppingSession);
+    const first = result.current;
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toEqual({
+        id: AT_OLD_MARKET.id,
+        storeName: 'Old Market',
+      });
+    });
+    expect(first).toBeUndefined();
+  });
+
+  it('has no name for a store that this device has never heard of, until a sync brings it', async () => {
+    const app = createTestAppData();
+    app.server.putStore(CORNER_MARKET);
+    app.server.putSession(AT_FARM_STAND);
+    await app.syncOnce();
+    const { result } = renderWithData(app, useShoppingSession);
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+    const atFirst = result.current;
+    app.server.putStore(FARM_STAND);
+
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current).toEqual({
+        id: AT_FARM_STAND.id,
+        storeName: 'Farm Stand',
+      });
+    });
+    expect(atFirst).toEqual({ id: AT_FARM_STAND.id, storeName: undefined });
+  });
+
+  // The next session shows that the hook has read what the sync before it
+  // left.
+  it('is undefined from the moment that this device ends the session, through the sync that sends the end, until the next session', async () => {
+    const app = createTestAppData();
+    app.server.putStore(FARM_STAND);
+    app.server.putSession(AT_OLD_MARKET);
+    await app.syncOnce();
+    const seen: ReturnType<typeof useShoppingSession>[] = [];
+    const { result } = renderWithData(app, () => {
+      const session = useShoppingSession();
+      seen.push(session);
+      return session;
+    });
+    await waitFor(() => {
+      expect(result.current?.id).toBe(AT_OLD_MARKET.id);
+    });
+
+    await app.actions.endSession(AT_OLD_MARKET.id);
+    await waitFor(() => {
+      expect(result.current).toBeUndefined();
+    });
+    const endedAt = seen.length;
+    await app.syncOnce();
+    app.server.putSession(AT_FARM_STAND);
+    await app.syncOnce();
+
+    await waitFor(() => {
+      expect(result.current?.id).toBe(AT_FARM_STAND.id);
+    });
+    expect(
+      seen.slice(endedAt).some((session) => session?.id === AT_OLD_MARKET.id),
+    ).toBe(false);
   });
 });
 
@@ -918,6 +1013,16 @@ describe('useGroceryActions', () => {
     const { result } = renderWithData(app, useGroceryActions);
 
     expect(result.current).toBe(app.actions);
+  });
+});
+
+describe('useTellOfTrip', () => {
+  it("hands back the data layer's own tellOfTrip", () => {
+    const app = createTestAppData();
+
+    const { result } = renderWithData(app, useTellOfTrip);
+
+    expect(result.current).toBe(app.tellOfTrip);
   });
 });
 
@@ -1172,6 +1277,8 @@ describe('a data hook outside an AppDataContext', () => {
     { name: 'useStaples', useHook: useStaples },
     { name: 'useStores', useHook: useStores },
     { name: 'useTrip', useHook: useTrip },
+    { name: 'useShoppingSession', useHook: useShoppingSession },
+    { name: 'useTellOfTrip', useHook: useTellOfTrip },
     { name: 'useThemeKey', useHook: useThemeKey },
     { name: 'useThemeAnswer', useHook: useThemeAnswer },
     { name: 'usePhotos', useHook: usePhotos },

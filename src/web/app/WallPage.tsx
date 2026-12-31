@@ -1,4 +1,5 @@
 import { useWeatherRefresh } from '../data/weather-refresh.ts';
+import { ShoppingBanner } from '../features/grocery/ShoppingBanner.tsx';
 import {
   WallGroceries,
   WallGroceryTile,
@@ -51,6 +52,7 @@ export const WALL_CARDS: readonly WallCardSpec[] = [
     placement: 'col-span-2',
     Content: WallGroceryTile,
     FullContent: WallGroceries,
+    Banner: ShoppingBanner,
     isExpandable: true,
   },
   {

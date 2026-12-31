@@ -2,8 +2,10 @@ import { z } from 'zod';
 import type { GroceryIntent } from '../../shared/grocery/intents.ts';
 import { type MeResponse, meResponseSchema } from '../../shared/me.ts';
 import { problemSchema } from '../../shared/problem.ts';
+import type { StartShopping } from '../../shared/shopping.ts';
 import type { ApiClient } from './api-client.ts';
 import { localItemSchema } from './local-item.ts';
+import { localSessionSchema } from './local-session.ts';
 import { localStapleSchema } from './local-staple.ts';
 import { localStoreSchema } from './local-store.ts';
 
@@ -63,17 +65,26 @@ export const pullAnswerSchema = z.object({
       cursor: z.int().nonnegative(),
     })
     .optional(),
+  // Missing while nobody is shopping, and from the answer of a server from
+  // before the sessions, which are the same to a device.
+  shoppingSession: localSessionSchema.optional(),
 });
+// A start of shopping and an end of it are both answered with the session's
+// ID, whether they changed anything or not.
+export const shoppingAnswerSchema = z.object({ id: z.string() });
 
 /** A push's 200: one result for each mutation, in the batch's order. */
 export type PushAnswer = z.infer<typeof pushAnswerSchema>;
 
 /**
  * A pull's 200: a page of rows, one of staples and every changed store, each
- * with where its next pull starts, and whether more rows or staples are
- * waiting.
+ * with where its next pull starts, whether more rows or staples are waiting,
+ * and the shopping session that's on.
  */
 export type PullAnswer = z.infer<typeof pullAnswerSchema>;
+
+/** The 200 of a start of shopping, or of an end: the session's ID. */
+export type ShoppingAnswer = z.infer<typeof shoppingAnswerSchema>;
 
 /**
  * What a sync request came to (TS-7). It's ok, with the body, for a 200 this
@@ -115,6 +126,12 @@ export interface SyncApi {
     catalogSince: number,
     storesSince: number,
   ) => Promise<SyncAnswer<PullAnswer>>;
+  /** POST /api/shopping/start: the session of the trip that this device is on. */
+  readonly startShopping: (
+    session: StartShopping,
+  ) => Promise<SyncAnswer<ShoppingAnswer>>;
+  /** POST /api/shopping/end: the session with that ID, whichever device's it is. */
+  readonly endShopping: (id: string) => Promise<SyncAnswer<ShoppingAnswer>>;
 }
 
 // What a request settles from: its status, and its whole body as text.
@@ -141,6 +158,7 @@ export function createSyncApi(
   timeoutMs = SYNC_REQUEST_TIMEOUT_MS,
 ): SyncApi {
   const { sync } = client.api.grocery;
+  const { shopping } = client.api;
   return {
     me: () =>
       settle(
@@ -165,6 +183,18 @@ export function createSyncApi(
             { init },
           ),
         pullAnswerSchema,
+        timeoutMs,
+      ),
+    startShopping: (session) =>
+      settle(
+        (init) => shopping.start.$post({ json: session }, { init }),
+        shoppingAnswerSchema,
+        timeoutMs,
+      ),
+    endShopping: (id) =>
+      settle(
+        (init) => shopping.end.$post({ json: { id } }, { init }),
+        shoppingAnswerSchema,
         timeoutMs,
       ),
   };
