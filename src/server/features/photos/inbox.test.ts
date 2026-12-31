@@ -196,7 +196,10 @@ async function setUp({
   };
 }
 
-describe('when a file is taken', () => {
+// More than half of these tests scan 60 times or more. That's hundreds of file
+// calls, one after the other. Alone they take under a tenth of a second, and on
+// a busy Windows machine they have run past Vitest's 5 s (#77).
+describe('when a file is taken', { timeout: 30_000 }, () => {
   it('leaves a minute between two scans, and an unfinished file 60 more of them', () => {
     expect({ SCAN_INTERVAL_MS, UNFINISHED_SCANS }).toEqual({
       SCAN_INTERVAL_MS: 60_000,
