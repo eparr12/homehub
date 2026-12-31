@@ -24,11 +24,12 @@ And a trip gets forgotten: the phone goes into a pocket without Done shopping, o
 - **Every pull brings the session whole**, with no cursor, no version and no tombstone, because there's one at the most. It has the ID, the store and when it runs out, and nothing about who or which phone.
 - **Nothing checks that its store is there**, as nothing does for an item's (ADR-0016). A phone can start at a store that it hasn't sent yet.
 
-The devices' half, in a pull request of its own, builds three things on that:
+The devices' half, in a pull request of its own, builds four things on that:
 
 - **A start is asked for once, and never queued.** One that came late would put up a banner for a trip that's over. The phone's own trip starts with or without it.
 - **An end waits on the device until the server has heard of it**, because often there's no signal where a trip ends.
 - **We're home, on the wall, ends the session and leaves the phone its trip.**
+- **A device lets go of a session by its own clock too**, once the time that the pull gave has passed. So a wall that can't reach the server doesn't keep the banner up.
 
 ## Alternatives considered
 

@@ -147,11 +147,15 @@ describe('current', () => {
     expect(service.current()?.expiresAt).toBe('2026-11-28T18:40:00.000Z');
   });
 
-  // A pull is a GET, which may change nothing (SEC-4), so only a push renews.
-  it('gives the session no more time by being read', async () => {
+  // A pull is a GET, which may change nothing (SEC-4). So only a push renews a
+  // session, and one that has run out stays open until a start or an end.
+  it.each([
+    { what: 'is on', time: HALF_AN_HOUR_IN },
+    { what: 'has run out', time: NEXT_DAY },
+  ])('changes nothing of a session that $what', async ({ time }) => {
     const { db, service, setClock } = await openService();
     service.start(ALEXS_START, ALEX);
-    setClock(HALF_AN_HOUR_IN);
+    setClock(time);
 
     service.current();
 

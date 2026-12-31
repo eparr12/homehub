@@ -10,8 +10,8 @@ CREATE TABLE shopping_sessions (
   -- Made by the phone, so that it can end a session whose start it never got
   -- an answer to.
   id TEXT NOT NULL PRIMARY KEY,
-  -- No foreign key, for the reason that an item's store has none: a phone can
-  -- start at a store that it hasn't sent yet.
+  -- No foreign key: a phone can start at a store that it hasn't sent yet, or
+  -- at one that the server refused.
   store_id TEXT NOT NULL,
   -- Whose phone it is. A push from it renews the lease, and one from another
   -- device of the same login doesn't: the wall has one of our two logins.
@@ -19,7 +19,8 @@ CREATE TABLE shopping_sessions (
   device TEXT NOT NULL,
   started_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  -- NULL until it's ended, also once it has run out: the next start ends it.
+  -- NULL until it's ended, also once it has run out: then the next start ends
+  -- it, or an end that comes late.
   ended_at INTEGER
 ) STRICT;
 

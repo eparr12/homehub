@@ -181,6 +181,19 @@ describe('POST /api/shopping/start and /end', () => {
     });
   });
 
+  // The wall is signed in as one of us, and its We're home ends either's trip.
+  it('end a session that the other of us started', async () => {
+    const app = await createTestApp();
+    await post(app, START_PATH, START, ZOE_HEADERS);
+
+    const end = await readAnswer(await post(app, END_PATH, END));
+
+    expect({ end, after: await pull(app) }).toEqual({
+      end: { status: 200, body: { id: START.id } },
+      after: NOTHING_TO_PULL,
+    });
+  });
+
   it("keep who started it by the request's short name, whatever the body says", async () => {
     const db = await openMigratedDatabase();
     const app = await createTestApp({ db });
