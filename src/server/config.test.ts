@@ -4,7 +4,7 @@ import { parseConfig } from './config.ts';
 const ALLOWED_USERS = 'alex@example.com=alex';
 
 describe('parseConfig', () => {
-  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev, is at home in America/New_York with no location, and has no birthdays when only ALLOWED_USERS is set', () => {
+  it('listens on 127.0.0.1:8081, keeps data in "data", reports version dev, is at home in America/New_York with no location, has no birthdays, and has the model claude-opus-5-6 but no key for recipes when only ALLOWED_USERS is set', () => {
     expect(parseConfig({ ALLOWED_USERS })).toEqual({
       ok: true,
       value: {
@@ -16,6 +16,8 @@ describe('parseConfig', () => {
         homeTimeZone: 'America/New_York',
         homeLocation: undefined,
         birthdays: [],
+        recipeApiKey: undefined,
+        recipeModel: 'claude-opus-5-6',
         version: 'dev',
       },
     });
@@ -41,6 +43,8 @@ describe('parseConfig', () => {
         homeTimeZone: 'America/New_York',
         homeLocation: undefined,
         birthdays: [],
+        recipeApiKey: undefined,
+        recipeModel: 'claude-opus-5-6',
         version: '0123456789abcdef0123456789abcdef01234567',
       },
     });
@@ -366,6 +370,67 @@ describe('parseConfig with BIRTHDAYS', () => {
       );
     },
   );
+});
+
+// Made up, as every key in these tests is.
+describe('parseConfig with RECIPE_API_KEY and RECIPE_MODEL', () => {
+  it('reads both, trimmed', () => {
+    const result = parseConfig({
+      RECIPE_API_KEY: ' sk-made-up_Key~1!\n',
+      RECIPE_MODEL: ' claude-haiku-5-5 ',
+      ALLOWED_USERS,
+    });
+
+    assert(result.ok);
+    const { recipeApiKey, recipeModel } = result.value;
+    expect({ recipeApiKey, recipeModel }).toEqual({
+      recipeApiKey: 'sk-made-up_Key~1!',
+      recipeModel: 'claude-haiku-5-5',
+    });
+  });
+
+  it.each([
+    { what: "isn't set", value: undefined },
+    { what: 'is empty', value: '' },
+    { what: 'is only spaces', value: '  ' },
+  ])('has no key when it $what', ({ value }) => {
+    const result = parseConfig({ RECIPE_API_KEY: value, ALLOWED_USERS });
+
+    assert(result.ok);
+    expect(result.value.recipeApiKey).toBeUndefined();
+  });
+
+  // No key has any of these. fetch can't send them all in a header, and its
+  // error can quote the header. Ours goes to the log too, so it quotes nothing.
+  it.each([
+    { what: 'a space', value: 'sk-made up' },
+    { what: 'a line break', value: 'sk-made\nup' },
+    { what: 'a tab', value: 'sk-made\tup' },
+    { what: 'a letter outside ASCII', value: 'sk-mad\u00e9-up' },
+    { what: 'a curly quote', value: '\u201csk-made-up' },
+    { what: 'a space that has no width', value: 'sk-made-up\u200b' },
+    { what: 'a control character', value: 'sk-made-up\u007f' },
+  ])(
+    'rejects a key with $what in it, saying what to set but not the key',
+    ({ value }) => {
+      const result = parseConfig({ RECIPE_API_KEY: value, ALLOWED_USERS });
+
+      assert(!result.ok);
+      expect(result.error).toBe(
+        '✖ Set RECIPE_API_KEY to a key from platform.claude.com, as it was copied, without spaces\n  → at RECIPE_API_KEY',
+      );
+    },
+  );
+
+  it.each([
+    { what: 'an empty', value: '' },
+    { what: 'a blank', value: '  ' },
+  ])('rejects $what RECIPE_MODEL, naming the variable', ({ value }) => {
+    const result = parseConfig({ RECIPE_MODEL: value, ALLOWED_USERS });
+
+    assert(!result.ok);
+    expect(result.error).toContain('RECIPE_MODEL');
+  });
 });
 
 describe('parseConfig with NODE_ENV and DEV_USER', () => {

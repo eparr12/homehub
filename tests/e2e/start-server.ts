@@ -37,11 +37,13 @@ process.env.PORT = String(testServerPort(Number(index)));
 process.env.ALLOWED_USERS = `${TEST_LOGIN}=${TEST_SHORT_NAME}`;
 // Whatever the shell holds, no request gets in without the login header
 // (SEC-3), the server keeps its loopback default (SEC-2), it reports version
-// dev, and it asks nobody outside for the weather.
+// dev, and it asks nobody outside: not for the weather, and never Claude, who
+// is paid for each answer.
 delete process.env.DEV_USER;
 delete process.env.HOST;
 delete process.env.GIT_SHA;
 delete process.env.HOME_LOCATION;
+delete process.env.RECIPE_API_KEY;
 
 // The test's worker holds the other end of stdin and writes nothing to it, so
 // stdin ends when the worker does, however that ends. A server that lived on

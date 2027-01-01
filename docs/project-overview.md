@@ -17,7 +17,7 @@ HomeHub is a passion project that I'll run and maintain for years. Claude Code w
 Every choice below is measured against these five goals.
 
 - **Reliable every day:** the list works in a dead zone, and the wall runs unattended.
-- **$0 to run:** free tiers and hardware we already own. The only paid tool is the Claude plan I already have, which Claude Code uses.
+- **$0 to run:** free tiers and hardware we already own. The only paid tool is the Claude plan I already have, which Claude Code uses, and whose monthly API credit also pays for reading recipes.
 - **Best fit for each part:** each tool is picked for the job and the hardware it runs on: a 120Hz wall display, two phones, a Windows desktop now and a Ryzen NAS later.
 - **Maintainable for years by one person with AI help:** one language, few dependencies, a database that's just a file, and long-term-support runtimes.
 - **Private by design:** no public endpoint, no passwords and no cloud database.
@@ -93,6 +93,15 @@ The first release covers the wall display, grocery list, photos and holiday them
 - Four seasonal themes that switch on calendar dates.
 - Major holidays override the season: Halloween (all of October), Thanksgiving, Christmas and New Year's, and the 4th of July. Others do for a week at most, such as Valentine's Day and Easter, and each birthday in the family does on its own day.
 
+### Recipes
+
+The server can read a recipe from pictures, and no screen shows it yet. The rest of this is still to come (Phase 9).
+
+- One to six pictures of a recipe, such as a cookbook's page, a handwritten card or screenshots, become its ingredients and its steps. Claude reads them, and one of us checks what was read beside the pictures before it's saved.
+- The phones' Recipes view opens a recipe at half its size, as it is, twice or three times as large, or for any number of servings, with no signal too.
+- A recipe's ingredients go on the grocery list at that size, from a checklist on which what's usually at home isn't ticked.
+- A recipe can also be added by its link, pasted or shared from the browser.
+
 ### Access
 
 - Full use of the dashboard away from home, over Tailscale. Nothing is reachable from the public internet.
@@ -115,6 +124,7 @@ flowchart TB
     nws["National Weather Service<br/>forecast and warnings"]
     noaa["NOAA's radar server<br/>radar"]
     usgs["USGS<br/>map under the radar"]
+    claude["Claude's API<br/>reads recipes from pictures"]
 
     wall <-->|"tailnet: push, pull, events"| serve
     phones <-->|"tailnet: push, pull, events"| serve
@@ -125,9 +135,10 @@ flowchart TB
     server -->|"asked every 2 minutes"| nws
     server -->|"asked every 5 minutes"| noaa
     server -->|"asked once"| usgs
+    server -->|"asked once for each recipe"| claude
 ```
 
-Phones and the wall only ever talk to Tailscale Serve on the host, and Serve is the only thing that talks to the server. The server itself asks three services outside, and only when it knows where home is: the National Weather Service for the forecast and the warnings, NOAA's radar server for the radar, and the USGS for the map under it.
+Phones and the wall only ever talk to Tailscale Serve on the host, and Serve is the only thing that talks to the server. The server itself asks four services outside. Three it asks only when it knows where home is: the National Weather Service for the forecast and the warnings, NOAA's radar server for the radar, and the USGS for the map under it. The fourth is Claude's API, which it asks only when it has a key, and then only to read the pictures of a recipe that one of us sends it.
 
 The same server serves the web app: the production build that Vite writes to dist/web, with the same security headers as the API.
 
@@ -149,6 +160,7 @@ The same server serves the web app: the production build that Vite writes to dis
 | Photos | sharp (libvips) and exiftool-vendored (ExifTool) | Fast WebP versions, and ExifTool reads Canon's EXIF data, the date taken and any keywords reliably |
 | Dates and themes | Temporal (built into Node 26) in America/New_York | Correct local holiday dates without a date library |
 | Weather | The National Weather Service's API, and NOAA's radar over a map of the USGS's, asked by the server | Free, with no account or key, and the source of the country's warnings and radar |
+| Recipes from pictures | Claude's API, asked by the server over plain fetch, with Claude Opus 5.6 | It reads handwriting as well as print, and its answer fits a schema. My Claude plan's monthly API credit pays for it |
 | Access and identity | Tailscale Personal (free) and Tailscale Serve | HTTPS on our own devices only: no open ports, no passwords and no sign-in code |
 | Hosting | One Docker image: Docker Desktop on the desktop now, Docker Engine on the NAS later | The same image and compose.yaml on both hosts |
 | CI/CD | GitHub Actions on a public repo, GitHub Container Registry, and a scheduled pull on the host | Free, and the host needs no inbound access and no CI runner |
@@ -546,6 +558,42 @@ GET /media/weather/:name answers the radar's pictures alone, by the names in tha
 
 The wall asks as its page opens and again a minute after each answer, and keeps the last answer in the device's database, whole, so its card goes on without the server and after a reload. A server that has just started has no forecast and no warnings yet, so the wall keeps the last ones in their place, with their own times, until the new ones come. Such a server has no radar yet either, and there the null stays, because the last one's pictures went with the server that had them. Beside a server without HOME_LOCATION it keeps nothing old. The service worker doesn't keep the radar's pictures: its cache is for our photos, and the radar's new pictures of every five minutes would push them out. So while the server can't be reached, the open card has the radar only for as long as the browser holds its pictures, and otherwise the days have the whole width. A picture that can't be loaded is left out of the loop. A server from before the radar looked ahead, as after a rollback, sends no ahead, and the loop is then the last hour alone. An answer that this version can't read changes nothing, and neither does no answer: the last one stays, and the card says how old it is.
 
+## Recipes
+
+POST /api/recipes/reading reads a recipe from its pictures. The server has Claude read them, once, and answers the recipe as data, with every amount where the app can find it, so that code alone can change its size and put it on the grocery list (ADR-0018). That's all there is so far: no screen asks for it, and the server keeps neither the pictures nor the recipe.
+
+Two settings in the host's .env are for it. RECIPE_API_KEY is the key to Claude's API. Without it no recipe can be read, and everything else works. A key with anything in it but visible ASCII, such as a space, stops the server (SRV-9), with a message that never repeats it (SEC-7). RECIPE_MODEL names the model, which is claude-opus-5-6 when it isn't set.
+
+The request is a form with one to six files named picture, each a JPG or a PNG, of 50 MB together, and nothing else in it. The answer has two fields:
+
+- recipe has title, makes, ingredients and steps. makes is how much comes of it, an amount and a unit such as 4-6 and servings, or null. A recipe whose pictures show no title is called Untitled recipe. Each ingredient has part, the heading that it stands under; amount; unit, in the singular; text, the rest of its line; buy, what it's called on the grocery list; category, one of the list's twelve; and isUsuallyAtHome, which is true for salt. part, amount and unit are null where the line has none.
+- unclear has the places in ingredients, counted from 0, of the lines that were hard to read, for whoever checks them.
+
+An amount has one spelling: a whole number, a fraction or both, or a range of two, such as 2, 3/4, 1 1/2 and 2-3. It's never a decimal, because a third that's halved and doubled has to be a third. A text can hold more amounts that change with the recipe's size, and each of those stands in braces with its unit, as in "Stir in {1 1/2 cup} of the milk". A number without braces stays the same at any size, such as a time, a temperature or the size of a pan. src/shared/recipes/amounts.ts reads and writes both, so the phones will do it as the server does.
+
+How the pictures are prepared:
+
+- Only a file that starts as a JPEG or a PNG reaches sharp, which reads 100 million pixels at most (SEC-5).
+- Each picture comes out upright, on white where it was see-through, and at most 2576 px on its longer side, which is all that Claude sees of one. It's a JPEG without any metadata, because a phone writes into each photo where it was taken (SEC-6).
+- A screenshot that scrolls, one over 2576 px tall and more than 2.5 times as tall as it's wide, is cut into pieces twice as tall as they're wide, because shrunk whole it couldn't be read. Each piece starts a fifth of the width above the end of the one before, so that a line at a cut is whole in one of the two. There are at most 20 pieces over all the files, because each is paid for.
+
+What goes to Claude is those pictures, our instructions, which are in src/server/features/recipes/instructions.ts, and the schema that its answer has to fit: no login, no name and nothing of our list. Claude gets no tool, so a page that holds instructions for an AI can spoil its own recipe and nothing else. The request waits for the answer, which took 4 to 10 seconds in the first tries with Opus 5.6, and that's SRV-7's one exception. It ends after two minutes, or as soon as the phone leaves.
+
+The server checks the answer before it hands it on, and loses nothing that was read. An amount that's no number, such as "a few", goes back in front of its line's text with its unit, and so does a unit without an amount. A name to buy that the grocery list couldn't take gives way to the start of the line's text. A gap is no reason to refuse a reading that's been paid for: a step without a word is left out, and an ingredient without a text has a ? in its place, so that whoever checks the line sees that a word is missing.
+
+What a problem means:
+
+| Status | Why there's no recipe |
+| --- | --- |
+| 400 | The body isn't a form with one to six files named picture and nothing else |
+| 413 | The pictures are over 50 MB together, or make more than 20 pieces |
+| 415 | A picture isn't a JPG or a PNG that can be read |
+| 422 | The pictures show no recipe |
+| 502 | This time Claude gave no answer that counts, and the same pictures can get one: nothing came in two minutes, the API was busy, or the answer was cut short or didn't fit. The server never asks a second time by itself, because each answer is paid for |
+| 503 | The same pictures would fail again until someone changes something: the key is wrong, the credit is used up, or the API refuses the request. The server's log says which. Without a key the answer itself says to set one |
+
+The request line in the log has pictures, how many there were, and for an answer that was paid for its model, inputTokens and outputTokens (OBS-7). A failure that has more to say gets a line of its own, recipe not read, with the API's own words and without the key. No line has a picture, a file's name or a word that was read (SEC-7).
+
 ## Wall kiosk setup
 
 Until the mini PC arrives, the UPERFECT is a second screen on the desktop, showing /wall full screen in an Edge app window, as README.md's The wall, until Phase 6 sets up. After that, the mini PC under the display runs a browser in kiosk mode, locked down so a stray swipe or pinch can't break it. Chromium launch flags:
@@ -606,7 +654,7 @@ homehub/
 │   ├── build-plan.md
 │   └── adr/                   # Architecture Decision Records
 ├── src/
-│   ├── shared/                # Zod schemas, intents, intent reducer (pure TypeScript)
+│   ├── shared/                # Zod schemas, intents, intent reducer, a recipe and its amounts (pure TypeScript)
 │   ├── server/
 │   │   ├── main.ts            # composition root: config, database, app, jobs, shutdown
 │   │   ├── app.ts             # the Hono app; exports AppType
@@ -615,7 +663,7 @@ homehub/
 │   │   ├── wire-instant.ts    # an instant as every answer writes it (SRV-5)
 │   │   ├── db/                # connection, migrator, migrations/*.sql, backups
 │   │   ├── middleware/        # Host check, identity, errors, request IDs, logging, web files
-│   │   └── features/          # grocery, events, shopping, photos, themes, weather, status
+│   │   └── features/          # grocery, events, shopping, photos, themes, weather, recipes, status
 │   └── web/                   # React PWA (Vite root, its own tsconfig.json)
 │       ├── app/               # router, wall and phone layouts, error boundaries, app updates
 │       ├── data/              # Dexie database, the actions, the outbox's replay, the sync with its requests, manager and event stream, the shopping session, startAppData, which starts them with the app, the theme's reader and refresher, the photo list's, the photos' actions, uploads, thumbnails and image cache, the loader of the wall's photos, the weather's reader and refresh, the tests' stand-in server and data layer, API client, the screens' hooks, now()
@@ -636,8 +684,8 @@ Tests target the riskiest parts first: sync correctness, time logic and the offl
 
 | Level | Tools | Key cases |
 | --- | --- | --- |
-| Shared | Vitest | Each intent's normal case and edge cases, for an item, a staple and a store; the reducers give the same answer on client and server; which staples are offered, and in what order |
-| Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; a check-off counts in its push's transaction, and once for a trip; the items, the staples and the stores each come from a version of their own, and an app that doesn't ask for the last two gets the answer it always got; a shopping session is on until the last millisecond of its two hours, gives way to a later start, and is renewed by a push of the phone that started it and by no other; the Host check, identity and same-origin rules; no photo and no image without an allowed login; theme dates in America/New_York; how the rain moves, on made-up skies; the weather's words, warnings and light; which pictures the radar's loop has, what it asks for, what a failure leaves and where a storm is on each picture of the next hour; both with a stand-in for the services outside, which no test asks |
+| Shared | Vitest | Each intent's normal case and edge cases, for an item, a staple and a store; the reducers give the same answer on client and server; which staples are offered, and in what order; every spelling of an amount in a recipe, what counts as none, the amounts in braces inside a text, and each limit of a recipe |
+| Server | Vitest, real SQLite in memory, `app.request()` | Replayed mutations apply once; every changed row gets the new version; pulls return tombstones; a check-off counts in its push's transaction, and once for a trip; the items, the staples and the stores each come from a version of their own, and an app that doesn't ask for the last two gets the answer it always got; a shopping session is on until the last millisecond of its two hours, gives way to a later start, and is renewed by a push of the phone that started it and by no other; the Host check, identity and same-origin rules; no photo and no image without an allowed login; theme dates in America/New_York; how the rain moves, on made-up skies; the weather's words, warnings and light; which pictures the radar's loop has, what it asks for, what a failure leaves and where a storm is on each picture of the next hour; what Claude is asked about a recipe, what becomes of each status and of each reason to stop, and that the log never has the key or a word that was read; how a recipe's pictures are turned, shrunk and cut; and what's made of an answer that isn't spelled as the app needs it; all three with a stand-in for the services outside, which no test asks |
 | Client | Vitest, fake-indexeddb, Testing Library, a stand-in for the server's sync | A change and its outbox entry save together; rebase after a pull; rejected mutations leave the outbox; loading, empty, offline and error states; which taps on the list's rows count, how long the rows that were tapped stay where they are, which views take no tap as they show, and once what has changed above the list the whole view takes none; which staples the wall's grid and its rows show, in what order and for what's typed; what a tap on one comes to, two at once too, what it says and for how long, and where it leaves the form and the focus; when an item's Store shows, what it starts with and what it sends; how a store is made, put in order, changed and removed on the phone, two taps, a change that can't be saved and another device's removal among it; what a trip shows, in which order, what ends it, and where each view leaves the focus; what the server hears of a trip as it starts and as it ends, in which order, how often, and what waits after a 5xx or no answer; what the wall's banner says, what We're home does, twice in quick succession too, and that a session goes by the wall's own clock once it has run out; how often each photo's turn comes, which portraits go together, how a slide fades in over the last one, and what the wall shows when a photo doesn't load or leaves the list; in the phone's gallery, what a tap, Back, a heart, a Remove and a Put back do, where each leaves the focus and the way back, and what one that doesn't go through says; which files Add photos and a drop take, in what order they're sent, how each stands, and what stops them; every line of the Weather card, by the time, the forecast's age and the warnings' ends, and on the open card each hour, each day with its own night's low, each warning with what to do about it, how old the weather is, and which picture of the radar shows when, through the last hour and the next, how faint and with which words, and what's left without one |
 | End to end | Playwright (wall in Chromium, iPhone in WebKit, Android in Chromium), axe | With a phone and the wall on one server: two items that the phone checks off offline show checked on the wall within 5 s of the phone coming back, which only the browser's online event can do that soon; two that the wall adds while it can't reach the server show on the phone once the wall has tried again by itself; and an item that the phone checks off offline, once the wall has removed it, shows on the phone as a change that didn't go through, with why and a 48 px Dismiss; each theme looks as its committed screenshots do, on the wall and on the Android phone, with every text on them judged by axe, the list's checkboxes light in the dark themes too, and the wall's titles, the Weather card's time and the first holiday's days in the accent; the app installs and loads offline; after one visit, a page that a phone opens in airplane mode has the whole photo list and draws every thumbnail; a photo that another device removes leaves an open page's list within 5 s; in the phone's gallery, a heart shows in the server's list, a Remove takes the photo off a wall beside the phone in the middle of its turn and Put back brings it back, Back and Put back leave the grid where it was, the note of a removed photo ends above the navigation on a grid longer than the screen, with the network cut a heart and a Remove say that nothing has changed, and at 360 by 640 and at 640 by 360 an open photo is whole and at least 360 px high, with 48 px targets, no sideways scroll and no axe violation, in the grid too; the server takes the JPGs that someone picks with Add photos, drops on the navigation or drops on an open photo, with a frame over all of it until then, a PNG among them says that it's no JPG, with the network cut the uploads stop, and stay stopped over a look at another view, until Try again, and at 360 by 640 long names and a stop fit, with 48 px targets, no sideways scroll and no axe violation; the wall keeps the photos of its slide and of the next one, asks the server once for each, and in airplane mode takes turns with them alone; a landscape fills the wall's Photos card from edge to edge, two portraits are as high as the card, and as the open one, with even strips around them, a panorama is whole, with its placard along the card's lower edge, the next slide lies over the last one while it fades in, the longest placard is cut to its photo and has 4.5 to 1 or more over a white one, and the card and the open card look as their committed screenshots do; a change pushed by another device shows on an open page within seconds; an item added from a phone's sheet lists under its category and moves under Bought once checked off, and a click on Add in every task for a second adds it once; two quick taps at one place on a row check off that item alone, though the phone's sync line grows by a line between them, and two on an edit sheet's Save check off nothing and add nothing, with a row where Save was on the phones and a staple on the wall; an item made 2 with the notes "Sliced" from its edit sheet shows both on its row, and Remove from the list takes it off; an item renamed and moved under Bakery from its edit sheet shows there under its new name, with its Edit focused; a login the server refuses stops the sync, which says why with the request's ID, until Try again syncs once the login is allowed; a phone with no signal makes a store, puts two of its aisles in order and shops there, through a quick second tap on Start and a reload, in the store's order and with its cart, and the server has the store once the signal is back; at 360 by 640, with a store's name of 40 characters, Go shopping, a store's sheet and a trip have 48 px targets, no sideways scroll and no axe violation, and no aisle moves as it gets its number; with a phone and the wall on one server, Start shopping at brings the banner to the wall, and We're home takes it away for good, opens no card and leaves the phone its trip; Done shopping with no signal takes it away once the signal is back; a start with no signal moves no button as the line above the stores changes, says that the wall couldn't be told, and brings no banner once the signal is back; with a store's name of 40 characters the banner is inside the card, and inside the open one, lies over none of their words and moves none of them, with a 64 px target and no axe violation, two quick taps on We're home open no card, and the card with its banner looks as its committed screenshot does; on the wall, an item added from the open card lists under its category and on the card once the card is closed, the open card never scrolls or spills at 1920 by 1080, on its list or an edit sheet, with the add form's controls, Store among them, on one line and 64 px targets, and a long list scrolls in one column inside it, beside the staples and under the add form; there too, five staples are added with one tap each and show on the list, and on the card once it's closed, thirty of all twelve categories fit with no scroll and no heading parted from its first staple, the 31st is found by a part of its name, an add from the form moves none of them, the rows of 31 scroll while the page doesn't, with 64 px targets and no axe violation on the grid or the rows, and a pin and a hiding move no other row and are still there after a reload; the countdown lists the holidays that the server answers, on the wall's card, on the open card and in the phone's Holidays view, keeps the longest names and quote that the server allows inside their boxes, with no sideways scroll on a page 360 px wide and no axe violation, and on the wall moves no holiday when a longer quote takes its turn; the wall's Weather card keeps all of its lines, each at its longest, whole and inside its padding, and the status line stays at the bottom of a window that's too low for them; a tap opens that card on two warnings, 24 hours, 7 days and two hours of radar, each text at its longest, with nothing that scrolls or runs over, and in a quiet week the days and the radar end where the open card does, which looks as its committed screenshots do on a light theme and on a dark one |
 
@@ -657,7 +705,7 @@ Claude Code writes the code, tests and config, and takes each change from branch
 
 ## Decision records
 
-ADR-0001 to ADR-0017 are written, in docs/adr. Each one records the alternatives considered:
+ADR-0001 to ADR-0018 are written, in docs/adr. Each one records the alternatives considered:
 
 1. ADR-0001: Record architecture decisions.
 2. ADR-0002: One TypeScript stack on Node 26, replacing .NET, Aspire, PostgreSQL and Azure.
@@ -676,6 +724,7 @@ ADR-0001 to ADR-0017 are written, in docs/adr. Each one records the alternatives
 15. ADR-0015: The radar looks an hour ahead, by how the rain has moved, over a forecast of someone else's.
 16. ADR-0016: Our stores are made on the phones and have a cursor of their own.
 17. ADR-0017: Who's shopping is a lease on the server.
+18. ADR-0018: Claude reads a recipe, and the app does the rest.
 
 ## Roadmap
 
@@ -733,6 +782,15 @@ The first goal is a walking skeleton on both phones and the wall by the end of T
 - [x] The radar, in the open card
 - [x] The radar's next hour, worked out from the last one
 
+### Phase 9: Recipes (any time after step 4.2)
+
+- [x] A recipe read from pictures, by the server
+- [ ] Our recipes, kept by the server and told to the phones
+- [ ] The phones' Recipes view, at any size and with no signal
+- [ ] A recipe's ingredients on the grocery list
+- [ ] A recipe from a link
+- [ ] Our own recipes tried, Opus against Haiku
+
 Later: chores and security camera tiles.
 
 ## Open decisions
@@ -750,7 +808,7 @@ Two of these eight choices are still open; each one changes how part of the buil
 
 ## Cost watch-list
 
-Everything HomeHub needs is free; the only paid tool is the Claude plan I already have.
+Everything HomeHub needs is free or comes with the one paid tool, the Claude plan I already have.
 
 | Item | Cost | Watch |
 | --- | --- | --- |
@@ -762,6 +820,7 @@ Everything HomeHub needs is free; the only paid tool is the Claude plan I alread
 | Off-site backup (Phase 7) | A cloud drive's free tier | Database backups are small; photo originals stay in Lightroom |
 | Electricity | The desktop stays on until the NAS takes over | One more reason to finish the NAS |
 | Claude Code | Uses my existing Claude plan | Not a HomeHub running cost |
+| Reading recipes | My Claude plan's monthly API credit. The first tries cost 4 to 9 cents each | Give HomeHub a workspace of its own in the Claude Console, with a monthly limit. Once that limit is reached or no credit is left, nothing new is read until the next month (ADR-0018) |
 
 Every dependency that ships in the image uses MIT, Apache-2.0 or a similarly permissive license (GEN-9); keep it that way. Some build- and test-time tools that never ship use weak copyleft licenses: lightningcss (through Tailwind and Vite), @axe-core/playwright, axe-core (through it and eslint-plugin-jsx-a11y) and ico-endec (through @vite-pwa/assets-generator) use MPL-2.0. Two things ship in the image under GEN-9's exception, unchanged and beside our code. One is libvips with the libraries built into it, which sharp loads: its package says LGPL-3.0-or-later, and the package's README lists each library with its own terms. The other is ExifTool, which the image's Perl runs, under Perl's terms (the Artistic License or the GPL), as the LICENSE and bin/README of exiftool-vendored.pl say. It runs as that package ships it, which includes a small patch of the package's own.
 

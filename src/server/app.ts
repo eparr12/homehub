@@ -29,6 +29,8 @@ import {
 } from './features/photos/routes.ts';
 import { createPhotosService } from './features/photos/service.ts';
 import { createReceiveUpload } from './features/photos/uploads.ts';
+import type { ReadRecipe } from './features/recipes/reader.ts';
+import { createRecipeReadingRoutes } from './features/recipes/routes.ts';
 import { createShoppingRepo } from './features/shopping/repo.ts';
 import { createShoppingRoutes } from './features/shopping/routes.ts';
 import { createShoppingService } from './features/shopping/service.ts';
@@ -53,8 +55,9 @@ const HTTP_OK = 200;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 
 /**
- * The cap on the body of every /api request but a photo's upload, which has its
- * own (SEC-5). Each is small JSON.
+ * The cap on the body of every /api request but those that bring pictures, a
+ * photo's upload and a recipe's reading, which each have their own (SEC-5). The
+ * others are small JSON.
  */
 export const API_BODY_LIMIT_BYTES = 100 * 1024;
 
@@ -103,6 +106,11 @@ export interface AppDependencies {
    */
   readonly weather: Pick<WeatherService, 'current' | 'picture'>;
   /**
+   * Reads a recipe from its pictures, for POST /api/recipes/reading, or
+   * undefined on a server without a key for Claude, where that route says so.
+   */
+  readonly readRecipe: ReadRecipe | undefined;
+  /**
    * Holds the event streams and tells them when a push has changed the list,
    * one of us has started shopping or stopped, or a device has changed a photo.
    * main.ts makes it, so that its shutdown can end every stream, and so that
@@ -127,6 +135,7 @@ export function createApp({
   photosInboxDir,
   photosWebDir,
   weather,
+  readRecipe,
   notifier,
 }: AppDependencies) {
   // Once for the app, not per request: each repo prepares its statements as
@@ -227,9 +236,10 @@ export function createApp({
       // Every route below needs an allowed Tailscale identity (SEC-3).
       .use('/api/*', identify)
       .use('/media/*', identify)
-      // The one route below identity that's above the body limit, because it
-      // brings its own.
+      // The two routes below identity that are above the body limit, because
+      // each brings its own.
       .route('/api/photos', createPhotoUploadRoutes(receiveUpload))
+      .route('/api/recipes', createRecipeReadingRoutes(readRecipe))
       .use('/api/*', bodyLimit({ maxSize: API_BODY_LIMIT_BYTES }))
       .get('/api/me', (c) => {
         const { shortName, displayName } = c.get('user');

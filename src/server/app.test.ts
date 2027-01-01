@@ -43,6 +43,7 @@ describe('GET /api/health', () => {
       photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
+      readRecipe: undefined,
       notifier: createChangeNotifier(),
     });
 
@@ -71,6 +72,7 @@ describe('GET /api/health', () => {
       photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
+      readRecipe: undefined,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -148,6 +150,7 @@ describe('GET /api/health', () => {
       photosInboxDir: NO_PHOTOS_DIR,
       photosWebDir: NO_PHOTOS_DIR,
       weather: NO_WEATHER,
+      readRecipe: undefined,
       notifier: createChangeNotifier(),
     });
     db.close();
@@ -230,6 +233,7 @@ describe('route registration', () => {
     expect(answers).toContain('GET /api/photos 401');
     expect(answers).toContain('PATCH /api/photos/:id 401');
     expect(answers).toContain('POST /api/photos/upload 401');
+    expect(answers).toContain('POST /api/recipes/reading 401');
     expect(answers).toContain('GET /media/photos/:id/:file 401');
     expect(answers).toContain('GET /api/weather 401');
     expect(answers).toContain('GET /media/weather/:name 401');
