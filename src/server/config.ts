@@ -47,6 +47,12 @@ const MAX_LONGITUDE = 180;
 const DECIMAL_NUMBER = /^-?\d+(?:\.\d+)?$/;
 // Two decimals: about half a mile, which is all that a forecast needs.
 const LOCATION_STEPS_PER_DEGREE = 100;
+// The key goes into a header, and fetch's error for one that it can't send
+// quotes it, which would take the key to the log (SEC-7).
+const VISIBLE_ASCII = /^[\x21-\x7e]+$/;
+const INVALID_RECIPE_API_KEY =
+  'Set RECIPE_API_KEY to a key from platform.claude.com, as it was copied, without spaces';
+const DEFAULT_RECIPE_MODEL = 'claude-opus-5-6';
 
 /**
  * Each allowed Tailscale login, in lowercase, and the short name that logs
@@ -115,6 +121,19 @@ const environmentSchema = z.object({
       ctx.addIssue(birthdays.error);
       return z.NEVER;
     }),
+  // Never ANTHROPIC_API_KEY: Claude Code takes a key by that name in place of
+  // the plan that it runs on, and bills it (ADR-0018).
+  RECIPE_API_KEY: z
+    .string()
+    .trim()
+    .default('')
+    .refine(
+      (key) => key === '' || VISIBLE_ASCII.test(key),
+      INVALID_RECIPE_API_KEY,
+    )
+    // None is fine, and then no recipe can be read.
+    .transform((key) => (key === '' ? undefined : key)),
+  RECIPE_MODEL: z.string().trim().min(1).default(DEFAULT_RECIPE_MODEL),
   ALLOWED_USERS: z
     .string({ error: MISSING_ALLOWED_USERS })
     .trim()
@@ -154,6 +173,8 @@ const configSchema = environmentSchema.transform((env, ctx) => {
     homeTimeZone: env.HOME_TZ,
     homeLocation: env.HOME_LOCATION,
     birthdays: env.BIRTHDAYS,
+    recipeApiKey: env.RECIPE_API_KEY,
+    recipeModel: env.RECIPE_MODEL,
     version: env.GIT_SHA,
   };
 });
@@ -165,8 +186,8 @@ export type ConfigResult = Parsed<Config>;
 /**
  * Parses the server's settings from environment variables (SRV-9). Errors
  * name the variable and an entry's position, never a value, because values
- * are email addresses, birthdays and where the home is, and main.ts logs the
- * error (SEC-7).
+ * are email addresses, birthdays, where the home is and a key, and main.ts logs
+ * the error (SEC-7).
  */
 export function parseConfig(
   env: Readonly<Record<string, string | undefined>>,

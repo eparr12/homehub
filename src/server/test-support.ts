@@ -103,10 +103,10 @@ export async function openMigratedDatabase(): Promise<Database.Database> {
  * TEST_INSTANT, the IDs of countIds(), at home in TEST_HOME_TIME_ZONE, with no
  * birthdays, allowing ALLOWED_USERS, reporting TEST_VERSION and no photo scan
  * yet, with a photo inbox and a folder for the photos' web versions that aren't
- * there, without a location for the weather, and with a notifier of its own,
- * with whatever dependencies the test overrides. The notifier, the test's or
- * its own, closes when the test finishes, so that no test leaves a stream held
- * or a heartbeat running.
+ * there, without a location for the weather or a key to read recipes, and with a
+ * notifier of its own, with whatever dependencies the test overrides. The
+ * notifier, the test's or its own, closes when the test finishes, so that no
+ * test leaves a stream held or a heartbeat running.
  */
 export async function createTestApp(
   overrides: Partial<AppDependencies> = {},
@@ -128,6 +128,7 @@ export async function createTestApp(
     photosInboxDir: join(tmpdir(), 'homehub-test-no-inbox'),
     photosWebDir: join(tmpdir(), 'homehub-test-no-photos'),
     weather: NO_WEATHER,
+    readRecipe: undefined,
     ...overrides,
     notifier,
   });

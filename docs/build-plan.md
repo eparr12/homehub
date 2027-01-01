@@ -24,7 +24,7 @@ Assumptions:
 
 ## At a glance
 
-Nine phases take HomeHub from installed tools to running on the NAS, with the weather on the wall, and each one ends at a gate you can check.
+Ten phases take HomeHub from installed tools to running on the NAS, with the weather on the wall and your recipes on the phones, and each one ends at a gate you can check.
 
 | Phase | Gate | Target |
 | --- | --- | --- |
@@ -37,8 +37,9 @@ Nine phases take HomeHub from installed tools to running on the NAS, with the we
 | 6. Wall hardware | The mini PC runs the wall unattended for a week | When the mini PC is ready |
 | 7. Move to the NAS | HomeHub runs on the NAS at the same address | When the NAS is built |
 | 8. Weather | The wall shows tonight's weather, and the radar moves | Any time after step 5.2 |
+| 9. Recipes | One of your own handwritten cards is in the Recipes of both phones, and its ingredients, doubled, are on the grocery list | Any time after step 4.2 |
 
-After Phase 1, the feature phases don't depend on each other. If Phase 2 runs long, do Phase 3 first, so the Christmas theme doesn't wait a year. Phase 8 needs steps 3.5 and 5.2 and nothing after them, so it needn't wait for Phases 6 and 7.
+After Phase 1, the feature phases don't depend on each other. If Phase 2 runs long, do Phase 3 first, so the Christmas theme doesn't wait a year. Phase 8 needs steps 3.5 and 5.2 and nothing after them, so it needn't wait for Phases 6 and 7. Phase 9 needs step 4.2 and nothing after it.
 
 ## Phase 0: Accounts, tools and Claude Code
 
@@ -1214,6 +1215,89 @@ Phase 8 puts the weather on the wall: what it's like outside now and tonight, th
 **Learn:**
 
 - [The Iowa Environmental Mesonet's archive of the national radar](https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/), which the forecast was measured on
+
+## Phase 9: Recipes
+
+Phase 9 gives HomeHub your recipes: read from a picture, opened at any size, and put on the grocery list. It needs step 4.2 and nothing after it.
+
+### 9.1 Read a recipe from pictures
+
+**What:** the server reads a recipe from one to six pictures of it, such as a cookbook's page, a handwritten card or screenshots, and answers it as data at POST /api/recipes/reading.
+
+**Why:** nobody types a cookbook's page into a form. And once every amount is where the app can find it, code alone can change the recipe's size and put it on the grocery list.
+
+**Built:** in one pull request (#103), with ADR-0018 recording why Claude reads the recipe and the app does the rest. The server turns each picture upright, shrinks it to what Claude sees, cuts a long screenshot into pieces, and leaves out where a photo was taken. It asks Claude once, over plain fetch, and checks the answer. Every amount then has one spelling, such as 1 1/2 or 2-3, an amount inside a text stands in braces with its unit, and the lines that were hard to read are named, for one of you to check. Nothing that was read gets lost. Each way that it can fail has a sentence of its own, and the log has the API's words, what each answer cost, and never the key or a word of a recipe. Without RECIPE_API_KEY the route says to set it. Nothing is kept, and no screen shows any of it yet.
+
+**You:**
+
+- Link your plan's monthly API credit to an organization in the Claude Console ([how](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)). You can't change yourself which one it is.
+- Give HomeHub a workspace of its own there, with a monthly limit, and make a key that's scoped to that workspace ([how](https://platform.claude.com/docs/en/manage-claude/api-keys)). You choose when it expires as you make it, and can't change that later.
+- Put the key into the host's .env as RECIPE_API_KEY (deploy/README.md, Setting up, step 4), and nowhere else. The update task's next run starts the server with it.
+- Open HomeHub in a browser on a computer, paste these lines into the page's console, and pick the pictures of one of your recipes. Do it again for a few more:
+
+```js
+const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true });
+pick.onchange = async () => {
+  const form = new FormData();
+  for (const file of pick.files) form.append('picture', file);
+  const answer = await fetch('/api/recipes/reading', { method: 'POST', body: form });
+  const { recipe, unclear, detail } = await answer.json();
+  if (!recipe) return console.log(answer.status, detail);
+  console.log(recipe.title, '| makes', recipe.makes?.amount, recipe.makes?.unit, '| check lines', unclear);
+  console.table(recipe.ingredients);
+  console.log(recipe.steps.join('\n'));
+};
+pick.click();
+```
+
+**Done when:** a handwritten card of yours comes back with every amount right.
+
+**Learn:**
+
+- [Claude's docs: vision](https://platform.claude.com/docs/en/build-with-claude/vision)
+- [Claude's docs: structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+
+### 9.2 Keep our recipes
+
+**What:** the server keeps each recipe that one of you has checked, in the database (a migration), and tells the phones, which ask for all of them, as they do for the photo list.
+
+**Why:** a recipe is read, and paid for, once. And it has to be on the phone at the stove, with a signal or without.
+
+**Done when:** a recipe that's sent to the server is in both phones' databases within seconds, and is still there in airplane mode.
+
+### 9.3 Build the phones' Recipes view
+
+**What:** a Recipes view that adds a recipe from pictures, shows what was read beside them for you to check, and saves it. It opens a recipe at half, once, twice or three times its size, or for any number of servings, with no signal too.
+
+**Why:** a reading can be wrong, and only the picture beside it shows where.
+
+**Done when:** a card that you photographed, checked and saved opens in airplane mode at twice its size, with every amount right.
+
+### 9.4 Put a recipe on the grocery list
+
+**What:** a checklist of a recipe's ingredients at the size that you're cooking, with what's usually at home unticked. Each tick adds an ordinary item, with the amount in its notes.
+
+**Why:** an ordinary item syncs, stands in its aisle and gets checked off like any other, so the list and the trips need nothing new.
+
+**Done when:** a recipe's ingredients, doubled, are on the grocery list on both phones and the wall, each in its aisle.
+
+### 9.5 Add a recipe from a link
+
+**What:** a recipe from its link, pasted into the Recipes view or shared to HomeHub from the browser.
+
+**Why:** a recipe on a website is one tap on Share, where screenshots of a long page take a while.
+
+**Done when:** a recipe that you share from your phone's browser is in the Recipes of both phones, once you've checked it.
+
+### 9.6 Close out Phase 9
+
+**What:** ten to fifteen of your own recipes in HomeHub, read by Opus and by Haiku, and a tag.
+
+**Why:** step 9.1 tried made-up recipes alone. Your own say whether Haiku reads as well as Opus, at a small part of the price (ADR-0018).
+
+**You:** name the model that you keep as RECIPE_MODEL in the host's .env, and tag the next minor version.
+
+**Done when:** one of your own handwritten cards is in the Recipes of both phones, and its ingredients, doubled, are on the grocery list. This is the Phase 9 gate.
 
 ## Habits for every phase
 

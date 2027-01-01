@@ -19,6 +19,8 @@ import {
   readPhotoMetadata,
 } from './features/photos/metadata.ts';
 import { createPhotosRepo } from './features/photos/repo.ts';
+import { createAskClaude } from './features/recipes/claude.ts';
+import { createReadRecipe } from './features/recipes/reader.ts';
 import { createWeatherSource } from './features/weather/nws.ts';
 import { createRadar } from './features/weather/radar.ts';
 import {
@@ -70,6 +72,8 @@ const {
   homeTimeZone,
   homeLocation,
   birthdays,
+  recipeApiKey,
+  recipeModel,
   version,
 } = config.value;
 if (devUser !== undefined) {
@@ -140,6 +144,14 @@ const weather = createWeatherService({
   log,
 });
 
+// Without a key the rest of the server works, and no recipe can be read.
+const readRecipe =
+  recipeApiKey === undefined
+    ? undefined
+    : createReadRecipe(
+        createAskClaude({ apiKey: recipeApiKey, model: recipeModel }, fetch),
+      );
+
 const server = serve(
   {
     fetch: createApp({
@@ -157,6 +169,7 @@ const server = serve(
       photosInboxDir: folders.inbox,
       photosWebDir: folders.web,
       weather,
+      readRecipe,
       notifier,
     }).fetch,
     hostname: config.value.host,
