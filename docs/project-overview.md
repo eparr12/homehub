@@ -579,7 +579,7 @@ How the pictures are prepared:
 
 What goes to Claude is those pictures, our instructions, which are in src/server/features/recipes/instructions.ts, and the schema that its answer has to fit: no login, no name and nothing of our list. Claude gets no tool, so a page that holds instructions for an AI can spoil its own recipe and nothing else. The request waits for the answer, which took 4 to 10 seconds in the first tries with Opus 5.6, and that's SRV-7's one exception. It ends after two minutes, or as soon as the phone leaves.
 
-The server checks the answer before it hands it on, and loses nothing that was read. An amount that's no number, such as "a few", goes back in front of its line's text with its unit, and so does a unit without an amount. A name to buy that the grocery list couldn't take gives way to the start of the line's text.
+The server checks the answer before it hands it on, and loses nothing that was read. An amount that's no number, such as "a few", goes back in front of its line's text with its unit, and so does a unit without an amount. A name to buy that the grocery list couldn't take gives way to the start of the line's text. A gap is no reason to refuse a reading that's been paid for: a step without a word is left out, and an ingredient without a text has a ? in its place, so that whoever checks the line sees that a word is missing.
 
 What a problem means:
 

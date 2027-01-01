@@ -73,6 +73,8 @@ const RANGES: readonly Row[] = [
   { text: '2 to 3', from: [2, 1], to: [3, 1], spelling: '2-3' },
   // As in SERVES 4 TO 6, a heading in capitals.
   { text: '4 TO 6', from: [4, 1], to: [6, 1], spelling: '4-6' },
+  { text: '1 or 2', from: [1, 1], to: [2, 1], spelling: '1-2' },
+  { text: '1/2 OR 3/4', from: [1, 2], to: [3, 4], spelling: '1/2-3/4' },
   { text: '0.5-1', from: [1, 2], to: [1, 1], spelling: '1/2-1' },
   { text: '1/2-3/4', from: [1, 2], to: [3, 4], spelling: '1/2-3/4' },
   { text: '\u00bd-\u00be', from: [1, 2], to: [3, 4], spelling: '1/2-3/4' },
@@ -108,6 +110,7 @@ const NO_AMOUNTS: readonly { readonly what: string; readonly text: string }[] =
     { what: 'a number with a plus', text: '+1' },
     { what: 'a range that goes down', text: '3-2' },
     { what: 'a range that goes down to a fraction', text: '1 to 1/2' },
+    { what: 'a range with "or" that goes down', text: '2 or 1' },
     { what: 'a range from a number to itself', text: '2-2' },
     {
       what: 'a range from a number to itself spelled another way',
@@ -236,6 +239,11 @@ describe('normalizeMarks', () => {
       what: 'a range in capitals with a hyphen too',
       text: 'PLUS {2 TO 3 TBSP} MILK',
       normalized: 'PLUS {2-3 TBSP} MILK',
+    },
+    {
+      what: 'a range with "or" with a hyphen, and a unit that starts with "or" as it is',
+      text: 'Add {1 or 2 tbsp} honey and {2 orange}',
+      normalized: 'Add {1-2 tbsp} honey and {2 orange}',
     },
     {
       what: 'two in one text, each by itself',

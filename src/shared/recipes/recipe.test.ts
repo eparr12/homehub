@@ -57,8 +57,8 @@ describe('ingredientSchema', () => {
   });
 
   it.each([
-    { what: 'a part of 60 characters', change: { part: letters(60) } },
-    { what: 'a unit of 60 characters', change: { unit: letters(60) } },
+    { what: 'a part of 200 characters', change: { part: letters(200) } },
+    { what: 'a unit of 200 characters', change: { unit: letters(200) } },
     { what: 'a text of 500 characters', change: { text: letters(500) } },
     { what: 'a name to buy of 80 characters', change: { buy: letters(80) } },
     { what: 'an amount of one number', change: { amount: '10000' } },
@@ -70,9 +70,9 @@ describe('ingredientSchema', () => {
   });
 
   it.each([
-    { what: 'a part of 61 characters', change: { part: letters(61) } },
+    { what: 'a part of 201 characters', change: { part: letters(201) } },
     { what: 'an empty part', change: { part: '' } },
-    { what: 'a unit of 61 characters', change: { unit: letters(61) } },
+    { what: 'a unit of 201 characters', change: { unit: letters(201) } },
     { what: 'an empty unit', change: { unit: '' } },
     { what: 'a text of 501 characters', change: { text: letters(501) } },
     { what: 'an empty text', change: { text: '' } },
@@ -115,8 +115,8 @@ describe('recipeSchema', () => {
       change: { title: letters(200) },
     },
     {
-      what: 'that makes something whose unit has 60 characters',
-      change: { makes: { amount: '24', unit: letters(60) } },
+      what: 'that makes something whose unit has 200 characters',
+      change: { makes: { amount: '24', unit: letters(200) } },
     },
     {
       what: 'with a step of 4,000 characters',
@@ -156,8 +156,8 @@ describe('recipeSchema', () => {
       change: { makes: { amount: '4 to 6', unit: 'servings' } },
     },
     {
-      what: 'that makes something whose unit has 61 characters',
-      change: { makes: { amount: '24', unit: letters(61) } },
+      what: 'that makes something whose unit has 201 characters',
+      change: { makes: { amount: '24', unit: letters(201) } },
     },
     { what: 'with an empty step', change: { steps: ['Stir.', ''] } },
     {

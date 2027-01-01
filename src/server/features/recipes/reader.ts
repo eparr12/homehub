@@ -24,6 +24,11 @@ import { preparePictures } from './pictures.ts';
 // be paid for again. One of us gives the recipe its name as we check it.
 const NO_TITLE = 'Untitled recipe';
 
+// For an ingredient that came back without a text, which would be refused and
+// paid for again in the same way. Whoever checks the line sees that a word is
+// missing.
+const NO_TEXT = '?';
+
 const MAX_NAME_LENGTH = nameSchema.maxLength ?? undefined;
 
 // As the API takes it, which is without the address of JSON Schema's version.
@@ -103,7 +108,8 @@ function writeReading({ title, makes, ingredients, steps }: RecipeAnswer) {
       title: nullIfBlank(title) ?? NO_TITLE,
       makes: writeMakes(makes),
       ingredients: ingredients.map(writeIngredient),
-      steps: steps.map(normalizeMarks),
+      // A step without a word says nothing, so it goes.
+      steps: steps.map(normalizeMarks).map(nullIfBlank).filter(isText),
     },
     unclear: ingredients.flatMap(({ isUnclear }, index) =>
       isUnclear ? [index] : [],
@@ -124,7 +130,8 @@ function writeIngredient(line: IngredientAnswer) {
   // An amount that's no number can't change with the recipe's size, and a unit
   // can't without one. So both go back to where they stood in the line.
   const words = amount === null ? [line.amount, unit, line.text] : [line.text];
-  const text = normalizeMarks(words.map(nullIfBlank).filter(isText).join(' '));
+  const rest = normalizeMarks(words.map(nullIfBlank).filter(isText).join(' '));
+  const text = nullIfBlank(rest) ?? NO_TEXT;
   return {
     part: nullIfBlank(line.part),
     amount,

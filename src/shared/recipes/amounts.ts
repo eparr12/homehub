@@ -46,7 +46,7 @@ const NUMBER = [
   `${WHOLE}/${WHOLE}`,
   String.raw`${WHOLE}(?:\.${DECIMALS})?`,
 ].join('|');
-const UP_TO = String.raw`\s*(?:${DASH}|to)\s*`;
+const UP_TO = String.raw`\s*(?:${DASH}|to|or)\s*`;
 
 const SIGN_AT_THE_END = new RegExp(`${SIGN}$`);
 const WHOLE_OR_DECIMAL = new RegExp(
@@ -69,9 +69,9 @@ const MARK_OR_BRACE = /\{([^{}]*)\}|[{}]/g;
 
 /**
  * Reads an amount as a recipe has it: 2, 3/4, 1 1/2, 0.5, a sign such as U+00BD
- * alone or after a whole number, or a range such as 2-3 or 2 to 3. It's
- * undefined for anything else, for more than 10,000 and for a part smaller than
- * a thousandth.
+ * alone or after a whole number, or a range such as 2-3, "2 to 3" or "2 or 3".
+ * It's undefined for anything else, for more than 10,000 and for a part smaller
+ * than a thousandth.
  */
 export function parseAmount(text: string): Amount | undefined {
   const trimmed = text.trim();

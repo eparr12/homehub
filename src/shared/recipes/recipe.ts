@@ -4,8 +4,8 @@ import { formatAmount, parseAmount } from './amounts.ts';
 
 // A limit can widen but never narrow, as an item's can (grocery/fields.ts).
 const MAX_TITLE_LENGTH = 200;
-const MAX_PART_LENGTH = 60;
-const MAX_UNIT_LENGTH = 60;
+const MAX_PART_LENGTH = 200;
+const MAX_UNIT_LENGTH = 200;
 const MAX_INGREDIENT_LENGTH = 500;
 const MAX_STEP_LENGTH = 4000;
 const MAX_INGREDIENTS = 100;

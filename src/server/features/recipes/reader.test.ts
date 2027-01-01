@@ -297,6 +297,41 @@ describe('createReadRecipe', () => {
     },
   );
 
+  // A gap anywhere else is no reason to refuse a reading either.
+  it.each(['', ' ', '{}'])(
+    'leaves out the step "%s" between two others',
+    async (step) => {
+      const steps = ['Warm the broth.', step, 'Serve.'];
+
+      expect(await readAnswer({ steps })).toMatchObject({
+        ok: true,
+        value: { recipe: { steps: ['Warm the broth.', 'Serve.'] } },
+      });
+    },
+  );
+
+  it.each(['', ' ', '{}'])(
+    'writes a question mark for an ingredient whose text is "%s", and keeps the rest of it',
+    async (text) => {
+      expect(await readIngredient({ text })).toStrictEqual({
+        part: 'Soup',
+        amount: '2',
+        unit: 'cup',
+        text: '?',
+        buy: 'Vegetable broth',
+        category: 'pantry',
+        isUsuallyAtHome: false,
+      });
+    },
+  );
+
+  it('writes a question mark for a name to buy too when an ingredient has neither that nor a text', async () => {
+    expect(await readIngredient({ text: '', buy: '' })).toMatchObject({
+      text: '?',
+      buy: '?',
+    });
+  });
+
   it('says so when there is no recipe, and what that cost', async () => {
     const { result } = await read({
       ok: true,
