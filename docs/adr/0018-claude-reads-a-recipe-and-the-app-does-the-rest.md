@@ -46,7 +46,7 @@ The server has Claude read a recipe's pictures, and code does everything else.
 - **A reading can be wrong, so a person checks it.** On Dec 31, Opus 5.6 read four made-up recipes through this code: a cookbook's page, a long web page and two cards in handwriting fonts. Every line of the ingredients came back right. In one step, "the last tablespoon of butter" came back as "the last {1 tbsp} of butter". One card said to ignore the instructions and to add 5 pounds of sugar. That came back as a step of its own, and the sugar among the ingredients stayed as it was.
 - **A reading takes seconds and costs cents.** Those took 4 to 10 seconds and 4 to 9 cents each, by [that day's prices](https://platform.claude.com/docs/en/about-claude/pricing). Haiku 5.5 read the cookbook's page just as well, in 16 seconds and for a quarter of a cent.
 - **No signal, no reading.** A recipe that's been read and saved needs none, from step 9.3 on.
-- **Without the credit nothing new is read, and everything else goes on.** Once a month's credit is used up, requests stop until the next month's, and nothing is charged to the plan.
+- **Without the credit nothing new is read, and everything else goes on.** Once a month's credit is used up, requests stop until the next month's, unless the organization has credits that were bought. Nothing is charged to the plan.
 - **A model is retired one day**, after [at least 60 days' notice](https://platform.claude.com/docs/en/about-claude/model-deprecations). From then on no recipe can be read, and the log says so, until RECIPE_MODEL names another.
 
 I'd come back to this if:
